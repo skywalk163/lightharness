@@ -10,9 +10,10 @@
 # 安全原则：
 #   - fail-closed：无可用后端时抛出 沙箱不可用错误，绝不降级到无沙箱
 #   - danger-full-access 是唯一显式逃生口（需策略中明确指定，不自动降级）
-#   - 已实现约束的后端：freebsd-jail（完整 jail）+ landlock/rlimits（R86 方案 b：
-#     无特权兜底，资源限制 RLIMIT_CPU/AS/NOFILE + 无网络模拟，强度 partial，对齐 landlock 档位）
-#   - 未完全实现的后端（bwrap/seatbelt/windows-acl）返回 已实现=假，
+#   - 已实现约束的后端：bwrap（Linux user-namespace，full）+ freebsd-jail（完整 jail）
+#     + landlock/rlimits（R86 方案 b：无特权兜底，资源限制 RLIMIT_CPU/AS/NOFILE
+#     + 无网络模拟，强度 partial，对齐 landlock 档位）
+#   - 未完全实现的后端（seatbelt/windows-acl）返回 已实现=假，
 #     调用 运行() 时抛出错误（fail-closed）。
 #
 # 失败分类（对齐上游 diagnostics.ts classifyRunnerFailure）：
@@ -25,12 +26,14 @@
 从 沙箱策略 导入 规范策略, 危险全访问, 是有效模式
 从 沙箱探测 导入 探测可用后端, 沙箱不可用错误
 从 沙箱_freebsd 导入 约束命令, 运行时失败分类, 匹配拒绝签名
+从 沙箱_bwrap 导入 约束命令bwrap, 运行时失败分类bwrap, 匹配拒绝签名bwrap
 从 沙箱升级 导入 构造升级请求, 是否严格更宽
 从 进程树 导入 进程树
 
 # 已完全实现约束的后端集合（其余后端仅探测，不执行）
-#   freebsd-jail：完整 jail（full）；landlock/rlimits：R86 方案 b 无特权兜底（partial）
-设 已实现后端 为 ["freebsd-jail", "landlock", "rlimits"]
+#   bwrap：Linux user-namespace（full）；freebsd-jail：完整 jail（full）；
+#   landlock/rlimits：R86 方案 b 无特权兜底（partial）
+设 已实现后端 为 ["bwrap", "freebsd-jail", "landlock", "rlimits"]
 
 # R86 方案 b：partial 档位（landlock/rlimits）的约束命令包装代码（纯 ASCII Python，
 # 由 进程树 以 [sys.executable, "-c", 包装代码, "--", 命令...] 启动）：
@@ -59,6 +62,7 @@ except BaseException as e:
 #   2. danger-full-access：返回无沙箱结果（显式逃生口）
 #   3. 探测可用后端（沙箱探测.探测可用后端）
 #   4. 按后端构造约束 argv：
+#      - bwrap：委托 沙箱_bwrap.约束命令bwrap（user-namespace，full）
 #      - freebsd-jail：委托 沙箱_freebsd.约束命令
 #      - landlock/rlimits：R86 方案 b，包装 argv（资源限制 + 无网络模拟，已实现=真）
 #      - 其他：返回 已实现=假（fail-closed，运行时抛错）
@@ -80,6 +84,11 @@ except BaseException as e:
     设 约束结果 为 约束命令(命令数组, 规范后)
     返回 ["后端": 后端, "执行强度": 执行强度, "argv": 约束结果["argv"], "策略": 规范后, "已实现": 真, "是逃生口": 假, "拒绝签名表": 约束结果["拒绝签名表"], "运行器失败规则": 约束结果["运行器失败规则"], "无网络": 约束结果["无网络"]]
 
+  # bwrap（Linux user-namespace，full 档位）：委托 沙箱_bwrap.约束命令bwrap
+  如果 后端 == "bwrap":
+    设 约束结果 为 约束命令bwrap(命令数组, 规范后)
+    返回 ["后端": 后端, "执行强度": 执行强度, "argv": 约束结果["argv"], "策略": 规范后, "已实现": 真, "是逃生口": 约束结果["是逃生口"], "拒绝签名表": 约束结果["拒绝签名表"], "运行器失败规则": 约束结果["运行器失败规则"], "无网络": 约束结果["无网络"]]
+
   # R86 方案 b：landlock/rlimits（partial 档位）——无特权兜底实现：
   #   包装 argv 携带资源限制代码，由包装进程 setrlimit 后 exec 原命令（命令继承限制）。
   #   无网络模拟：约束语义声明 无网络=真（对齐 landlock 档位；纯逻辑层不切 netns）。
@@ -90,7 +99,7 @@ except BaseException as e:
     返回 ["后端": 后端, "执行强度": 执行强度, "argv": 包装argv, "策略": 规范后, "已实现": 真, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [["允许退出码": [125], "致命签名": ["rlimits-wrapper: "]]], "无网络": 真]
 
   # 其他后端：已探测但未完全实现约束（fail-closed）
-  返回 ["后端": 后端, "执行强度": 执行强度, "argv": 空, "策略": 规范后, "已实现": 假, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "未实现原因": "后端 " + 后端 + " 已探测但约束实现尚未完成（完整实现仅限 freebsd-jail / landlock / rlimits）"]
+  返回 ["后端": 后端, "执行强度": 执行强度, "argv": 空, "策略": 规范后, "已实现": 假, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "未实现原因": "后端 " + 后端 + " 已探测但约束实现尚未完成（完整实现仅限 bwrap / freebsd-jail / landlock / rlimits）"]
 
 # ---------- 运行 ----------
 # 运行(命令数组, 策略, 超时毫秒) → {执行结果, 分类, 详情, 约束}
