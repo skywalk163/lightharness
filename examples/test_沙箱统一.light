@@ -3,10 +3,10 @@
 # 验证：约束() 结构、danger-full-access 逃生口、fail-closed/已实现分支、升级辅助。
 # 运行：cd lightharness && python 运行.py examples/test_沙箱统一.light
 #
-# R86 方案 b：freebsd-jail / landlock / rlimits 已实现约束执行；
-# windows-acl / seatbelt 等未实现 → fail-closed（测试按各自平台分支验证）。
+# R86 方案 b：六个后端（bwrap/freebsd-jail/seatbelt/landlock/rlimits/windows-acl）
+# 均已实现约束执行；本测试的「已实现集合」直接取 沙箱统一.已实现后端，不再写死旧三后端。
 
-从 沙箱统一 导入 约束, 运行, 请求升级, 需要升级
+从 沙箱统一 导入 约束, 运行, 请求升级, 需要升级, 已实现后端
 从 沙箱探测 导入 当前平台, 探测可用后端
 导入 sys, os
 
@@ -56,19 +56,24 @@
   # ============================================================
   # 3) fail-closed / 已实现分支：未实现后端的 运行() 抛错，已实现后端真执行
   # ============================================================
-  设 已实现集合 为 ["freebsd-jail", "landlock", "rlimits"]
+  设 已实现集合 为 已实现后端
   设 后端名3 为 约束1["后端"]
   设 后端已实现 为 假
   遍历 b 之 已实现集合:
     如果 后端名3 == b:
       后端已实现 为 真
   如果 后端已实现:
-    # 已实现后端（freebsd-jail / landlock / rlimits）：运行() 应真执行并成功
-    设 运行结果3 为 运行(["echo", "hello"], 策略1, 5000)
+    # 已实现后端（六后端）：运行() 应真执行并成功
+    # Windows 的 windows-acl runner 走 CreateProcessAsUser，echo 是 cmd 内建命令，
+    # 必须经 cmd /c 起进程（与 工具_bash 的组装命令数组一致）。
+    设 实跑命令 为 ["echo", "hello"]
+    如果 平台 == "win32":
+      设 实跑命令 为 ["cmd", "/c", "echo hello"]
+    设 运行结果3 为 运行(实跑命令, 策略1, 5000)
     断言相等(运行结果3["分类"], "success", "已实现后端 运行() 成功")
     打印("已实现后端 " + 后端名3 + " 真执行通过（fail-closed 不触发）")
   否则:
-    # 未实现后端（seatbelt / windows-acl 等）：fail-closed，运行() 抛错
+    # 防御性死路：六后端全实现后不该走到这里；保留 fail-closed 断言。
     设 抛错 为 假
     设 错误消息 为 ""
     尝试:
