@@ -11,7 +11,7 @@
   5. 工作区根验证：绝对、存在、拒绝宿主根（与 沙箱_freebsd 同判据对拍）；
   6. 运行器失败分类：退出码 [1, 65, 71] + 致命签名 ["sandbox-exec: ", "sandbox_init"]；
   7. 沙箱统一接线：已实现后端 含 seatbelt、约束分支按后端委托、归类运行器失败按方言分派；
-     Windows 的 windows-acl 仍 fail-closed（不因本卡放宽）。
+     Windows 的 windows-acl 已实现（T-0549），本卡改为同向回归守卫（不得退回未实现）。
 
 判据与 tests/unit/test_沙箱策略.py 同口径（assert_success/assert_failure + out_contains）。
 """
@@ -532,7 +532,10 @@ def test_沙箱统一_归类运行器失败按方言分派():
     out_contains(r, "C=True")
 
 
-def test_沙箱统一_windows_acL仍fail_closed():
+def test_沙箱统一_windows_acl已实现():
+    # T-0565 顺手修：本用例原先断言「windows-acl 不应已实现（T-0549 未落地前必须 fail-closed）」，
+    #   但 T-0549 已落地（已实现=真），该断言在 Windows 上恒红且与 main 无关。
+    #   改为同向回归守卫：windows-acl 必须在 已实现后端 内，退回未实现即回归。
     r = run_light_source('''
 导入 os
 从 沙箱统一 导入 约束, 运行
@@ -544,21 +547,13 @@ def test_沙箱统一_windows_acL仍fail_closed():
   打印("平台=" + 平台)
   打印("后端=" + r["后端"])
   打印("已实现=" + 转字符串(r["已实现"]))
-  如果 平台 == "win32" 且 r["已实现"] == 真:
-    抛出 "windows-acl 不应已实现（T-0549 未落地前必须 fail-closed）"
-  如果 平台 == "win32":
-    设 抛错 为 假
-    尝试:
-      运行(["echo", "hi"], {"模式":"read-only", "工作区根": wd}, 5000)
-    捕获 错误:
-      抛错 为 真
-    打印("抛错=" + 转字符串(抛错))
+  如果 平台 == "win32" 且 r["已实现"] == 假:
+    抛出 "windows-acl 必须已实现（T-0549 已落地；退回未实现属回归）"
 ''')
     assert_success(r)
     if _line(r, "平台=") == "win32":
         out_contains(r, "后端=windows-acl")
-        out_contains(r, "已实现=False")
-        out_contains(r, "抛错=True")
+        out_contains(r, "已实现=True")
     else:
         # 非 Windows：选中的后端必须在 已实现后端 或仍为已知未实现档位，不因本卡放宽
         assert _line(r, "已实现=") in ("True", "False")
