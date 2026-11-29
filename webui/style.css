@@ -521,6 +521,13 @@ body {
 }
 .perm-select:focus { outline: 1px solid var(--green); }
 
+/* T-0551：沙箱「无限制」必须显眼——红字 + 淡红底，避免误选后以为还有系统层兜底 */
+.perm-select.danger {
+  color: #ff6b6b;
+  border-color: #b33;
+  background: rgba(180, 30, 30, 0.12);
+}
+
 /* 顶栏审批按钮徽章 */
 .approvals-toggle { position: relative; }
 .badge {

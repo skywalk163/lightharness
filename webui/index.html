@@ -77,6 +77,13 @@
           <option value="全拒绝">全拒绝</option>
           <option value="自定义">自定义</option>
         </select>
+        <!-- T-0551：沙箱是系统层命令约束强度（与「权限=工具是否需审批」正交，不是同一维度） -->
+        <select id="sandbox-mode" class="perm-select" title="沙箱：命令的系统级约束强度（与权限不同：权限管工具是否需审批，沙箱管系统层能做什么）">
+          <option value="">沙箱：跟随默认</option>
+          <option value="read-only">只读</option>
+          <option value="workspace-write">工作区可写</option>
+          <option value="danger-full-access">无限制</option>
+        </select>
         <button id="approvals-btn" class="btn btn-ghost approvals-toggle" title="E4：审批队列">🛡 审批 <span id="approvals-count" class="badge" hidden>0</span></button>
         <button id="settings-btn" class="btn btn-ghost" title="设置">⚙ 设置</button>
         <button id="rp-toggle" class="btn btn-ghost rp-toggle" title="工具调用面板">▤ 工具</button>

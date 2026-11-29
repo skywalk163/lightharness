@@ -74,6 +74,8 @@
   var approvalsStatus = document.getElementById("approvals-status");
   var approvalsCount = document.getElementById("approvals-count");
   var permPreset = document.getElementById("perm-preset");
+  // T-0551：沙箱三档（系统层约束强度），与权限预设正交
+  var sandboxModeEl = document.getElementById("sandbox-mode");
   // T-0397：会话级模式/权限——下拉值随会话走，localStorage 只作「无会话时」的兜底默认
   // T-0407：排队/插话 + 本轮耗时/速率（服务端统计帧回填；流式中本地计时）
   var queueChipEl = document.getElementById("queue-chip");
@@ -690,20 +692,40 @@
       .catch(function () { /* 权限接口不可用不阻塞 */ });
   }
 
-  // 把「模式/权限预设」两个下拉回填为某会话的生效值（空串 = 全局默认）
+  // 把「模式/权限预设/沙箱模式」三个下拉回填为某会话的生效值（空串 = 全局默认）
   //   T-0441：mode 可能是组合串、裸代理或裸方法（localStorage 旧单值），统一拆回两个下拉
-  function applySessionMode(mode, perm) {
+  //   T-0551：sandbox 是第三维，空串=跟随默认；未知值回落到空串，不把非法值显示出来
+  function applySessionMode(mode, perm, sandbox) {
     var m = mode || globalDefaultMode;
     suppressModePersist = true;
     setModePair(m);
     suppressModePersist = false;
     setPermLabel(perm || "");
+    if (sandboxModeEl) {
+      sandboxModeEl.value = sandbox || "";
+      if (sandboxModeEl.value !== (sandbox || "")) sandboxModeEl.value = "";
+      syncSandboxDanger();
+    }
     // T-0396/T-0397 集成：面板与顶栏必须是同一个值，否则切会话后两个入口各显示各的
     //   （面板里的模式/权限选择也要跟着会话走；面板改了由 onModeChange/onPermissionChange 反向同步）
     if (window.NewSession) {
       if (NewSession.setMode) NewSession.setMode(m);
       if (NewSession.setPermission) NewSession.setPermission(perm || "");
     }
+  }
+
+  // T-0551：无限制档必须一眼看出来——红字/淡红底 + 选中时明确警告
+  function syncSandboxDanger() {
+    if (!sandboxModeEl) return;
+    var danger = sandboxModeEl.value === "danger-full-access";
+    if (sandboxModeEl.classList) {
+      if (danger) sandboxModeEl.classList.add("danger");
+      else sandboxModeEl.classList.remove("danger");
+    }
+  }
+
+  function savedSandbox() {
+    try { return localStorage.getItem("lh.sandbox") || ""; } catch (e) { return ""; }
   }
 
   // 会话内切换 → 只写该会话（不碰全局），空状态则写 localStorage 待建默认
@@ -715,16 +737,34 @@
         body: JSON.stringify(patch)
       }).then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
-          if (d) applySessionMode(d["模式"], d["权限预设"]);
+          if (d) applySessionMode(d["模式"], d["权限预设"], d["沙箱模式"]);
         })
         .catch(function () { addSystem("会话模式/权限保存失败", true); });
     } else {
-      // 空状态：模式记忆到 localStorage（待建会话默认）；权限不动全局
+      // 空状态：模式/沙箱记忆到 localStorage（待建会话默认）；权限不动全局
       if (patch["模式"] && modeSelectEl) {
         try { localStorage.setItem("lh.mode", patch["模式"]); } catch (e) { /* 隐私模式忽略 */ }
       }
+      if (patch["沙箱模式"] !== undefined) {
+        try { localStorage.setItem("lh.sandbox", patch["沙箱模式"] || ""); } catch (e) { /* 隐私模式忽略 */ }
+      }
     }
     if (label) addSystem(label, false);
+  }
+
+  // T-0551：切沙箱只影响本会话；空会话记住作新建默认（与 lh.mode 对齐）
+  function saveSandboxMode() {
+    var mode = sandboxModeEl ? sandboxModeEl.value : "";
+    syncSandboxDanger();
+    if (mode === "danger-full-access") {
+      addSystem("⚠ 沙箱已关闭，命令将不受系统级约束", true);
+    }
+    var label = sessionId
+      ? (mode ? "本会话沙箱已设为：" + mode + "（只影响本会话）"
+              : "本会话沙箱已恢复跟随默认")
+      : (mode ? "沙箱（新建会话默认）：" + mode
+              : "沙箱（新建会话默认）：跟随默认");
+    persistSessionMode({ 沙箱模式: mode }, label);
   }
 
   function savePermission() {
@@ -939,7 +979,8 @@
     // T-0397：本轮 preset/权限预设已随请求写回会话；回填确保顶栏与面板一致
     //   （面板里改过权限时，这里把顶栏同步成刚发出去的值；首条消息则是绑定后回填）
     var syncedPerm = (window.NewSession && NewSession.getPermission) ? NewSession.getPermission() : "";
-    applySessionMode(modeSelectEl ? modeSelectEl.value : "", syncedPerm || (permPreset ? permPreset.value : ""));
+    applySessionMode(modeSelectEl ? modeSelectEl.value : "", syncedPerm || (permPreset ? permPreset.value : ""),
+      sandboxModeEl ? sandboxModeEl.value : "");
   }
 
   // 空状态：新对话
@@ -967,10 +1008,10 @@
         " 个待发附件（首条消息发送成功后才会清空）。");
     }
     loadModels(""); // 新会话回到全局默认模型
-    // T-0397：空状态恢复到「全局默认」——模式用 localStorage 兜底，权限空=全局默认
+    // T-0397/T-0551：空状态恢复到「全局默认」——模式/沙箱用 localStorage 兜底，权限空=全局默认
     var fallbackMode = globalDefaultMode;
     try { var lm = localStorage.getItem("lh.mode"); if (lm && MODE_NAMES[lm]) fallbackMode = lm; } catch (e) { /* ignore */ }
-    applySessionMode(fallbackMode, "");
+    applySessionMode(fallbackMode, "", savedSandbox());
   }
 
   // ---------- T-0422：流式中切换会话 = 先中止当前流，再切换 ----------
@@ -1155,7 +1196,7 @@
         }
         renderContextUsage(0); // 用量是本会话的：换会话先归零，等统计帧回填
         loadModels(id); // 切会话：恢复该会话自己的模型
-        applySessionMode(data["模式"], data["权限预设"]); // T-0397：恢复该会话的模式/权限
+        applySessionMode(data["模式"], data["权限预设"], data["沙箱模式"]); // T-0397/T-0551：恢复该会话的模式/权限/沙箱
         if (list.length) addSystem("已载入会话历史（" + list.length + " 条消息）。");
         else addSystem("该会话暂无历史消息。");
         // T-0490：切回会话时若服务端还有排队待办在跑，订阅刷新（只盯这个 id）
@@ -1610,6 +1651,9 @@
     var pendingPerm = (window.NewSession && NewSession.getPermission) ? NewSession.getPermission() : "";
     var activePerm = pendingPerm || (permPreset ? permPreset.value : "");
     if (activePerm) body.权限预设 = activePerm;
+    // T-0551：沙箱模式——与权限正交的第三维；空串=跟随默认（不塞字段，旧行为不变）
+    var activeSandbox = sandboxModeEl ? sandboxModeEl.value : "";
+    if (activeSandbox) body.沙箱模式 = activeSandbox;
     pendingCwdValue = pendingCwd;
 
     var headers = { "Content-Type": "application/json" };
@@ -2049,6 +2093,14 @@
     else if (t.classList && t.classList.contains("reject-btn")) reject(id);
   });
   if (permPreset) permPreset.addEventListener("change", savePermission);
+  // T-0551：沙箱三档下拉——有会话只改该会话，空状态写 localStorage 作待建默认
+  if (sandboxModeEl) {
+    var savedSandboxMode = savedSandbox();
+    if (savedSandboxMode) sandboxModeEl.value = savedSandboxMode;
+    if (sandboxModeEl.value !== savedSandboxMode) sandboxModeEl.value = "";
+    syncSandboxDanger();
+    sandboxModeEl.addEventListener("change", saveSandboxMode);
+  }
 
   // 第5步：模式选择器——有会话只改该会话（切回/刷新还原），空状态写 localStorage 作待建默认。
   // T-0396：模式状态与新建会话面板共用同一个值（NewSession.setMode 双向同步）。

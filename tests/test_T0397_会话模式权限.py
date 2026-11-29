@@ -356,7 +356,8 @@ def test_前端会话切换恢复与按会话落库接线():
         s = fh.read()
     assert 'body.权限预设' in s, '请求体未携带权限预设（服务端无法按会话写回）'
     assert '/模式权限' in s, '会话内切换未走会话级端点'
-    assert 'applySessionMode(data["模式"], data["权限预设"])' in s, '切换会话未恢复下拉'
+    # T-0551：applySessionMode 已增第三参（沙箱模式）；恢复会话时三键要一起回填
+    assert 'applySessionMode(data["模式"], data["权限预设"], data["沙箱模式"])' in s, '切换会话未恢复下拉'
     save_perm = s[s.index('function savePermission'):s.index('function savePermission') + 600]
     assert 'persistSessionMode' in save_perm, '权限切换没有落到会话级'
     assert 'fetch("/api/permissions"' not in save_perm, '权限切换仍在改全局 /api/permissions'
