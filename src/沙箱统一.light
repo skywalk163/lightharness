@@ -14,8 +14,9 @@
 #     + seatbelt（macOS sandbox-exec / sbpl profile，full）
 #     + landlock/rlimits（R86 方案 b：无特权兜底，资源限制 RLIMIT_CPU/AS/NOFILE
 #     + 无网络模拟，强度 partial，对齐 landlock 档位）
-#   - 未完全实现的后端（windows-acl）返回 已实现=假，
-#     调用 运行() 时抛出错误（fail-closed）。
+#     + windows-acl（T-0549：受限 token runner + workspace DACL 收紧，partial）
+#   - 六个后端全部已实现约束；约束() 末尾的 fallback 分支已是**防御性死路**
+#     （仅在 已实现后端 被误改成不含探测表某个后端时才可达），保留 fail-closed 语义。
 #
 # 失败分类（对齐上游 diagnostics.ts classifyRunnerFailure）：
 #   - "success"：退出码 0
@@ -29,14 +30,16 @@
 从 沙箱_freebsd 导入 约束命令, 运行时失败分类, 匹配拒绝签名
 从 沙箱_bwrap 导入 约束命令bwrap, 运行时失败分类bwrap, 匹配拒绝签名bwrap
 从 沙箱_seatbelt 导入 约束命令seatbelt, 运行时失败分类seatbelt
+从 沙箱_windows 导入 约束命令windows, 运行时失败分类windows, 匹配拒绝签名windows
 从 沙箱升级 导入 构造升级请求, 是否严格更宽
 从 进程树 导入 进程树
 
-# 已完全实现约束的后端集合（其余后端仅探测，不执行）
+# 已完全实现约束的后端集合（覆盖 沙箱探测.探测函数表 全部 6 个后端）
 #   bwrap：Linux user-namespace（full）；freebsd-jail：完整 jail（full）；
 #   seatbelt：macOS sandbox-exec / sbpl（full）；
-#   landlock/rlimits：R86 方案 b 无特权兜底（partial）
-设 已实现后端 为 ["bwrap", "freebsd-jail", "seatbelt", "landlock", "rlimits"]
+#   landlock/rlimits：R86 方案 b 无特权兜底（partial）；
+#   windows-acl：T-0549 受限 token runner + workspace DACL（partial）
+设 已实现后端 为 ["bwrap", "freebsd-jail", "seatbelt", "landlock", "rlimits", "windows-acl"]
 
 # R86 方案 b：partial 档位（landlock/rlimits）的约束命令包装代码（纯 ASCII Python，
 # 由 进程树 以 [sys.executable, "-c", 包装代码, "--", 命令...] 启动）：
@@ -100,6 +103,12 @@ except BaseException as e:
     设 约束结果 为 约束命令seatbelt(命令数组, 规范后)
     返回 ["后端": 后端, "执行强度": 执行强度, "argv": 约束结果["argv"], "策略": 规范后, "已实现": 真, "是逃生口": 约束结果["是逃生口"], "拒绝签名表": 约束结果["拒绝签名表"], "运行器失败规则": 约束结果["运行器失败规则"], "无网络": 约束结果["无网络"]]
 
+  # windows-acl（Windows 受限 token runner，partial 档位）：委托 沙箱_windows.约束命令windows
+  #   argv 携带 workspace 根 + mode + ACL 规格 JSON；无网络=假（不封网络，不虚报能力）。
+  如果 后端 == "windows-acl":
+    设 约束结果 为 约束命令windows(命令数组, 规范后)
+    返回 ["后端": 后端, "执行强度": 执行强度, "argv": 约束结果["argv"], "策略": 规范后, "已实现": 真, "是逃生口": 约束结果["是逃生口"], "拒绝签名表": 约束结果["拒绝签名表"], "运行器失败规则": 约束结果["运行器失败规则"], "无网络": 约束结果["无网络"]]
+
   # R86 方案 b：landlock/rlimits（partial 档位）——无特权兜底实现：
   #   包装 argv 携带资源限制代码，由包装进程 setrlimit 后 exec 原命令（命令继承限制）。
   #   无网络模拟：约束语义声明 无网络=真（对齐 landlock 档位；纯逻辑层不切 netns）。
@@ -109,16 +118,30 @@ except BaseException as e:
       包装argv.追加(段)
     返回 ["后端": 后端, "执行强度": 执行强度, "argv": 包装argv, "策略": 规范后, "已实现": 真, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [["允许退出码": [125], "致命签名": ["rlimits-wrapper: "]]], "无网络": 真]
 
-  # 其他后端：已探测但未完全实现约束（fail-closed）
-  返回 ["后端": 后端, "执行强度": 执行强度, "argv": 空, "策略": 规范后, "已实现": 假, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "未实现原因": "后端 " + 后端 + " 已探测但约束实现尚未完成（完整实现仅限 bwrap / freebsd-jail / seatbelt / landlock / rlimits；windows-acl 待 T-0549）"]
+  # 防御性死路（理论不可达）：六个后端（bwrap/freebsd-jail/seatbelt/landlock/rlimits/
+  #   windows-acl）均已在上面各自分支返回已实现=真，本分支只在 已实现后端 被误改成
+  #   不含 沙箱探测.探测函数表 某后端、或探测链新增后端而未同步实现时才可达。
+  #   保留 fail-closed：绝不因为「少了一个分支」而静默降级到无沙箱运行。
+  返回 ["后端": 后端, "执行强度": 执行强度, "argv": 空, "策略": 规范后, "已实现": 假, "是逃生口": 假, "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "未实现原因": "后端 " + 后端 + " 已探测但约束实现尚未完成（防御性死路：已实现后端应覆盖 沙箱探测.探测函数表 全部后端；当前已实现=" + 转字符串(已实现后端) + "）"]
 
 # 按后端方言归类运行器失败（运行器报错 = 命令未执行，区别于命令自身失败/沙箱拒绝）：
 #   seatbelt → 沙箱_seatbelt.运行时失败分类seatbelt（退出码 1/65/71 + sandbox-exec 签名）
-#   其余（freebsd-jail 等）→ 沙箱_freebsd.运行时失败分类（退出码 125 + dsh-jail-run 签名）
+#   windows-acl → 沙箱_windows.运行时失败分类windows（退出码 2 + dsh-win-acl: fatal: 签名）
+#   其余（freebsd-jail / bwrap 等）→ 沙箱_freebsd.运行时失败分类（退出码 125 + dsh-jail-run 签名）
 段落 归类运行器失败(后端, 退出码, 标准错误):
   如果 后端 == "seatbelt":
     返回 运行时失败分类seatbelt(退出码, 标准错误)
+  如果 后端 == "windows-acl":
+    返回 运行时失败分类windows(退出码, 标准错误)
   返回 运行时失败分类(退出码, 标准错误)
+
+# 按后端方言匹配拒绝签名（内核/沙箱拒绝）：
+#   windows-acl 用 Access Denied 方言（"拒绝访问"/"permission denied"）；
+#   其余沿用 沙箱_freebsd 的内核拒绝方言表判定（seatbelt/bwrap 的签名集合一致）。
+段落 匹配拒绝签名后端(后端, 退出码, 标准错误):
+  如果 后端 == "windows-acl":
+    返回 匹配拒绝签名windows(退出码, 标准错误)
+  返回 匹配拒绝签名(退出码, 标准错误)
 
 # ---------- 运行 ----------
 # 运行(命令数组, 策略, 超时毫秒) → {执行结果, 分类, 详情, 约束}
@@ -162,7 +185,7 @@ except BaseException as e:
         详情 为 运行器分类["原因"] + ": " + 转字符串(运行器分类["详情"])
     # 再检查拒绝签名（内核/沙箱拒绝）
     如果 分类 == "success" 且 约束结果["是逃生口"] == 假 且 长度(约束结果["拒绝签名表"]) > 0:
-      如果 匹配拒绝签名(结果.退出码, 结果.标准错误):
+      如果 匹配拒绝签名后端(约束结果["后端"], 结果.退出码, 结果.标准错误):
         分类 为 "denial"
         详情 为 "沙箱拒绝执行（退出码 " + 转字符串(结果.退出码) + "，stderr 含拒绝签名）"
     # 都不是则为命令自身失败
@@ -193,4 +216,4 @@ except BaseException as e:
   设 规范后 为 规范策略(当前策略)
   返回 是否严格更宽(规范后["模式"], 目标模式)
 
-导出 约束, 运行, 请求升级, 需要升级, 归类运行器失败
+导出 约束, 运行, 请求升级, 需要升级, 归类运行器失败, 匹配拒绝签名后端
