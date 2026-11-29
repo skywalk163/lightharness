@@ -256,7 +256,7 @@ fail-safe 默认。要写文件，二选一放宽：
 
 | 平台 | 后端 | 强度 | 说明 |
 |------|------|------|------|
-| Linux | `bwrap`（bubblewrap） | full | 用户命名空间隔离；宿主缺 bwrap 或不允许非特权 userns 时视为不可用 |
+| Linux | `bwrap`（bubblewrap） | full | 用户命名空间隔离。**探测只判二进制是否存在，不做冒烟**：受限容器里会出现「探测为 full、一跑就失败」，表现为 `runner_failure`（见下节） |
 | Linux | `landlock` / `rlimits` | partial | 资源限制档，**不切文件系统**，不拦文件写 |
 | macOS | `seatbelt`（sandbox-exec） | full | 系统自带 |
 | Windows | `windows-acl` | partial | 用 ACL 临时收紧工作区权限；工作区外（如用户可写的 `%TEMP%`）不在拦截范围 |
@@ -275,6 +275,22 @@ fail-safe 默认。要写文件，二选一放宽：
 
 这是有意为之：宁可拒绝执行，也不偷偷绕过沙箱。需要临时放行时，显式把档位切到
 `danger-full-access`——让"没有沙箱"这件事始终是**明确选择**，而不是静默降级。
+
+### 看到 `runner_failure`？多半是宿主不允许 bwrap 建命名空间
+
+`分类=runner_failure` 表示**沙箱运行器自己起不来**，命令**没有执行**（不是命令跑失败了，
+也和命令内容无关）。典型 stderr：
+
+```
+bwrap: Can't read /proc/sys/kernel/overflowuid: No such file or directory
+```
+
+常见于容器、精简系统、或禁止非特权 user namespace 的内核。此时探测**仍会报**
+`backend=bwrap strength=full`——因为当前探测只看二进制存不存在，没有真跑一次。
+
+处理办法：换一台允许非特权 userns 的宿主（自检：
+`bwrap --ro-bind / / --dev /dev --unshare-pid true` 应静默返回 0）；或显式切
+`danger-full-access` 继续干活（明确选择，不是静默降级）。
 
 ## 常见问题
 
