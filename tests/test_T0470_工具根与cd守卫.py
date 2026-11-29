@@ -170,8 +170,13 @@ def short_root():
 
 # T-0523：driver 重导入 web服务器（冷启动约 59s），并发争用下全局 60s 会先杀判据；沿 T-0456 先例放宽到 300s。
 @pytest.mark.timeout(300)
-def test_会话cwd成为四工具根(tmp_path):
-    wt = _make_worktree(tmp_path)
+def test_会话cwd成为四工具根(tmp_path, short_root):
+    # T-0564：worktree 路径会经 `cmd /c echo %CD%` 打印回来（见下方平台适配），而 cmd 的
+    # 控制台输出按 OEM 代码页（cp936）编码；tmp_path 的目录名取自用例名（中文），一旦父进程
+    # 处于 UTF-8 模式（PYTHONUTF8=1，hive verify 就是这样注入的），这条路径在路上就会被按
+    # UTF-8 解码成乱码，判据假红。改用 ASCII 短根（同 T-0523 先例）：断言强度不变——仍是
+    # 「bash 的工作目录 == 会话 cwd 的绝对路径」，只是路径本身不含非 ASCII。
+    wt = _make_worktree(short_root)
 
     src = f'''
 从 工具_路径安全 导入 取根目录, 设置工具根
