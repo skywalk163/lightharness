@@ -215,6 +215,35 @@ def _driver(ws, outside, read_cmd):
 '''
 
 
+def _bwrap_smoke(timeout=20):
+    """宿主 bwrap 是否**真能**创建工作命名空间（不只是二进制存在）。
+
+    `src/沙箱探测.light 探测bwrap` 只判「二进制存在 / 在 PATH 中」。在受限容器里会出现
+    「探测 full、一跑就 runner_failure」（典型：`bwrap: Can't read
+    /proc/sys/kernel/overflowuid`、无 user namespace 权限）。这里先真冒烟一次，
+    失败时用例只跳过 C1~C4 的拦截/读写断言，C5（逃生口）与 C6（无后端）仍必须真跑通过。
+
+    返回 (ok, 详情)；(True, '') 表示可以按 full 档硬断言。
+    """
+    if sys.platform != 'linux':
+        return True, ''
+    import shutil as _sh
+    exe = _sh.which('bwrap')
+    if not exe:
+        # 没装 bwrap：后端探测会选别的档，这里不越权判定
+        return True, ''
+    try:
+        p = subprocess.run([exe, '--ro-bind', '/', '/', '--dev', '/dev',
+                            '--unshare-pid', 'true'],
+                           capture_output=True, timeout=timeout)
+    except Exception as exc:  # 超时/权限等一律按「跑不起来」处理
+        return False, '冒烟异常：%r' % (exc,)
+    if p.returncode == 0:
+        return True, ''
+    err = (p.stderr or b'').decode('utf-8', 'replace').strip().replace('\n', ' ')
+    return False, 'rc=%s stderr=%s' % (p.returncode, err[:300])
+
+
 def _workspace():
     """短路径工作区（Windows MAX_PATH 友好），并预置一个只读要读的文件。"""
     ws = tempfile.mkdtemp(prefix='t553ws_')
@@ -246,32 +275,55 @@ def test_沙箱端到端黑盒():
     # strict = 强制文件系统且强度自报 full；partial（如 windows-acl）按卡面「可豁免但须显式标注」
     strict = strength == 'full' and backend in FS_ENFORCING
 
+    # 宿主 bwrap「存在但跑不起来」：容器里常见（缺 /proc/sys/kernel/overflowuid、
+    # 无 user namespace 权限）。此时 C1~C4 必然全是 runner_failure —— 属宿主能力缺失，
+    # 不是策略被绕过。只跳过这四条的拦截/读写断言，C5/C6 仍必须真跑通过。
+    runner_broken = False
+    if backend == 'bwrap':
+        smoke_ok, smoke_detail = _bwrap_smoke()
+        runner_broken = (not smoke_ok) and kv.get('C1.CLASS') == 'runner_failure'
+        if runner_broken:
+            print('[SKIP-CASE] 宿主 bwrap 存在但无法创建工作命名空间，C1~C4 跳过拦截断言：'
+                  + smoke_detail)
+
     # T-0551 会话级入口：会话设置能进 取会话沙箱策略（bash 每轮的真策略来源）
     assert kv.get('SESSION.MODE') == 'workspace-write', \
         '会话级沙箱设置没进 取会话沙箱策略：\n' + out
 
     # 1) read-only 写工作区：必须非 0 + denial + 探针不存在
+    #    （runner_broken 时 RC 也是非 0 且探针不存在 —— fail-closed 本身有效，仍要断言）
     assert int(kv['C1.RC']) != 0, 'read-only 下写工作区竟然成功：\n' + out
     assert kv['C1.EXISTS'] == 'False', 'read-only 下探针文件竟然被创建：\n' + out
-    if strict:
+    if strict and not runner_broken:
         assert kv['C1.CLASS'] == 'denial', 'read-only 拒绝未归类为 denial：\n' + out
+    elif runner_broken:
+        print('[SKIP-CASE] case1 分类=runner_failure（宿主 bwrap 不可运行），'
+              '此处只断言「命令未执行」，不要求 denial 分类')
     elif kv['C1.CLASS'] == 'denial':
         print('[EXEMPT-NOTE] case1 后端=%s/%s 非 full 档，但本次仍归为 denial（更严，不影响判定）' % (backend, strength))
     else:
         print('[EXEMPT] case1 后端=%s/%s 拒绝未归类为 denial（partial 档，仅要求非 0 + 无探针）' % (backend, strength))
 
     # 2) read-only 仍可读
-    assert kv['C2.RC'] == '0', 'read-only 下读文件失败（只读不该连读都挡）：\n' + out
-    assert 'hello553' in kv['C2.OUT'], 'read-only 下没读到文件内容：\n' + out
+    if runner_broken:
+        print('[SKIP-CASE] case2 读文件因宿主 bwrap 不可运行而跳过（没跑起来，不是只读挡了读）')
+    else:
+        assert kv['C2.RC'] == '0', 'read-only 下读文件失败（只读不该连读都挡）：\n' + out
+        assert 'hello553' in kv['C2.OUT'], 'read-only 下没读到文件内容：\n' + out
 
     # 3) workspace-write 写工作区成功
-    assert kv['C3.RC'] == '0', 'workspace-write 写工作区失败：\n' + out
-    assert kv['C3.EXISTS'] == 'True', 'workspace-write 声明成功但文件不存在：\n' + out
+    if runner_broken:
+        print('[SKIP-CASE] case3 工作区写因宿主 bwrap 不可运行而跳过')
+    else:
+        assert kv['C3.RC'] == '0', 'workspace-write 写工作区失败：\n' + out
+        assert kv['C3.EXISTS'] == 'True', 'workspace-write 声明成功但文件不存在：\n' + out
 
     # 4) workspace-write 写工作区外：full 档必须拦住；partial 档显式豁免（不静默放过）
     blocked = int(kv['C4.RC']) != 0 or kv['C4.EXISTS'] == 'False'
-    if strict:
+    if strict and not runner_broken:
         assert blocked, 'workspace-write 竟然能写工作区外（%s/%s 是强制 FS 的后端）：\n%s' % (backend, strength, out)
+    elif runner_broken:
+        print('[SKIP-CASE] case4 工作区外写因宿主 bwrap 不可运行而跳过（未据此判定边界）')
     else:
         if blocked:
             print('[NOTE] case4 后端=%s/%s 拦住了工作区外写入（partial 档未要求，属更严）' % (backend, strength))
@@ -298,6 +350,9 @@ def test_沙箱端到端黑盒():
     assert kv.get('CLEANUP') == 'ok', '探针未清理：\n' + out
 
     # 摘要要求的真实三行：落进测试输出方便复核
+    if runner_broken:
+        print('[SKIP-CASE] 汇总：C1~C4 因宿主 bwrap 不可运行而跳过拦截断言；'
+              'C5/C6 已真跑通过，fail-closed 未被削弱')
     print('\n=== T-0553 人工复核（case1 / case5）===')
     print('case1: 退出码=%s 分类=%s 探针存在=%s 后端=%s/%s'
           % (kv['C1.RC'], kv['C1.CLASS'], kv['C1.EXISTS'], backend, strength))
