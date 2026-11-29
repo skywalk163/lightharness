@@ -221,6 +221,8 @@ python 运行.py examples/运行Web服务器.light
 | `HARNESS_COMPACTION_THRESHOLD_RATIO` | `0.75` | 压缩触发比例（占窗口） |
 | `HARNESS_COMPACTION_KEEP_COUNT` | `10` | 压缩后保留条数 |
 | `HARNESS_SANDBOX_MODE` | `read-only` | 命令沙箱三档：`read-only` / `workspace-write` / `danger-full-access`。**默认 `read-only`**，见下文「[沙箱（命令约束）](#沙箱命令约束)」。优先链：会话级下拉（顶栏）> 本变量 > 默认 `read-only` |
+| `HARNESS_SANDBOX_REQUIRE_FULL` | — | 置 `1`/`true`/`yes` 时，full 候选被冒烟淘汰后不允许降级到 partial，直接 fail-closed 抛错（不影响 `danger-full-access`） |
+| `DSH_BWRAP_BIN` / `DSH_JAIL_RUN_BIN` / `DSH_SANDBOX_EXEC_BIN` | 平台默认路径 | 覆盖各后端的沙箱运行器二进制路径；它们同时参与探测缓存键（换了就要 `清探测缓存()` 或重启） |
 
 示例：用真实模型启动且不自动开浏览器
 
@@ -256,14 +258,54 @@ fail-safe 默认。要写文件，二选一放宽：
 
 | 平台 | 后端 | 强度 | 说明 |
 |------|------|------|------|
-| Linux | `bwrap`（bubblewrap） | full | 用户命名空间隔离。**探测只判二进制是否存在，不做冒烟**：受限容器里会出现「探测为 full、一跑就失败」，表现为 `runner_failure`（见下节） |
+| Linux | `bwrap`（bubblewrap） | full | 用户命名空间隔离。探测**真跑一次最小封装**（冒烟），建不了命名空间的宿主会在探测阶段被淘汰 → 自动降级到下一档（见下文「探测 = 冒烟」） |
 | Linux | `landlock` / `rlimits` | partial | 资源限制档，**不切文件系统**，不拦文件写 |
-| macOS | `seatbelt`（sandbox-exec） | full | 系统自带 |
-| Windows | `windows-acl` | partial | 用 ACL 临时收紧工作区权限；工作区外（如用户可写的 `%TEMP%`）不在拦截范围 |
-| FreeBSD | `freebsd-jail` | full | 需 jail 能力 |
+| macOS | `seatbelt`（sandbox-exec） | full | 系统自带；`sandbox-exec -p '(version 1)(allow default)' true` 弱冒烟 |
+| Windows | `windows-acl` | partial | 用 ACL 临时收紧工作区权限；工作区外（如用户可写的 `%TEMP%`）不在拦截范围。**不冒烟**（理由见下） |
+| FreeBSD | `freebsd-jail` | full | 需 jail 能力；`dsh-jail-run` 无免副作用自检参数 → 弱探测（存在 + 可执行位 + 非空） |
 
 强度 **partial** 表示"尽力而为"：能挡住主要写入面，但不保证覆盖整个文件系统。
 需要硬隔离请选 full 强度的后端（Linux `bwrap` / macOS `seatbelt` / FreeBSD `freebsd-jail`）。
+
+### 探测 = 冒烟：二进制「存在」≠「能跑」
+
+探测不再只看文件在不在，而是**用真实约束构造跑一次最小封装**（冒烟）；冒烟失败的候选
+记 `可用=假`（保留在探测结果里、带冒烟详情）→ 链继续下一个候选。典型反例：
+
+```
+bwrap --version                                   # rc=0，看起来"可用"
+bwrap --ro-bind / / --dev /dev --unshare-pid true  # rc=1：建不了命名空间
+```
+
+各后端冒烟口径：
+
+| 后端 | 冒烟方式 |
+|------|----------|
+| `bwrap` | `约束命令bwrap(["true"], read-only 策略)` 真起子进程，rc 必须 0；失败详情带 stderr 首行（截断 200 字符） |
+| `seatbelt` | `sandbox-exec -p '(version 1)(allow default)' true`；非 darwin 宿主不实跑（只校验二进制存在，详情标「弱探测」） |
+| `freebsd-jail` | `dsh-jail-run` 无 `--probe`/`--version`，退化为「文件存在 + 可执行位 + 非 0 长度」，详情标「弱探测」 |
+| `windows-acl` | **不冒烟**：它不是外部二进制，而是进程内受限 token + workspace DACL（`src/沙箱_windows.light`）。没有「装了但跑不起来」这一失败模式；对它起子进程冒烟等于拿被测机制验证它自己，且受限 token 冒烟一旦误杀会把唯一可用后端判死 → 全线 fail-closed。语义与强度（partial）均不变 |
+
+冒烟要起子进程，所以有两道闸：**进程内 memo**（键含平台 + `DSH_BWRAP_BIN` /
+`DSH_JAIL_RUN_BIN` / `DSH_SANDBOX_EXEC_BIN` / `HARNESS_SANDBOX_REQUIRE_FULL`，可用
+`沙箱探测.清探测缓存()` 复位），以及**单次探测总预算 3000ms**（每个候选只能用剩余预算，
+用光即判当前候选不可用）。一次 `bash` 调用最多一次探测，不会每条命令都起子进程。
+
+### 降级要看得见（三处）
+
+1. 探测结果：被淘汰的候选仍在 `探测结果` 列表里，`可用=假` + 冒烟详情；
+2. 执行日志：`sandbox: backend=rlimits mode=read-only strength=partial degraded_from=bwrap`；
+3. 进程内**首次**降级时 stderr 打一行（后续不重复）：
+
+```
+[SANDBOX-DEGRADED] bwrap 不可用：bwrap 冒烟失败（rc=1）: bwrap: Can't read /proc/sys/kernel/overflowuid: ... → 已降级到 rlimits(partial)
+```
+
+### 严格模式：`HARNESS_SANDBOX_REQUIRE_FULL`
+
+置 `1` / `true` / `yes`（大小写不敏感）后，**只要 full 候选是被冒烟淘汰的、最终只能落到
+partial**，就按 fail-closed 抛错（消息含被淘汰候选名与原因），不再"悄悄降级"。该开关不影响
+`danger-full-access` 逃生口：逃生口始终是显式选择。
 
 ### fail-closed：后端不可用就报错，绝不降级直跑
 
@@ -276,7 +318,7 @@ fail-safe 默认。要写文件，二选一放宽：
 这是有意为之：宁可拒绝执行，也不偷偷绕过沙箱。需要临时放行时，显式把档位切到
 `danger-full-access`——让"没有沙箱"这件事始终是**明确选择**，而不是静默降级。
 
-### 看到 `runner_failure`？多半是宿主不允许 bwrap 建命名空间
+### 以前见过 `runner_failure`？现在探测阶段就会降级
 
 `分类=runner_failure` 表示**沙箱运行器自己起不来**，命令**没有执行**（不是命令跑失败了，
 也和命令内容无关）。典型 stderr：
@@ -285,12 +327,13 @@ fail-safe 默认。要写文件，二选一放宽：
 bwrap: Can't read /proc/sys/kernel/overflowuid: No such file or directory
 ```
 
-常见于容器、精简系统、或禁止非特权 user namespace 的内核。此时探测**仍会报**
-`backend=bwrap strength=full`——因为当前探测只看二进制存不存在，没有真跑一次。
+常见于容器、精简系统、或禁止非特权 user namespace 的内核。**从本版起这种宿主不会再报
+`runner_failure`**：探测会真跑一次最小封装，把这个"假阳性" bwrap 判为不可用并降级到
+`rlimits(partial)`（日志带 `degraded_from=bwrap`，stderr 首次降级一行提示），按 partial 口径
+判定——即「不再拦写」。有真 bwrap 的宿主仍选 bwrap、走 full 严格判定。
 
-处理办法：换一台允许非特权 userns 的宿主（自检：
-`bwrap --ro-bind / / --dev /dev --unshare-pid true` 应静默返回 0）；或显式切
-`danger-full-access` 继续干活（明确选择，不是静默降级）。
+想让这种降级直接失败（要求必须 full），置 `HARNESS_SANDBOX_REQUIRE_FULL=1`；想完全不加
+沙箱，显式切 `danger-full-access`（明确选择，不是静默降级）。
 
 ## 常见问题
 
