@@ -220,12 +220,61 @@ python 运行.py examples/运行Web服务器.light
 | `HARNESS_MODEL_CONTEXT_WINDOW` | `32768` | 上下文窗口（用于压缩阈值与使用率计算） |
 | `HARNESS_COMPACTION_THRESHOLD_RATIO` | `0.75` | 压缩触发比例（占窗口） |
 | `HARNESS_COMPACTION_KEEP_COUNT` | `10` | 压缩后保留条数 |
+| `HARNESS_SANDBOX_MODE` | `read-only` | 命令沙箱三档：`read-only` / `workspace-write` / `danger-full-access`。**默认 `read-only`**，见下文「[沙箱（命令约束）](#沙箱命令约束)」。优先链：会话级下拉（顶栏）> 本变量 > 默认 `read-only` |
 
 示例：用真实模型启动且不自动开浏览器
 
 ```bash
 $env:HARNESS_WEB_MOCK='0'; $env:HARNESS_WEB_NO_OPEN='1'; python 运行.py examples/运行Web服务器.light
 ```
+
+## 沙箱（命令约束）
+
+`bash` 工具执行的每条命令都经沙箱统一层（`src/沙箱统一.light`）。这不是"审批弹窗"，
+而是**系统级能做什么**：写不写得了文件，由内核/系统约束决定，模型说了不算。
+
+### 三档语义（闭集，没有第四档）
+
+| 档位 | 实际约束 |
+|------|----------|
+| `read-only` | **不能写任何文件**（工作区、`/tmp`、家目录一律拒写）；读、列目录、跑只读命令照旧 |
+| `workspace-write` | 只能写**工作区根以内**（项目根或本会话 worktree）；工作区之外依旧拒写 |
+| `danger-full-access` | **不加任何沙箱包装**（逃生口），命令按当前用户权限直跑——只在完全信任的场景用 |
+
+### 默认 `read-only`：升级后写文件会被拒
+
+**从旧版本升上来，默认档位是 `read-only`，写文件的操作会被直接拒绝**
+（报错形如 `Access is denied.` / `Permission denied`，退出码非 0）。这不是故障，是新的
+fail-safe 默认。要写文件，二选一放宽：
+
+1. **顶栏沙箱下拉**切到 `workspace-write`（会话级，立即生效，最常用）；
+2. 环境变量 `HARNESS_SANDBOX_MODE=workspace-write`（进程级默认），或 `.env` 里写同名变量。
+
+优先链固定为：**会话级下拉 > `HARNESS_SANDBOX_MODE` > 默认 `read-only`**。
+
+### 各平台后端与执行强度
+
+| 平台 | 后端 | 强度 | 说明 |
+|------|------|------|------|
+| Linux | `bwrap`（bubblewrap） | full | 用户命名空间隔离；宿主缺 bwrap 或不允许非特权 userns 时视为不可用 |
+| Linux | `landlock` / `rlimits` | partial | 资源限制档，**不切文件系统**，不拦文件写 |
+| macOS | `seatbelt`（sandbox-exec） | full | 系统自带 |
+| Windows | `windows-acl` | partial | 用 ACL 临时收紧工作区权限；工作区外（如用户可写的 `%TEMP%`）不在拦截范围 |
+| FreeBSD | `freebsd-jail` | full | 需 jail 能力 |
+
+强度 **partial** 表示"尽力而为"：能挡住主要写入面，但不保证覆盖整个文件系统。
+需要硬隔离请选 full 强度的后端（Linux `bwrap` / macOS `seatbelt` / FreeBSD `freebsd-jail`）。
+
+### fail-closed：后端不可用就报错，绝不降级直跑
+
+探测链找不到任何可用后端时，命令**不会执行**，而是直接返回错误：
+
+```
+执行失败：沙箱不可用（<平台> 无已实现后端）：...
+```
+
+这是有意为之：宁可拒绝执行，也不偷偷绕过沙箱。需要临时放行时，显式把档位切到
+`danger-full-access`——让"没有沙箱"这件事始终是**明确选择**，而不是静默降级。
 
 ## 常见问题
 

@@ -44,6 +44,12 @@ TIMEOUT_SEC = 240
 # 进程先退出且无标记 = 崩溃，按真实退出码返回。
 DONE_MARK = 'T0523-DRIVER-DONE'
 
+# T-0564 宿主解耦：本文件验「工具根 / cd 守卫」这些 bash 语义，不验沙箱策略。
+# 宿主缺后端（Linux 无 bwrap、容器无免密 jail）时 沙箱统一 fail-closed，命令根本没
+# 执行 → 用例假红（fb98 对照：逃生口下即绿）。只给子进程显式设逃生口，
+# 不改全局默认、不改生产路径，fail-closed 语义原样保留。
+SANDBOX_ESCAPE_ENV = {'HARNESS_SANDBOX_MODE': 'danger-full-access'}
+
 
 def _lp(p) -> str:
     """宿主路径 → .light 字符串字面量（正斜杠，避免反斜杠被当转义）。"""
@@ -79,6 +85,7 @@ def _run(tmp_path, name, src, cwd=None, tool_roots=None):
         if found:
             env[key] = found
     env['PYTHONIOENCODING'] = 'utf-8'
+    env.update(SANDBOX_ESCAPE_ENV)
     if tool_roots:
         env['HARNESS_TOOL_ROOTS'] = os.pathsep.join(_lp(p) for p in tool_roots)
     proc = subprocess.Popen(
@@ -277,6 +284,21 @@ def test_cd守卫_解析后路径判定(tmp_path):
         )
 
 
+def _有免密sudo():
+    """宿主是否真有免密 sudo（T-0564：容器/CI 里通常没有，不能用它当通过条件）。
+
+    判据只有一条：sudo -n true 能直接成功。没有就说明「sudo 根内放行」这条
+    在宿主上根本跑不到，属于测试绑定了宿主能力，而不是守卫判错。
+    """
+    if os.name == 'nt' or shutil.which('sudo') is None:
+        return False
+    try:
+        r = subprocess.run(['sudo', '-n', 'true'], capture_output=True, timeout=20)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 # --------------------------------------------------------------------------- #
 # B2. 间接形式：包装词 / eval / sh -c —— 字面量正则时代的「第二种绕过面」
 # --------------------------------------------------------------------------- #
@@ -308,6 +330,12 @@ def test_cd守卫_间接形式也判定(tmp_path):
         'sudo根内': f'"sudo -E cd {_lp(root)}/子"',
         '脚本文件': '"sh /tmp/x.sh"',
     }
+    # T-0564：「sudo 根内」要 root 才跑得通，宿主无免密 sudo 时（容器/CI 常态）
+    # 它必红且与被测逻辑无关 —— 去掉这一条，其余间接形式照旧全断言。
+    if not _有免密sudo():
+        good.pop('sudo根内')
+        print('[SKIP-CASE] 宿主无免密 sudo（sudo -n true 失败）：跳过「sudo 根内放行」；'
+              '其余 4 条间接形式仍全断言')
     lines = [
         '从 工具_路径安全 导入 设置工具根',
         '从 工具_bash 导入 bash处理',

@@ -31,6 +31,13 @@ TIMEOUT_SEC = 180
 _PY = '''  设 解释器 为 环境变量("T0442_PY", "python")
 '''
 
+# T-0564 宿主解耦：本文件验的是 bash 语义（超时文案、退出码透传、交互提示、单次执行），
+# 不是沙箱策略本身。宿主缺后端（Linux 无 bwrap、容器无免密 jail）时 沙箱统一 会
+# fail-closed，命令根本没跑起来 → 用例假红（fb98 对照：HARNESS_SANDBOX_MODE=
+# danger-full-access 跑同一批即绿，说明被测逻辑没坏）。只给**子进程**显式设逃生口：
+# 不改全局默认、不改生产路径，fail-closed 第一原则原样保留。
+SANDBOX_ESCAPE_ENV = {'HARNESS_SANDBOX_MODE': 'danger-full-access'}
+
 
 def _run_driver(tmp_path, name, source, harness_root=None):
     """把驱动脚本写到临时目录 → 子进程跑 运行.py → 返回 CompletedProcess。"""
@@ -39,6 +46,7 @@ def _run_driver(tmp_path, name, source, harness_root=None):
     env = dict(os.environ)
     env['PYTHONIOENCODING'] = 'utf-8'
     env['T0442_PY'] = sys.executable
+    env.update(SANDBOX_ESCAPE_ENV)
     if harness_root is not None:
         env['HARNESS_ROOT'] = str(harness_root)
     return subprocess.run(

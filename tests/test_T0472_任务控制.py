@@ -28,6 +28,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, '运行.py')
 TIMEOUT_SEC = 180
 
+# T-0564 宿主解耦：本文件验的是「任务控制 / 杀进程树 / 超时契约」这些 bash 语义，
+# 不是沙箱策略本身。宿主缺后端（Linux 无 bwrap、容器无免密 jail）时 沙箱统一 会
+# fail-closed，命令根本没跑起来，用例就假红（fb98 对照：HARNESS_SANDBOX_MODE=
+# danger-full-access 跑同一批即绿）。这里只给**子进程**显式设逃生口：
+# 不改全局默认、不改生产路径、fail-closed 语义原样保留。
+SANDBOX_ESCAPE_ENV = {'HARNESS_SANDBOX_MODE': 'danger-full-access'}
+
 
 def _find_sibling(name):
     """运行时依赖的兄弟仓定位（与 运行.py 的探测口径一致）。"""
@@ -56,6 +63,7 @@ def _run(src: str, tmp_path, name='driver.light'):
         else:
             env.pop(key, None)
     env['PYTHONIOENCODING'] = 'utf-8'
+    env.update(SANDBOX_ESCAPE_ENV)
     p = subprocess.run(
         [sys.executable, RUNNER, str(f)],
         capture_output=True, text=True, encoding='utf-8', errors='replace',
@@ -414,8 +422,18 @@ def test_bash进程树分支与修复共存():
     assert '段落 是shell层错误(' in BASH, 'T-0442 shell 层错误判定不许被回退'
     # T-0470 cd 守卫不回退
     assert '段落 检查cd越界(' in BASH, 'T-0470 cd 守卫不许被回退'
-    # 上下文为空走原同步路径
-    assert '外部命令.执行命令(命令, 真, 根, 空, 超时)' in BASH, '无上下文同步路径必须保留'
+    # T-0564 改写：T-0550 把「无上下文同步路径」也收口到 沙箱统一.运行，
+    # 原来断言的 外部命令.执行命令(...) 裸跑串已不存在。这里改成断言新接线，
+    # 保持同等（甚至更强）的表达力：无上下文必须走 执行沙箱命令，且唯一执行点
+    # 只能是可注入的沙箱运行器 —— 「不许裸跑」这条红线不许丢。
+    assert '返回 执行沙箱命令(命令, 根, 超时, 会话id, "")' in BASH, \
+        '无上下文路径必须收口到 执行沙箱命令（T-0550），不许回到裸跑'
+    assert '设 运行器 为 取沙箱运行器()' in BASH, \
+        '执行必须经可注入沙箱运行器（测试可 mock、生产为 沙箱统一.运行）'
+    assert '运行器(命令数组, 策略, 超时秒 * 1000, 选项)' in BASH, \
+        '真正的执行点只允许是沙箱运行器'
+    assert '外部命令.执行命令(' not in BASH, \
+        '不许再有绕过沙箱的裸跑调用（fail-closed 红线）'
 
 
 def test_webui任务条与工具控制条齐全():
