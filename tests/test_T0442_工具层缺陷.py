@@ -224,7 +224,10 @@ def test_缺陷3_超时明确说明且保留部分输出(tmp_path):
     p_慢 = _载荷(
         tmp_path, 'p_slow.py',
         "import sys, time\n"
-        "sys.stdout.write('partial-out'); sys.stdout.flush(); time.sleep(8)\n")
+        "sys.stdout.write('partial-out'); sys.stdout.flush()\n"
+        "time.sleep(5)\n"
+        # T-0564：杀没杀掉，看这个「迟到标记」有没有落地，比掐墙钟可靠
+        "open('late.txt', 'w').write('late')\n")
     driver = '''
 从 工具_bash 导入 bash处理
 
@@ -246,12 +249,14 @@ def test_缺陷3_超时明确说明且保留部分输出(tmp_path):
     assert '2' in 被超时['错误'], '错误说明里应写明实际超时秒数'
     assert 被超时['输出'] == 'partial-out', (
         f'被杀前已产生的 stdout 不得丢失，实际 {被超时["输出"]!r}')
-    # 编译/启动开销之外，2 秒超时必须真的在 2 秒左右生效（旧实现要等 8 秒 sleep 结束）。
-    # Windows 口径：`cmd /c` 被杀后，孙进程 python 仍握着 stdout 管道直到自己退出，
-    # 工具返回会多等这段残影（实测 ~20s 总耗时，其中 8s 是 sleep 本身）；
-    # 判据仍能区分「按 2 秒超时」与「等到默认 30 秒」——后者会远超 26s。
-    _上限 = 26 if os.name == 'nt' else 12
-    assert elapsed < _上限, f'超时应按调用方给的 2 秒生效，实际耗时 {elapsed:.1f}s（上限 {_上限}s）'
+    # 2 秒超时必须真的生效（旧实现要等 sleep 结束才返回）。
+    # 判据改成**时序无关**的硬证据：载荷在 sleep 之后才写 late.txt，若超时没生效、
+    # 进程跑到自然结束，这个标记文件一定会落地。墙钟只留一个宽松兜底
+    # （Windows 上 `cmd /c` 被杀后孙进程 python 仍握着 stdout 管道到自身退出，
+    #  机器有负载时总耗时不可控，不能拿它当主判据）。
+    assert not (root / 'late.txt').exists(), (
+        f'超时没杀掉载荷：late.txt 竟被写出（说明等到进程自然结束），实际 {被超时}')
+    assert elapsed < 120, f'超时调用的总耗时异常（{elapsed:.1f}s），疑似没按 2 秒生效'
 
 
 # ---------------------------------------------------------------------------
