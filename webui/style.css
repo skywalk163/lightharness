@@ -122,6 +122,15 @@ body {
 .status.check { color: var(--text-dim); }
 
 /* ---------- 消息区 ---------- */
+/* T-0552：消息区包一层定位容器，回底箭头绝对定位在消息区右下，不压输入框 */
+.msg-area {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 #messages {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -131,6 +140,41 @@ body {
   padding: 16px;
   scroll-behavior: smooth;
 }
+
+/* T-0552：回到底部浮动箭头（默认 hidden = display:none，不挡点击） */
+.to-bottom {
+  position: absolute;
+  right: 20px;
+  bottom: 16px;
+  z-index: 6;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(30, 34, 42, .86);
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+}
+.to-bottom:hover { background: rgba(45, 52, 64, .95); color: var(--green); }
+.to-bottom[hidden] { display: none; }
+
+/* 上翻期间有新内容：按钮上冒一个红点（不用文字徽标，避免遮挡） */
+.to-bottom-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f85149;
+}
+.to-bottom-dot[hidden] { display: none; }
 
 .msg {
   max-width: 78%;
@@ -317,6 +361,9 @@ body {
   .subtitle { font-size: 11px; max-width: 60vw; }
 
   #messages { padding: 10px; gap: 8px; }
+
+  /* T-0552：窄屏把回底箭头收小、贴近右下，始终留在消息区内，不压输入框 */
+  .to-bottom { right: 12px; bottom: 8px; width: 34px; height: 34px; font-size: 16px; }
 
   .msg { max-width: 92%; }
 

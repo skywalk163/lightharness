@@ -89,8 +89,11 @@
         <button id="rp-toggle" class="btn btn-ghost rp-toggle" title="工具调用面板">▤ 工具</button>
       </header>
 
-      <!-- 中部：消息列表 -->
-      <main id="messages" aria-live="polite"></main>
+      <!-- 中部：消息列表 + T-0552 回底浮动箭头（上翻后不抢滚动，只提示有新内容） -->
+      <div class="msg-area">
+        <main id="messages" aria-live="polite"></main>
+        <button id="to-bottom" class="to-bottom" hidden aria-hidden="true" title="回到底部">↓<span class="to-bottom-dot" hidden></span></button>
+      </div>
 
       <!-- T-0420：plan 面板（提交后的计划正文；默认收起） -->
       <aside id="plan-panel" class="plan-panel" hidden>

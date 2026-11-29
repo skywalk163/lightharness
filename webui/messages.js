@@ -15,10 +15,17 @@
   "use strict";
 
   var messagesEl = null;
+  var toBottomEl = null;
+  var unreadWhileUp = false; // T-0552：用户上翻期间是否又来了新内容（红点）
 
   function root() {
     if (!messagesEl) messagesEl = document.getElementById("messages");
     return messagesEl;
+  }
+
+  function toBottomBtn() {
+    if (!toBottomEl) toBottomEl = document.getElementById("to-bottom");
+    return toBottomEl;
   }
 
   // ---------- 基础工具 ----------
@@ -278,11 +285,80 @@
     return row;
   }
 
+  // T-0552：回底箭头。粘性阈值仍是 80px（原有行为不动），只新增「离底超过 120px 显示、
+  //   不跟随时打红点」的视觉提示；绝不改成永远强制回底。
+  var TO_BOTTOM_SHOW_GAP = 120;
+
+  function nearBottom(el) {
+    var max = el.scrollHeight - el.clientHeight;
+    return max <= 0 || el.scrollTop > max - 80;
+  }
+
+  function updateToBottomBtn() {
+    var el = root();
+    var btn = toBottomBtn();
+    if (!el || !btn) return;
+    var gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    var far = gap > TO_BOTTOM_SHOW_GAP;
+    if (far) {
+      btn.hidden = false;
+      btn.setAttribute("aria-hidden", "false");
+    } else {
+      btn.hidden = true;
+      btn.setAttribute("aria-hidden", "true");
+    }
+    // 只有真正回到底部（几像素内）才清未读；100px 处按判据隐藏按钮，但保留红点状态，
+    //   等内容再长到 >120px 时红点仍能提示。
+    if (gap <= 8) unreadWhileUp = false;
+    var dot = btn.querySelector(".to-bottom-dot");
+    if (dot) dot.hidden = !unreadWhileUp;
+  }
+
+  // 用户上翻、内容继续增长 → 只打红点，不抢用户当前阅读位置
+  function markUnreadWhileUp() {
+    unreadWhileUp = true;
+    var btn = toBottomBtn();
+    if (btn) btn.hidden = false;
+    updateToBottomBtn();
+  }
+
+  function resetScrollHint() {
+    unreadWhileUp = false;
+    var btn = toBottomBtn();
+    if (!btn) return;
+    btn.hidden = true;
+    btn.setAttribute("aria-hidden", "true");
+    var dot = btn.querySelector(".to-bottom-dot");
+    if (dot) dot.hidden = true;
+  }
+
+  function bindScrollHint() {
+    var el = root();
+    var btn = toBottomBtn();
+    if (el && !el.dataset.toBottomBound) {
+      el.dataset.toBottomBound = "1";
+      el.addEventListener("scroll", updateToBottomBtn, { passive: true });
+    }
+    if (btn && !btn.dataset.toBottomBound) {
+      btn.dataset.toBottomBound = "1";
+      btn.addEventListener("click", function () {
+        var cur = root();
+        if (!cur) return;
+        if (cur.scrollTo) cur.scrollTo({ top: cur.scrollHeight, behavior: "smooth" });
+        else cur.scrollTop = cur.scrollHeight;
+        unreadWhileUp = false;
+        updateToBottomBtn();
+      });
+    }
+    updateToBottomBtn();
+  }
+
   function stickToBottom() {
     var el = root();
     if (!el) return;
-    var max = el.scrollHeight - el.clientHeight;
-    if (max <= 0 || el.scrollTop > max - 80) el.scrollTop = el.scrollHeight;
+    if (nearBottom(el)) el.scrollTop = el.scrollHeight;
+    else markUnreadWhileUp();
+    updateToBottomBtn();
   }
 
   // 1. 用户消息（右侧）
@@ -481,6 +557,7 @@
   function clear() {
     var el = root();
     if (el) el.innerHTML = "";
+    resetScrollHint(); // T-0552：新对话/切会话清掉上一会话的回底提示
     if (window.ToolCard) window.ToolCard.reset();
   }
 
@@ -536,6 +613,7 @@
   }
 
   bindCopy();
+  bindScrollHint();
 
   window.Messages = {
     addUser: addUser,
@@ -565,6 +643,7 @@
       }
     },
     clear: clear,
+    resetScrollHint: resetScrollHint,
     copyText: copyText,
     escapeHtml: escapeHtml
   };
