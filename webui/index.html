@@ -108,6 +108,19 @@
       <!-- 底部：输入区 + 按钮 -->
       <footer id="composer">
         <div id="attach-chips" class="attach-chips" hidden></div>
+        <!-- T-0555：常驻「运行 / 队列」活动条。
+             运行段 = 服务端 /queue 的执行视图（已跑秒/步号/工具/心跳），停滞时红字 + 停止本轮；
+             队列段 = 待办列表（序号 + 文本摘要 + 已等秒，有超时秒则显示倒计时）。
+             DOM 只在这里建一次，轮询只改文本，绝不累积节点。 -->
+        <div id="queue-bar" class="queue-bar" hidden>
+          <div id="queue-bar-run" class="qb-run" hidden>
+            <span id="queue-bar-run-text" class="qb-run-text"></span>
+            <button type="button" id="queue-bar-stop" class="qb-stop"
+                    title="停止本轮（走既有任务控制 stop，失败会回显理由）" hidden>停止本轮</button>
+          </div>
+          <div id="queue-bar-head" class="qb-head" hidden></div>
+          <ul id="queue-bar-list" class="qb-list"></ul>
+        </div>
         <!-- 运行中任务条：允许写新 prompt，用「插入」把它送进当前正在跑的任务（下一步之前生效） -->
         <div id="running-bar" class="running-bar" hidden>
           <span class="rb-label">任务运行中：可输入框写补充指令，点「插入」送进当前任务下一步</span>

@@ -1846,6 +1846,82 @@ body {
 .tool-card.state-stopped { opacity: .7; }
 .tool-card.state-stopped .tool-status::after { content: "⏹ 已停止"; color: #f85149; font-size: 11px; }
 
+/* ==== T-0555：常驻「运行 / 队列」活动条（composer 上方）==== */
+.queue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  margin-top: 6px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.queue-bar[hidden] { display: none; }
+.qb-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qb-run[hidden] { display: none; }
+.qb-run-text {
+  flex: 1;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 心跳停了：转红提示「疑似卡住」，并露出「停止本轮」 */
+.qb-run.stalled .qb-run-text { color: #f85149; font-weight: 600; }
+.qb-stop {
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  border: 1px solid #f85149;
+  background: transparent;
+  color: #f85149;
+  cursor: pointer;
+}
+.qb-stop:hover { background: rgba(248,81,73,.12); }
+.qb-stop[hidden] { display: none; }
+.qb-head { color: #5aa0ff; }
+.qb-head[hidden] { display: none; }
+.qb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qb-item {
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 202 受理徽标：挂在用户气泡下方，点开看全文 */
+.queued-badge {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(90, 160, 255, 0.55);
+  color: #5aa0ff;
+  font-size: 12px;
+  align-self: flex-start;
+  cursor: pointer;
+}
+.queued-full { display: none; }
+.queued-badge.open .queued-full {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* 运行中任务条：插话/停止的快捷入口 */
 .running-bar {
   display: flex;

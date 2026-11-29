@@ -84,6 +84,16 @@
   var phaseChipEl = document.getElementById("phase-chip");   // 当前动作（思考/工具/静默）
   var turnTpsEl = document.getElementById("turn-tps");
   var localQueue = [];      // 流式中提交的消息先本地排队，本轮结束后自动发送
+  // T-0555：常驻「运行 / 队列」活动条（composer 上方）——DOM 在 index.html 里建一次，
+  //   这里只拿句柄；轮询只改文本（待办列表复用固定节点池，不累积 DOM）。
+  var queueBarEl = document.getElementById("queue-bar");
+  var queueBarRunEl = document.getElementById("queue-bar-run");
+  var queueBarRunTextEl = document.getElementById("queue-bar-run-text");
+  var queueBarStopBtn = document.getElementById("queue-bar-stop");
+  var queueBarHeadEl = document.getElementById("queue-bar-head");
+  var queueBarListEl = document.getElementById("queue-bar-list");
+  var queueBarItems = [];       // 待办行的节点池（复用，不重建）
+  var queueSnapshot = null;     // 最近一次 /queue 快照（活动条唯一数据源）
   var turnStartedAt = 0;    // 本地计时起点（毫秒）；统计帧到达后以服务端 耗时秒 为准
   var turnTimerHandle = null;
   var lastStats = null;
@@ -96,7 +106,12 @@
   //   必须让新请求直接发出，而不是进本地队列；老请求的 finally 不得关掉新流。
   var sendSerial = 0;
   var pendingEndReason = "";   // 本轮收到 max-steps/max-tokens 后置位，流收口时清
-  var queuedPoll = null;       // 202 排队后的轮询句柄（只盯当前会话）
+  var queuedPoll = null;       // 排队/运行状态轮询句柄（只盯当前会话）
+  var queuePollId = "";        // 正在盯的会话 id（空 = 没在盯）
+  var queueMsgBaseline = -1;   // 本次轮询见过的消息数基线；-1 = 还没采到第一拍
+  var queueSeenBusy = false;   // 本次轮询期间见过「忙/有待办」（空闲时据此做收口刷新）
+  var queuePollFails = 0;      // 连续失败次数（指数退避，≤10s）
+  var queueIdleStreak = 0;     // 连续「空闲」采样数（连着两拍空闲才真的收口）
   // T-0407 需求三：下拉里要出现四种组合型模式（自上而下/自下而上/头脑风暴/懒人）。
   var MODE_NAMES = { standard: "标准", cordis: "创造", ptc: "PTC", minimal: "极简", "default": "默认" };
   //   标识在运行时注册；源码级用拼接常量，避免 T-0403 的「热点文件不得含模式标识」
@@ -967,6 +982,7 @@
     if (!id) return;
     var isNew = !sessionId;
     sessionId = id;
+    rememberSession(id);
     if (window.Sidebar) {
       Sidebar.setActive(id);
       Sidebar.refresh(); // 更新角标/相对时间（首轮新建后列表新增一项）
@@ -992,6 +1008,10 @@
     currentAssistantIndex = -1;
     currentBubble = null;
     userBubble = null;
+    // T-0555：新对话不带上一会话的排队/运行态
+    stopQueuedPoll();
+    hideQueueBar();
+    try { localStorage.removeItem(LAST_SESSION_KEY); } catch (e) { /* 隐私模式忽略 */ }
     Messages.clear(); // 同时 ToolCard.reset()（清空右面板时间线/统计）
     setSessionTitle("");
     applyPlanState(null); // T-0420：新会话不带上一会话的计划态
@@ -1058,15 +1078,192 @@
       : "已停止当前输出并切换会话。");
   }
 
-  // ---------- T-0490：排队轮次的可观测落点 ----------
-  // 服务端 202 排队的轮次没有 SSE 连接，结果只落会话库。这里只盯**当前会话**：
-  //   轮询轻量状态 /api/sessions/:id/queue，消息数一变就重拉 /api/sessions/:id 并回放，
-  //   15s 无变化则给「排队仍在执行」提示（不误报失败），60s 兜底收口。
-  var QUEUE_POLL_MS = 1500;
-  var QUEUE_POLL_MAX_MS = 60000;
+  // ---------- T-0555：排队 / 运行状态轮询 + 常驻活动条 ----------
+  // 服务端 202 排队的轮次没有 SSE 连接，结果只落会话库；正常长任务也要 5~10 分钟。
+  //   这里只盯**当前会话**：轮询 /api/sessions/:id/queue，把「运行进度 + 排队待办」画进
+  //   composer 上方的活动条，消息数一变就重拉会话历史。
+  //   与 T-0490 的差别：没有 60 秒寿命（到点判死是误报），只按「忙 || 深度 > 0」续命，
+  //   空闲才停；网络失败指数退避，不刷系统消息、不打断用户输入。
+  var QUEUE_POLL_MS = 2000;          // 忙或队列非空时的采样周期
+  var QUEUE_RETRY_MAX_MS = 10000;    // 网络失败指数退避上限
+  var QUEUE_STALL_SEC = 45;          // 心跳停这么久 → 疑似卡住（服务端也可直接给 状态=无响应）
+
+  function asNum(v, dflt) {
+    var n = typeof v === "number" ? v : parseFloat(v);
+    return isFinite(n) ? n : dflt;
+  }
+
+  function clipText(text, max) {
+    var s = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+    return s.length > max ? s.slice(0, max) + "…" : s;
+  }
 
   function stopQueuedPoll() {
     if (queuedPoll) { clearTimeout(queuedPoll); queuedPoll = null; }
+    queuePollId = "";
+    queueMsgBaseline = -1;
+    queueSeenBusy = false;
+    queuePollFails = 0;
+    queueIdleStreak = 0;
+  }
+
+  function hideQueueBar() {
+    queueSnapshot = null;
+    if (queueBarEl) queueBarEl.hidden = true;
+    if (queueBarRunEl) queueBarRunEl.hidden = true;
+    if (queueBarRunTextEl) queueBarRunTextEl.textContent = "";
+    if (queueBarHeadEl) queueBarHeadEl.hidden = true;
+  }
+
+  // 活动条渲染：运行段（已跑秒/步号/工具/心跳，停滞转红 + 停止本轮）+ 队列段（待办列表）。
+  //   节点只增到「当前待办条数」并复用、多退少补，反复轮询不会累积 DOM。
+  function renderQueueBar(snap) {
+    if (!queueBarEl) return;
+    queueSnapshot = snap || null;
+    var 忙 = !!(snap && snap["忙"] === true);
+    var 执行 = (snap && snap["执行"] && typeof snap["执行"] === "object") ? snap["执行"] : null;
+    var 待办 = (snap && Object.prototype.toString.call(snap["待办"]) === "[object Array]") ? snap["待办"] : [];
+    var 运行中 = 忙 && !!执行;
+    if (!运行中 && !待办.length) { hideQueueBar(); return; }
+
+    queueBarEl.hidden = false;
+
+    if (queueBarRunEl) queueBarRunEl.hidden = !运行中;
+    if (运行中 && queueBarRunTextEl) {
+      var 心跳秒 = Math.max(0, asNum(执行["心跳年龄秒"], 0));
+      var 已跑秒 = Math.max(0, asNum(snap["占用秒"], 0));
+      var 停滞 = String(执行["状态"] || "") === "无响应" || 心跳秒 >= QUEUE_STALL_SEC;
+      var 片段 = [];
+      if (停滞) {
+        片段.push("⚠ 疑似卡住：" + Math.round(心跳秒) + "s 无活动");
+      } else {
+        片段.push("⏳ 运行中 " + Math.round(已跑秒) + "s");
+        var 步号 = asNum(执行["步号"], 0);
+        if (步号 > 0) 片段.push("第 " + Math.round(步号) + " 步");
+        片段.push(String(执行["工具"] || 执行["阶段"] || "执行中"));
+        片段.push("最近活动 " + Math.round(心跳秒) + "s 前");
+      }
+      queueBarRunTextEl.textContent = 片段.join(" · ");
+      queueBarRunEl.classList.toggle("stalled", 停滞);
+      if (queueBarStopBtn) queueBarStopBtn.hidden = !停滞;
+    } else {
+      if (queueBarRunTextEl) queueBarRunTextEl.textContent = "";
+      if (queueBarStopBtn) queueBarStopBtn.hidden = true;
+    }
+
+    if (queueBarHeadEl) {
+      queueBarHeadEl.hidden = !待办.length;
+      queueBarHeadEl.textContent = 待办.length ? ("排队 " + 待办.length + " 条") : "";
+    }
+    if (queueBarListEl) {
+      while (queueBarItems.length < 待办.length) {
+        var li = document.createElement("li");
+        li.className = "qb-item";
+        queueBarListEl.appendChild(li);
+        queueBarItems.push(li);
+      }
+      while (queueBarItems.length > 待办.length) {
+        var tail = queueBarItems.pop();
+        queueBarListEl.removeChild(tail);
+      }
+      var 超时秒 = asNum(snap && snap["超时秒"], 0);
+      for (var i = 0; i < 待办.length; i++) {
+        var 项 = (待办[i] && typeof 待办[i] === "object") ? 待办[i] : {};
+        var 已等 = Math.max(0, asNum(项["已等秒"], 0));
+        var 行 = (i + 1) + ". " + clipText(项["文本"], 40) + " · 已等 " + Math.round(已等) + "s";
+        if (超时秒 > 0) {
+          var 剩余 = 超时秒 - 已等;
+          行 += 剩余 > 0 ? (" · 剩余 " + Math.round(剩余) + "s") : " · 已超时";
+        }
+        queueBarItems[i].textContent = 行;
+        queueBarItems[i].title = String(项["文本"] == null ? "" : 项["文本"]);
+      }
+    }
+  }
+
+  // ---------- T-0555：会话历史回放与「对话历史」投影 ----------
+  // 排队回执（[排队中]/[开始]/[完成]/[失败]）在会话库里是 角色=system。此前回放把它们
+  //   当助手正文渲染、又把它们塞进发给模型的历史里（等于让模型以为这些话是自己说的）。
+  //   这里分两条路：回放把它们画成 .sys 系统提示；buildApiHistory 把它们排除在对话之外。
+  // T-0554：入队即落库的用户原文带 "[排队#编号@时刻] " 前缀，只做展示剥离（编号本身仍有
+  //   服务端去重价值，但我们回传历史时不该把它当用户原话再发一遍）。
+  var QUEUE_MARK_RE = /^\[排队#\d+@\d+\]\s*/;
+
+  function stripQueueMark(text) {
+    return String(text == null ? "" : text).replace(QUEUE_MARK_RE, "");
+  }
+
+  function parseJsonLoose(v) {
+    if (v && typeof v === "object") return v;
+    try { return JSON.parse(String(v || "")); } catch (e) { return {}; }
+  }
+
+  function recordRole(m) {
+    return String((m && (m.角色 || m.role)) || "");
+  }
+
+  function hasSystemRecord(list) {
+    if (!list || !list.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (recordRole(list[i]) === "system") return true;
+    }
+    return false;
+  }
+
+  // 不含 system 记录时走 Messages.renderHistory 原路（既有行为一字不改）；
+  //   含系统回执时按记录顺序逐条回放，user/assistant/tool-* 仍交给 Messages 的同一批 API。
+  function renderSessionHistory(list) {
+    if (!hasSystemRecord(list)) {
+      Messages.renderHistory(list);
+      return;
+    }
+    Messages.clear();
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (!m || typeof m !== "object") continue;
+      var role = recordRole(m);
+      var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
+      if (role === "system") {
+        addSystem(String(content));
+      } else if (role === "user") {
+        Messages.addUser(stripQueueMark(content));
+      } else if (role === "assistant") {
+        var row = Messages.beginAssistant();
+        Messages.setAssistant(row, String(content));
+        Messages.endAssistant(row);
+        row.classList.add("static");
+      } else if (role === "tool-call") {
+        var payload = parseJsonLoose(content);
+        Messages.addToolCard({
+          种类: "工具调用", 工具名: payload["工具名"] || "", 参数: payload["参数"] || "",
+          调用id: payload["调用id"] || "", 轮次: payload["轮次"] || 0, 序号: i
+        });
+      } else if (role === "tool-result") {
+        var rp = parseJsonLoose(content);
+        var data = { 种类: "工具结果", 工具名: rp["工具名"] || "", 结果: rp["结果"] || "",
+          错误: rp["错误"] || "", 是否错误: rp["是否错误"] === true,
+          调用id: rp["调用id"] || "", 序号: i };
+        if (data["调用id"]) Messages.applyToolResult(data);
+        else if (rp["结果"]) addSystem("[工具结果" + (data["工具名"] ? " " + data["工具名"] : "") + "] " +
+          String(rp["结果"]).slice(0, 300));
+      }
+    }
+  }
+
+  // 发给 API 的对话历史：tool-* 与 system 都不算对话（system 会把排队回执变成助手正文）。
+  function buildApiHistory(list) {
+    var out = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      var m = list[i];
+      if (!m || typeof m !== "object") continue;
+      var role = recordRole(m);
+      if (role === "tool-call" || role === "tool-result" || role === "system") continue;
+      var apiRole = role === "user" ? "user" : (role === "assistant" ? "assistant" : "");
+      if (!apiRole) continue;
+      var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
+      out.push({ role: apiRole, content: apiRole === "user" ? stripQueueMark(content) : String(content) });
+    }
+    return out;
   }
 
   function refreshCurrentSession(id, quiet) {
@@ -1080,63 +1277,99 @@
         // 二次确认：异步期间用户又切了会话，绝不能把 A 的历史刷到 B 上
         if (id !== sessionId) return false;
         var list = (data && data["消息"]) || [];
-        Messages.renderHistory(list);
-        history = [];
-        for (var i = 0; i < list.length; i++) {
-          var m = list[i];
-          if (!m || typeof m !== "object") continue;
-          var rawRole = m.角色 || m.role || "";
-          if (rawRole === "tool-call" || rawRole === "tool-result") continue;
-          var role = (rawRole === "user" || m.role === "user") ? "user" : "assistant";
-          var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
-          history.push({ role: role, content: String(content) });
-        }
+        renderSessionHistory(list);
+        history = buildApiHistory(list);
         if (!quiet) addSystem("已刷新排队轮次结果（" + list.length + " 条消息）。");
         return list.length > 0;
       })
       .catch(function () { return false; });
   }
 
-  function startQueuedPoll(id) {
-    stopQueuedPoll();
+  function queuePollDelayMs() {
+    if (queuePollFails <= 0) return QUEUE_POLL_MS;
+    var d = QUEUE_POLL_MS * Math.pow(2, queuePollFails - 1);
+    return Math.min(Math.max(QUEUE_POLL_MS, d), QUEUE_RETRY_MAX_MS);
+  }
+
+  function scheduleQueuePoll(id) {
+    if (queuedPoll) { clearTimeout(queuedPoll); queuedPoll = null; }
+    queuedPoll = setTimeout(function () { pollQueueOnce(id); }, queuePollDelayMs());
+  }
+
+  // 单拍采样：忙/有深度 → 续拍；空闲 → 收口刷新 + 停轮询 + 收活动条。
+  //   首拍只立基线——202 的 [排队中] 回执在响应前就落库了，用「有没有变化」判会漏掉它；
+  //   之后任何增长都触发一次静默刷新，所以 [开始]/[完成]/[失败] 都能刷进来。
+  function pollQueueOnce(id) {
+    if (!id || id !== sessionId || queuePollId !== id) return;
+    fetch("/api/sessions/" + encodeURIComponent(id) + "/queue", { headers: apiHeaders() })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (j) {
+        if (id !== sessionId || queuePollId !== id) return;
+        queuePollFails = 0;
+        var snap = (j && typeof j === "object") ? j : {};
+        var 消息数 = asNum(snap["消息数"], 0);
+        var 深度 = asNum(snap["深度"], 0);
+        var 忙 = snap["忙"] === true;
+        var 首拍 = queueMsgBaseline < 0;
+        if (首拍) queueMsgBaseline = 消息数;
+        var 增长 = !首拍 && 消息数 > queueMsgBaseline;
+        if (增长) queueMsgBaseline = 消息数;
+        if (忙 || 深度 > 0) {
+          queueSeenBusy = true;
+          queueIdleStreak = 0;
+        } else {
+          queueIdleStreak += 1;
+        }
+        renderQueueBar(snap);
+        if (增长 && !streaming) refreshCurrentSession(id, true);
+        if (忙 || 深度 > 0) { scheduleQueuePoll(id); return; }
+        // 空闲要连着两拍才算真的收口：占用是异步释放的，单拍空闲会把「刚开始的那一轮」
+        //   误判成结束（202 之后尤其常见）。
+        if (queueIdleStreak < 2) { scheduleQueuePoll(id); return; }
+        // 空闲：这一轮排队跑完了 → 补一次刷新（结果与回执都已落库），然后彻底收口
+        if (queueSeenBusy && !streaming) {
+          queueMsgBaseline = 消息数;
+          refreshCurrentSession(id, true);
+        }
+        stopQueuedPoll();
+        if (!streaming) hideQueueBar();
+      })
+      .catch(function () {
+        if (id !== sessionId || queuePollId !== id) return;
+        queuePollFails += 1;          // 网络抖动：退避重试，不刷系统消息、不打断输入
+        scheduleQueuePoll(id);
+      });
+  }
+
+  // knownCount：界面上此刻已经渲染的消息数（切会话时就是 list.length）。
+  //   基线取「界面已知」而不是「第一拍采样」——202 的 [排队中] 回执在响应前就落库了，
+  //   用第一拍立基线会把这条回执永久吞掉（T-0555 现场就是这个症状）。
+  function startQueuedPoll(id, knownCount) {
     if (!id) return;
-    var 开始 = Date.now();
-    var lastCount = -1;
-    var warned = false;
-    function tick() {
-      if (id !== sessionId) { stopQueuedPoll(); return; }
-      fetch("/api/sessions/" + encodeURIComponent(id) + "/queue", { headers: apiHeaders() })
-        .then(function (resp) { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
-        .then(function (j) {
-          if (id !== sessionId) { stopQueuedPoll(); return; }
-          var count = j && typeof j["消息数"] === "number" ? j["消息数"] : 0;
-          if (lastCount < 0) lastCount = count;
-          if (count > lastCount) {
-            lastCount = count;
-            refreshCurrentSession(id, false);
-          } else if (!warned && Date.now() - 开始 >= 15000 && j && j["深度"] > 0) {
-            warned = true;
-            addSystem("排队轮次仍在执行中，界面将在结果落库后自动刷新。");
-          }
-          if (!warned && j && typeof j["深度"] === "number" && j["深度"] === 0 && count > 0 &&
-              Date.now() - 开始 >= QUEUE_POLL_MS) {
-            // 队列空且消息数变化过：已落库（上面已刷新），再刷一次兜底后收口
-            refreshCurrentSession(id, true);
-            stopQueuedPoll();
-            return;
-          }
-          if (Date.now() - 开始 >= QUEUE_POLL_MAX_MS) {
-            addSystem("排队轮次超过 60 秒未返回结果，请查看会话历史或重试。", true);
-            stopQueuedPoll();
-            return;
-          }
-          queuedPoll = setTimeout(tick, QUEUE_POLL_MS);
-        })
-        .catch(function () {
-          if (id === sessionId) queuedPoll = setTimeout(tick, QUEUE_POLL_MS);
-        });
-    }
-    queuedPoll = setTimeout(tick, QUEUE_POLL_MS);
+    if (queuePollId === id && queuedPoll) return;   // 同一会话已在盯，不重置采样节奏
+    stopQueuedPoll();
+    queuePollId = id;
+    queueMsgBaseline = (typeof knownCount === "number" && knownCount >= 0) ? knownCount : -1;
+    queueSeenBusy = false;
+    queuePollFails = 0;
+    queueIdleStreak = 0;
+    pollQueueOnce(id);                              // 立即探一次（切会话/202/刷新后马上可见）
+  }
+
+  // T-0555：记住/恢复当前会话（只存 id 字符串，绝不存 token）。
+  //   刷新页面后服务端可能还在跑那一轮；恢复会话才能接上 /queue 的活动条。
+  var LAST_SESSION_KEY = "lh.session";
+
+  function rememberSession(id) {
+    if (!id) return;
+    try { localStorage.setItem(LAST_SESSION_KEY, String(id)); } catch (e) { /* 隐私模式忽略 */ }
+  }
+
+  function savedSession() {
+    try { return localStorage.getItem(LAST_SESSION_KEY) || ""; } catch (e) { return ""; }
   }
 
   // 切换会话：拉取完整历史并回放
@@ -1163,21 +1396,15 @@
         currentAssistantIndex = -1;
         currentBubble = null;
         userBubble = null;
-        // 回放到 UI（同时重置工具卡片注册表/时间线）
-        Messages.renderHistory(list);
+        // 回放到 UI（同时重置工具卡片注册表/时间线）；T-0555：system 回执画成 .sys，不进助手正文。
+        //   不含 system 记录时仍走 Messages.renderHistory 原路径（既有回放行为一字不改）。
+        if (hasSystemRecord(list)) renderSessionHistory(list);
+        else Messages.renderHistory(list);
         announceStreamAborted(abortedQueue); // T-0422：切会话的交代放在渲染之后，不会被清屏带走
-        // 同步本地 history，保证后续请求带上文
-        for (var i = 0; i < list.length; i++) {
-          var m = list[i];
-          if (!m || typeof m !== "object") continue;
-          var rawRole = m.角色 || m.role || "";
-          // tool-call / tool-result 仅用于 UI 回放，不作为对话历史发给 API
-          if (rawRole === "tool-call" || rawRole === "tool-result") continue;
-          var role = (rawRole === "user" || m.role === "user") ? "user" : "assistant";
-          var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
-          history.push({ role: role, content: String(content) });
-        }
+        // 同步本地 history（T-0555：tool-* 与 system 回执都不算对话）
+        history = buildApiHistory(list);
         if (window.Sidebar) Sidebar.setActive(id);
+        rememberSession(id);   // T-0555：刷新页面后据此恢复会话，才能接上还在跑的那一轮
         setSessionTitle("");
         refreshSessionTitle(id);
         applyPlanState(data && data["计划"] ? data["计划"] : null);
@@ -1199,9 +1426,10 @@
         applySessionMode(data["模式"], data["权限预设"], data["沙箱模式"]); // T-0397/T-0551：恢复该会话的模式/权限/沙箱
         if (list.length) addSystem("已载入会话历史（" + list.length + " 条消息）。");
         else addSystem("该会话暂无历史消息。");
-        // T-0490：切回会话时若服务端还有排队待办在跑，订阅刷新（只盯这个 id）
+        // T-0490/T-0555：切回会话时若服务端还在跑/还有待办，订阅刷新（只盯这个 id）；
+        //   基线 = 刚渲染的消息数，服务端比它多就说明期间落库了新东西
         stopQueuedPoll();
-        startQueuedPoll(id);
+        startQueuedPoll(id, list.length);
       })
       .catch(function (e) {
         announceStreamAborted(abortedQueue);
@@ -1407,6 +1635,24 @@
     if (currentBubble) { currentBubble.remove(); currentBubble = null; }
     if (userBubble) { userBubble.remove(); userBubble = null; }
     if (text) { inputEl.value = text; inputEl.focus(); autoResize(); updateCharCount(); }
+  }
+
+  // T-0555：202 的受理徽标——消息气泡原地留着，只挂一枚「排队中 · 第 N 位」；
+  //   点徽标展开全文（气泡本来就带原文，这里补的是「服务端确实收下了」的可见状态），
+  //   绝不把原文回填进输入框（那会诱发重复发送）。
+  function markUserBubbleQueued(row, pos, text) {
+    if (!row || typeof row.appendChild !== "function") return null;
+    var badge = document.createElement("div");
+    badge.className = "queued-badge";
+    badge.textContent = "排队中 · 第 " + Math.round(asNum(pos, 1)) + " 位";
+    badge.title = text ? String(text) : "排队中";
+    var full = document.createElement("span");
+    full.className = "queued-full";
+    full.textContent = text ? String(text) : "";
+    badge.appendChild(full);
+    badge.addEventListener("click", function () { badge.classList.toggle("open"); });
+    row.appendChild(badge);
+    return badge;
   }
 
   // ---------- E3：工具事件帧 ----------
@@ -1677,13 +1923,17 @@
       setStatus("ok");
       // T-0398：上送成功才清 chips（这里的"成功"= 服务端已受理本条消息）
       if (sentAttachments) clearAttachments();
-      // T-0407 需求五：服务端判定「会话正忙」→ 202 排队（已收下，不是失败）
+      // T-0407 需求五 / T-0555：服务端判定「会话正忙」→ 202 排队（已收下，不是失败）。
+      //   202 绝不能再走 rollbackTurn：那会把用户刚发的话从界面抹掉、又塞回输入框，
+      //   用户以为没发出去就再点一次 → 又 202 → 位置 +1（现场截图里那个死循环）。
       if (resp.status === 202) {
         return resp.json().catch(function () { return {}; }).then(function (j) {
-          rollbackTurn(isCommand ? "" : text);
+          var 位置 = asNum(j && j["位置"], 1);
           var qsid = sessionId || (j && j["会话"]) || "";
-          addSystem("服务端已排队（位置 " + ((j && j["位置"]) || 1) + "）：当前会话正在跑，本条结束后自动执行；" +
-            "结果会自动刷新到当前会话。");
+          // 用户气泡保留，只挂「排队中 · 第 N 位」徽标；原文已在 history 里（不重复发送）
+          markUserBubbleQueued(userBubble, 位置, text);
+          addSystem("服务端已排队（第 " + Math.round(位置) + " 位）：当前会话正在跑，本条结束后自动执行，" +
+            "进度见输入框上方的活动条。");
           startQueuedPoll(qsid);
           return null;
         });
@@ -1964,6 +2214,12 @@
   if (steerBtn) steerBtn.addEventListener("click", steerIntoRunning);
   // T-0421 红线：stopStreaming 只能注册一次；任务条上的「停止任务」共用同一入口
   if (taskStopBtn) taskStopBtn.addEventListener("click", function () { stopStreaming(); });
+  // T-0555：活动条上的「停止本轮」——走既有任务控制 stop（失败由 taskControl 回显理由）
+  if (queueBarStopBtn) queueBarStopBtn.addEventListener("click", function () {
+    taskControl("stop").then(function (j) {
+      if (j && j.ok) addSystem("已请求停止本轮。");
+    });
+  });
   // 工具卡片右侧控制按钮的回调注入
   if (window.ToolCard && window.ToolCard.setControlHandler) {
     window.ToolCard.setControlHandler(controlTool);
@@ -2177,6 +2433,15 @@
   checkConfig();
   loadPermissions();
 
+  // T-0555：刷新页面后也要接上服务端还在跑的那一轮——恢复上次会话，
+  //   selectSession 落地后会立刻探一次 /queue，活动条随之出现（否则界面一片空白）。
+  (function resumeLastSession() {
+    if (sessionId) return;
+    var wanted = params.get("session") || savedSession();
+    if (!wanted) return;
+    selectSession(wanted);
+  })();
+
   // T-0454：测试专用调试钩子——只在 window.__LH_TEST__ 为真时挂载（生产零开销零暴露）。
   //   行为测试（node + DOM 桩）经此驱动真实 handleFrame / setStreaming / sendMessage，
   //   并可注入假时钟推进看门狗。生产环境 window.__LH_TEST__ 恒为 undefined。
@@ -2190,6 +2455,15 @@
       refreshCurrentSession: refreshCurrentSession,
       startQueuedPoll: startQueuedPoll,
       stopQueuedPoll: stopQueuedPoll,
+      // T-0555：单拍采样/活动条渲染/历史投影——行为测试直接驱动，不必等真实 2s 节拍
+      probeQueue: pollQueueOnce,
+      renderQueueBar: renderQueueBar,
+      renderSessionHistory: renderSessionHistory,
+      buildApiHistory: buildApiHistory,
+      pollState: function () {
+        return { id: queuePollId, timer: !!queuedPoll, baseline: queueMsgBaseline,
+          items: queueBarItems.length };
+      },
       selectSession: selectSession,
       nowMs: nowMs,
       state: function () {
