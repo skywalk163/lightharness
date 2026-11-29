@@ -311,6 +311,11 @@ def test_cd守卫_间接形式也判定(tmp_path):
     root = tmp_path / '工程'
     root.mkdir()
     (root / '子').mkdir()
+    # T-0564：「脚本文件」这一条原来写死 /tmp/x.sh，脚本根本不存在时 sh 必 rc=2
+    # （在 88 上碰巧残留过该文件才显绿）。改成在用例目录里真写一个脚本，
+    # 语义不变（根外脚本路径不该被 cd 守卫误杀），但结果变得可复现。
+    _脚本 = tmp_path / 'x.sh'
+    _脚本.write_text('echo ok\n', encoding='utf-8')
 
     # 值：light 字面量（按命令内引号选择单/双引号包裹）
     bad = {
@@ -331,7 +336,7 @@ def test_cd守卫_间接形式也判定(tmp_path):
         # 那是用例写错了（不是守卫问题）；包一层 sh 才真正验「sudo 包装词被拆开后，
         # 内层 cd 目标仍在根内 → 放行」。
         'sudo根内': f'\'sudo -E sh -c "cd {_lp(root)}/子"\'',
-        '脚本文件': '"sh /tmp/x.sh"',
+        '脚本文件': f'"sh {_lp(_脚本)}"',
     }
     # T-0564：「sudo 根内」要 root 才跑得通，宿主无免密 sudo 时（容器/CI 常态）
     # 它必红且与被测逻辑无关 —— 去掉这一条，其余间接形式照旧全断言。
