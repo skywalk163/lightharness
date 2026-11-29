@@ -327,7 +327,10 @@ def test_cd守卫_间接形式也判定(tmp_path):
         'eval根内': f"'eval \"cd {_lp(root)}/子\"'",
         'shc根内': f'\'sh -c "cd {_lp(root)}/子"\'',
         'then根内': f'"if true; then cd {_lp(root)}/子; fi"',
-        'sudo根内': f'"sudo -E cd {_lp(root)}/子"',
+        # 用 sh -c 承载内层 cd：`sudo -E cd …` 里 cd 是 shell 内建，永远 rc!=0，
+        # 那是用例写错了（不是守卫问题）；包一层 sh 才真正验「sudo 包装词被拆开后，
+        # 内层 cd 目标仍在根内 → 放行」。
+        'sudo根内': f'\'sudo -E sh -c "cd {_lp(root)}/子"\'',
         '脚本文件': '"sh /tmp/x.sh"',
     }
     # T-0564：「sudo 根内」要 root 才跑得通，宿主无免密 sudo 时（容器/CI 常态）
