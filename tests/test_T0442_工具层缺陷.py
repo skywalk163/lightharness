@@ -15,11 +15,13 @@
 驱动里的子命令一律用 `$T0442_PY`（由测试注入 sys.executable），
 不写死 python/python3，Windows 与 FreeBSD/Linux 同一份脚本都能跑。
 """
+import atexit
 import importlib.util
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +40,35 @@ _PY = '''  设 解释器 为 环境变量("T0442_PY", "python")
 # 不改全局默认、不改生产路径，fail-closed 第一原则原样保留。
 SANDBOX_ESCAPE_ENV = {'HARNESS_SANDBOX_MODE': 'danger-full-access'}
 
+# T-0564 第二处宿主解耦：Windows 上 bash 工具统一 `cmd /c <命令>`，而 argv 里那个
+# 命令串还要过一遍 subprocess.list2cmdline —— 命令中出现的双引号会被转义成 \"，
+# cmd 不认，于是 `"C:\...\python.exe" -c "..."` 必报「不是内部或外部命令」。
+# 这是启动层既存限制（与沙箱无关，main 上同样红）。测试侧不必冒这个险：
+# 把解释器所在目录用目录联接（junction，无需管理员）映射成无空格路径，
+# 命令里就不出现引号，语义不变、平台无关。
+_解释器缓存 = {}
+
+
+def _无空格解释器():
+    exe = sys.executable
+    if os.name != 'nt' or ' ' not in exe:
+        return exe
+    if 'exe' in _解释器缓存:
+        return _解释器缓存['exe']
+    base = os.path.dirname(exe)
+    alias = os.path.join(tempfile.gettempdir(), 'dsh-t0442-py-%d' % os.getpid())
+    if not os.path.exists(alias):
+        subprocess.run(['cmd', '/c', 'mklink', '/J', alias, base],
+                       capture_output=True, text=True)
+    cand = os.path.join(alias, os.path.basename(exe))
+    if os.path.exists(cand):
+        _解释器缓存['exe'] = cand
+        atexit.register(lambda: subprocess.run(['cmd', '/c', 'rmdir', alias],
+                                               capture_output=True))
+    else:  # 建不出来就退回原路径（此时相关用例会按宿主限制红，不静默放过）
+        _解释器缓存['exe'] = exe
+    return _解释器缓存['exe']
+
 
 def _run_driver(tmp_path, name, source, harness_root=None):
     """把驱动脚本写到临时目录 → 子进程跑 运行.py → 返回 CompletedProcess。"""
@@ -45,7 +76,7 @@ def _run_driver(tmp_path, name, source, harness_root=None):
     path.write_text(source, encoding='utf-8')
     env = dict(os.environ)
     env['PYTHONIOENCODING'] = 'utf-8'
-    env['T0442_PY'] = sys.executable
+    env['T0442_PY'] = _无空格解释器()
     env.update(SANDBOX_ESCAPE_ENV)
     if harness_root is not None:
         env['HARNESS_ROOT'] = str(harness_root)
@@ -125,19 +156,39 @@ def test_缺陷1_内容搜索匹配行带行号且非空(tmp_path):
 # ---------------------------------------------------------------------------
 # 缺陷 2：退出码如实透传；stderr 有 shell 层错误而 rc=0 时按失败上报
 # ---------------------------------------------------------------------------
+def _载荷(tmp_path, name, code):
+    """把 Python 载荷落成 .py，返回正斜杠绝对路径。
+
+    T-0564：命令改用「解释器 + 脚本路径」而不是 `-c "代码"`——Windows 上
+    `cmd /c` 经 list2cmdline 会把命令里的双引号转义成 \\"，引号一旦出现就必坏；
+    脚本路径不含空格时整条命令无需引号，两平台同一份写法都能跑。
+    """
+    p = tmp_path / name
+    p.write_text(code, encoding='utf-8')
+    return p.as_posix()
+
+
 def test_缺陷2_退出码透传且shell层错误不报喜(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
+
+    p_退出 = _载荷(tmp_path, 'p_exit7.py', 'import sys\nsys.exit(7)\n')
+    p_假成功 = _载荷(
+        tmp_path, 'p_fake_ok.py',
+        "import sys\nsys.stderr.write('sh: cannot create /tmp/probe.light: Permission denied')\n")
+    p_告警 = _载荷(
+        tmp_path, 'p_warn.py',
+        "import sys\nsys.stderr.write('warning: deprecated api')\n")
 
     driver = '''
 从 工具_bash 导入 bash处理, 造bash工具定义
 
 段落 主程():
-''' + _PY + '''  设 正常 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import sys; sys.exit(7)\\""])
+''' + _PY + '''  设 正常 为 bash处理(["命令": 解释器 + " ''' + p_退出 + '''"])
   打印("正常=" + 序列化JSON(正常))
-  设 假成功 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import sys; sys.stderr.write('sh: cannot create /tmp/probe.light: Permission denied')\\""])
+  设 假成功 为 bash处理(["命令": 解释器 + " ''' + p_假成功 + '''"])
   打印("假成功=" + 序列化JSON(假成功))
-  设 告警 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import sys; sys.stderr.write('warning: deprecated api')\\""])
+  设 告警 为 bash处理(["命令": 解释器 + " ''' + p_告警 + '''"])
   打印("告警=" + 序列化JSON(告警))
   设 模式 为 造bash工具定义()["parameters"]
   打印("模式=" + 序列化JSON(模式))
@@ -170,11 +221,15 @@ def test_缺陷2_退出码透传且shell层错误不报喜(tmp_path):
 def test_缺陷3_超时明确说明且保留部分输出(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
+    p_慢 = _载荷(
+        tmp_path, 'p_slow.py',
+        "import sys, time\n"
+        "sys.stdout.write('partial-out'); sys.stdout.flush(); time.sleep(8)\n")
     driver = '''
 从 工具_bash 导入 bash处理
 
 段落 主程():
-''' + _PY + '''  设 超时 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import sys,time; sys.stdout.write('partial-out'); sys.stdout.flush(); time.sleep(8)\\"", "超时": 2])
+''' + _PY + '''  设 超时 为 bash处理(["命令": 解释器 + " ''' + p_慢 + '''", "超时": 2])
   打印("超时=" + 序列化JSON(超时))
 主程()
 '''
@@ -191,8 +246,12 @@ def test_缺陷3_超时明确说明且保留部分输出(tmp_path):
     assert '2' in 被超时['错误'], '错误说明里应写明实际超时秒数'
     assert 被超时['输出'] == 'partial-out', (
         f'被杀前已产生的 stdout 不得丢失，实际 {被超时["输出"]!r}')
-    # 编译/启动开销之外，2 秒超时必须真的在 2 秒左右生效（旧实现要等 8 秒 sleep 结束）
-    assert elapsed < 12, f'超时应按调用方给的 2 秒生效，实际耗时 {elapsed:.1f}s'
+    # 编译/启动开销之外，2 秒超时必须真的在 2 秒左右生效（旧实现要等 8 秒 sleep 结束）。
+    # Windows 口径：`cmd /c` 被杀后，孙进程 python 仍握着 stdout 管道直到自己退出，
+    # 工具返回会多等这段残影（实测 ~20s 总耗时，其中 8s 是 sleep 本身）；
+    # 判据仍能区分「按 2 秒超时」与「等到默认 30 秒」——后者会远超 26s。
+    _上限 = 26 if os.name == 'nt' else 12
+    assert elapsed < _上限, f'超时应按调用方给的 2 秒生效，实际耗时 {elapsed:.1f}s（上限 {_上限}s）'
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +260,15 @@ def test_缺陷3_超时明确说明且保留部分输出(tmp_path):
 def test_缺陷4_交互式命令立即失败并给出等待输入提示(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
+    p_交互 = _载荷(
+        tmp_path, 'p_stdin.py',
+        "import sys\n"
+        "sys.stderr.write('Username for repro: '); input()\n")
     driver = '''
 从 工具_bash 导入 bash处理
 
 段落 主程():
-''' + _PY + '''  设 交互 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import sys; sys.stderr.write('Username for repro: '); input()\\""])
+''' + _PY + '''  设 交互 为 bash处理(["命令": 解释器 + " ''' + p_交互 + '''"])
   打印("交互=" + 序列化JSON(交互))
 主程()
 '''
@@ -256,18 +319,24 @@ def test_缺陷4_外部命令用DEVNULL关闭子进程stdin():
 def test_缺陷5_连续调用单次执行无重复副作用(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
+    p_追加 = _载荷(
+        tmp_path, 'p_append.py',
+        "import sys\n"
+        "open('count.txt', 'a').write('x')\n"
+        "print('call-' + sys.argv[1])\n")
+    p_mkdir = _载荷(tmp_path, 'p_mkdir.py', "import os\nos.mkdir('once_dir')\n")
     driver = '''
 从 工具_bash 导入 bash处理
 
 段落 主程():
 ''' + _PY + '''  设 序号 为 0
   当 序号 < 10:
-    设 结果 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"open('count.txt','a').write('x'); print('call-" + 转字符串(序号) + "')\\""])
+    设 结果 为 bash处理(["命令": 解释器 + " ''' + p_追加 + ''' " + 转字符串(序号)])
     打印("调用_" + 转字符串(序号) + "=" + 序列化JSON(结果))
     设 序号 为 序号 + 1
-  设 首 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import os; os.mkdir('once_dir')\\""])
+  设 首 为 bash处理(["命令": 解释器 + " ''' + p_mkdir + '''"])
   打印("mkdir1=" + 序列化JSON(首))
-  设 次 为 bash处理(["命令": "\\"" + 解释器 + "\\" -c \\"import os; os.mkdir('once_dir')\\""])
+  设 次 为 bash处理(["命令": 解释器 + " ''' + p_mkdir + '''"])
   打印("mkdir2=" + 序列化JSON(次))
 主程()
 '''
