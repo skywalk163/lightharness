@@ -1,0 +1,619 @@
+# 沙箱_windows.light —— T-0549：Windows windows-acl（受限 token runner）约束封装（纯逻辑封装层）
+#
+# 对齐 沙箱_freebsd / 沙箱_bwrap / 沙箱_seatbelt 确立的封装层模式：
+#   解析运行器 → 生成 ACL 规格 → 构造约束 argv → 运行时失败分类 → 工作区根验证。
+# 纯逻辑层只做「规格 + argv」；真正的 CreateRestrictedToken / CreateProcessAsUserW
+# 由内嵌包装代码（或外部运行器）在 Windows 真机上执行。
+#
+# 安全模型（诚实声明：本后端强度 = partial，对齐 沙箱探测.强度表["windows-acl"]）：
+#   - 受限 token：CreateRestrictedToken(DISABLE_MAX_PRIVILEGE) 抹掉全部特权
+#     （只剩 SeChangeNotifyPrivilege），并把 BUILTIN\Administrators 置为
+#     deny-only（SE_GROUP_USE_FOR_DENY_ONLY），使其不再带来管理员级写面；
+#     常规用户 SID 与 Everyone 保留（不额外收窄正常访问）。
+#     高危特权（SeDebugPrivilege / SeTcbPrivilege / SeBackupPrivilege / ...）
+#     在创建后**回读 token 特权表自检**，仍在则运行器失败退出 2（不留假实现）。
+#   - DACL 收紧：按 mode 对 workspace 根写入显式 ACE（含 (OI)(CI) 继承）：
+#       read-only       → 允许 当前用户 GENERIC_READ|GENERIC_EXECUTE，
+#                         拒绝 Everyone FILE_WRITE_DATA/APPEND/WRITE_EA/
+#                         WRITE_ATTRIBUTES/DELETE/FILE_DELETE_CHILD（deny 优先，
+#                         连继承来的「用户完全控制」ACE 也压不住）。
+#       workspace-write → 只允许 当前用户 MODIFY，不给其它盘符额外授权
+#                         （workspace 外的写面由受限 token 收窄后的用户 DACL 决定）。
+#       danger-full-access → 不封装（唯一显式逃生口）。
+#   - 原 DACL 在运行前取回、子进程退出后复原：deny ACE 只在受控进程存活期内生效，
+#     不会把用户的 workspace 目录 ACL 永久改坏。
+#   - 子进程进 job object（KILL_ON_JOB_CLOSE + ActiveProcessLimit=32）：
+#     运行器被杀/退出时整棵子进程树随之终止。
+#   - 无网络=假：本后端**不**封网络（不虚报能力）。
+#
+# 已知边界（partial 的由来，勿读成 full）：
+#   1) workspace 外的写只按「受限 token 下的用户 DACL」判定：用户本身可写的位置
+#      （如 %TEMP%，本机 C:\Windows\Temp 还被显式授予该用户）仍然可写；
+#      仅管理员组才可写的位置（C:\Windows\System32）会被 ACCESS_DENIED（真机实测）。
+#   2) DACL 是持久对象，目录所有者对 DACL 有隐式 WRITE_DAC：同用户 SID 且为所有者
+#      的恶意子进程理论上可改写 DACL 再写（这也是本后端只能算 partial 的关键原因）。
+#
+# ⚠️ 本机 Windows 可跑真机 e2e（tests/test_T0549_windows_acl后端.py 里的 win32 用例）；
+#    其它平台只跑纯逻辑用例（不启动 CreateRestrictedToken）。
+
+导入 sys
+从 环境 导入 获取环境变量
+从 沙箱_freebsd 导入 验证工作目录
+从 字符串处理 导入 匹配正则, 替换
+从 内置核心列表 导入 列表包含
+从 内置核心字典 导入 字典包含键
+从 JSON 导入 序列化JSON
+
+# 运行器解析序里的环境变量（对齐 沙箱_freebsd.解析jail二进制 的 DSH_*_BIN 约定）
+设 默认acl运行器环境变量 为 "DSH_WIN_ACL_RUNNER"
+
+# 后端执行强度：受限 token + workspace DACL 只能治理部分写面 → partial
+# （对齐 STATIC_ENFORCEMENT / 沙箱探测.强度表["windows-acl"]='partial'）
+设 执行强度partial 为 "partial"
+
+# 内核/Windows 拒绝方言（对齐 DENIAL_SIGNATURES['windows-acl']）：
+#   Win32 ERROR_ACCESS_DENIED 在 Python 里呈现 "Permission denied"（英文）
+#   或 "[WinError 5] 拒绝访问。"（中文语言包）；只读介质另有 read-only 方言。
+设 拒绝签名表 为 ["access is denied", "拒绝访问", "permission denied", "read-only file system"]
+
+# 运行器失败规则（对齐 RUNNER_FAILURE_RULES['windows-acl']）：
+#   内嵌/外部运行器自身报错统一打印 "dsh-win-acl: fatal: <detail>" 并退出 2；
+#   据此区分「命令自身失败」与「沙箱运行器失败（命令未执行）」。
+设 运行器失败退出码 为 [2]
+设 运行器失败签名 为 ["dsh-win-acl: fatal: "]
+
+# windows-acl 模式闭集（danger-full-access 不封装，显式逃生口）
+设 windows模式词汇 为 ["read-only", "workspace-write"]
+
+# 受限 token 规格
+设 禁用最大特权 为 真
+设 保留SID表 为 ["当前用户", "Everyone"]
+设 默认受限SID表 为 []
+# 高危特权清单：创建受限 token 后回读特权表逐项自检，仍存在即运行器失败。
+设 禁用特权表 为 ["SeDebugPrivilege", "SeTcbPrivilege", "SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege", "SeLoadDriverPrivilege", "SeCreateTokenPrivilege", "SeImpersonatePrivilege", "SeAssignPrimaryTokenPrivilege", "SeSecurityPrivilege", "SeRelabelPrivilege", "SeManageVolumePrivilege", "SeCreateSymbolicLinkPrivilege", "SeEnableDelegationPrivilege"]
+
+# 访问掩码表（名字 → Win32 ACCESS_MASK 具体位；用具体位而非 GENERIC_* 位，
+# 因为访问检查只对「请求掩码」做 generic 映射，ACE 里的 GENERIC_* 位不会展开）。
+设 掩码表 为 ["GENERIC_READ": 1179785, "GENERIC_EXECUTE": 1179808, "MODIFY": 1245631, "FILE_WRITE_DATA": 2, "FILE_APPEND_DATA": 4, "FILE_WRITE_EA": 16, "FILE_WRITE_ATTRIBUTES": 256, "DELETE": 65536, "FILE_DELETE_CHILD": 64]
+
+# read-only：允许 读+执行，拒绝 全部写位 + 删除位（deny ACE 优先于任何 allow ACE）
+设 只读允许掩码名 为 ["GENERIC_READ", "GENERIC_EXECUTE"]
+设 只读拒绝掩码名 为 ["FILE_WRITE_DATA", "FILE_APPEND_DATA", "FILE_WRITE_EA", "FILE_WRITE_ATTRIBUTES", "DELETE", "FILE_DELETE_CHILD"]
+# workspace-write：只允许 MODIFY（读写执行+删除），不额外收窄
+设 可写允许掩码名 为 ["MODIFY"]
+
+# 内嵌包装代码（纯 ASCII Python，由 进程树 以
+#   [sys.executable, "-c", 包装代码, "--workspace", 根, "--mode", 模式, "--acl", 规格JSON, "--", 命令...]
+# 启动；也可用 DSH_WIN_ACL_RUNNER 指向外部同契约运行器）：
+#   1) 解析 "--" 前的选项，ACL 规格以 JSON 传入（与 生成acl规格 逐字一致，不二次推算）
+#   2) CreateRestrictedToken(DISABLE_MAX_PRIVILEGE + Administrators deny-only) 建受限 token
+#   3) 回读 token 特权表，仍持有高危特权 → "dsh-win-acl: fatal: ..." 退出 2
+#   4) GetNamedSecurityInfo 取回原 DACL → InitializeAcl/AddAccess* 建新 DACL →
+#      SetNamedSecurityInfoW 落到 workspace 根（运行结束后复原原 DACL）
+#   5) CreateProcessAsUserW（CREATE_SUSPENDED）→ 入 job object → ResumeThread → 等待 → 透传退出码
+设 包装代码 为 """
+import ctypes
+import json
+import subprocess
+import sys
+from ctypes import wintypes
+
+SIG = 'dsh-win-acl: fatal: '
+
+TOKEN_QUERY = 0x0008
+TOKEN_DUPLICATE = 0x0002
+TOKEN_ASSIGN_PRIMARY = 0x0001
+DISABLE_MAX_PRIVILEGE = 0x0001
+SE_PRIVILEGE_ENABLED = 0x00000002
+TOKEN_USER_CLASS = 1
+TOKEN_PRIVILEGES_CLASS = 3
+SE_FILE_OBJECT = 1
+DACL_SECURITY_INFORMATION = 0x00000004
+ACCESS_ALLOWED_ACE_TYPE = 0x0
+ACCESS_DENIED_ACE_TYPE = 0x1
+OBJECT_INHERIT_ACE = 0x1
+CONTAINER_INHERIT_ACE = 0x2
+CREATE_SUSPENDED = 0x00000004
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
+STARTF_USESTDHANDLES = 0x00000100
+INFINITE = 0xFFFFFFFF
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+JOB_OBJECT_EXTENDED_INFORMATION_CLASS = 9
+SE_GROUP_USE_FOR_DENY_ONLY = 0x00000010
+ADMINISTRATORS_SID = 'S-1-5-32-544'
+
+advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+
+
+def fail(msg):
+    sys.stderr.write(SIG + str(msg) + chr(10))
+    sys.exit(2)
+
+
+class ACL(ctypes.Structure):
+    _fields_ = [('AclRevision', wintypes.BYTE), ('Sbz1', wintypes.BYTE),
+                ('AclSize', wintypes.WORD), ('AceCount', wintypes.WORD),
+                ('Sbz2', wintypes.WORD)]
+
+
+class SID_AND_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [('Sid', ctypes.c_void_p), ('Attributes', wintypes.DWORD)]
+
+
+class TOKEN_USER(ctypes.Structure):
+    _fields_ = [('User', SID_AND_ATTRIBUTES)]
+
+
+class LUID(ctypes.Structure):
+    _fields_ = [('LowPart', wintypes.DWORD), ('HighPart', wintypes.LONG)]
+
+
+class LUID_AND_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [('Luid', LUID), ('Attributes', wintypes.DWORD)]
+
+
+class TOKEN_PRIVILEGES(ctypes.Structure):
+    _fields_ = [('PrivilegeCount', wintypes.DWORD),
+                ('Privileges', LUID_AND_ATTRIBUTES * 128)]
+
+
+class STARTUPINFO(ctypes.Structure):
+    _fields_ = [('cb', wintypes.DWORD), ('lpReserved', wintypes.LPWSTR),
+                ('lpDesktop', wintypes.LPWSTR), ('lpTitle', wintypes.LPWSTR),
+                ('dwX', wintypes.DWORD), ('dwY', wintypes.DWORD),
+                ('dwXSize', wintypes.DWORD), ('dwYSize', wintypes.DWORD),
+                ('dwXCountChars', wintypes.DWORD),
+                ('dwYCountChars', wintypes.DWORD),
+                ('dwFillAttribute', wintypes.DWORD),
+                ('dwFlags', wintypes.DWORD),
+                ('wShowWindow', wintypes.WORD), ('cbReserved2', wintypes.WORD),
+                ('lpReserved2', ctypes.c_void_p),
+                ('hStdInput', wintypes.HANDLE), ('hStdOutput', wintypes.HANDLE),
+                ('hStdError', wintypes.HANDLE)]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [('hProcess', wintypes.HANDLE), ('hThread', wintypes.HANDLE),
+                ('dwProcessId', wintypes.DWORD), ('dwThreadId', wintypes.DWORD)]
+
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64),
+                ('PerJobUserTimeLimit', ctypes.c_int64),
+                ('LimitFlags', wintypes.DWORD),
+                ('MinimumWorkingSetSize', ctypes.c_size_t),
+                ('MaximumWorkingSetSize', ctypes.c_size_t),
+                ('ActiveProcessLimit', wintypes.DWORD),
+                ('Affinity', ctypes.c_size_t),
+                ('PriorityClass', wintypes.DWORD),
+                ('SchedulingClass', wintypes.DWORD)]
+
+
+class IO_COUNTERS(ctypes.Structure):
+    _fields_ = [('ReadOperationCount', ctypes.c_uint64),
+                ('WriteOperationCount', ctypes.c_uint64),
+                ('OtherOperationCount', ctypes.c_uint64),
+                ('ReadTransferCount', ctypes.c_uint64),
+                ('WriteTransferCount', ctypes.c_uint64),
+                ('OtherTransferCount', ctypes.c_uint64)]
+
+
+class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [('BasicLimitInformation', JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ('IoInfo', IO_COUNTERS),
+                ('ProcessMemoryLimit', ctypes.c_size_t),
+                ('JobMemoryLimit', ctypes.c_size_t),
+                ('PeakProcessMemoryUsed', ctypes.c_size_t),
+                ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+
+advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.HANDLE)]
+advapi32.OpenProcessToken.restype = wintypes.BOOL
+advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                         ctypes.c_void_p, wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.DWORD)]
+advapi32.GetTokenInformation.restype = wintypes.BOOL
+advapi32.CreateRestrictedToken.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+    wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+    ctypes.POINTER(wintypes.HANDLE)]
+advapi32.CreateRestrictedToken.restype = wintypes.BOOL
+advapi32.AdjustTokenPrivileges.argtypes = [
+    wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(TOKEN_PRIVILEGES),
+    wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+advapi32.AdjustTokenPrivileges.restype = wintypes.BOOL
+advapi32.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR,
+                                           wintypes.LPCWSTR,
+                                           ctypes.POINTER(LUID)]
+advapi32.LookupPrivilegeValueW.restype = wintypes.BOOL
+advapi32.LookupPrivilegeNameW.argtypes = [wintypes.LPCWSTR,
+                                          ctypes.POINTER(LUID),
+                                          wintypes.LPWSTR,
+                                          ctypes.POINTER(wintypes.DWORD)]
+advapi32.LookupPrivilegeNameW.restype = wintypes.BOOL
+advapi32.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR,
+                                            ctypes.POINTER(ctypes.c_void_p)]
+advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+advapi32.InitializeAcl.argtypes = [ctypes.POINTER(ACL), wintypes.DWORD,
+                                   wintypes.DWORD]
+advapi32.InitializeAcl.restype = wintypes.BOOL
+advapi32.AddAccessAllowedAceEx.argtypes = [ctypes.POINTER(ACL), wintypes.DWORD,
+                                           wintypes.DWORD, wintypes.DWORD,
+                                           ctypes.c_void_p]
+advapi32.AddAccessAllowedAceEx.restype = wintypes.BOOL
+advapi32.AddAccessDeniedAceEx.argtypes = [ctypes.POINTER(ACL), wintypes.DWORD,
+                                          wintypes.DWORD, wintypes.DWORD,
+                                          ctypes.c_void_p]
+advapi32.AddAccessDeniedAceEx.restype = wintypes.BOOL
+advapi32.SetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int,
+                                           wintypes.DWORD, ctypes.c_void_p,
+                                           ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.c_void_p]
+advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int,
+                                           wintypes.DWORD,
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           ctypes.POINTER(ctypes.c_void_p)]
+advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+advapi32.CreateProcessAsUserW.argtypes = [
+    wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p,
+    ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p,
+    wintypes.LPCWSTR, ctypes.POINTER(STARTUPINFO),
+    ctypes.POINTER(PROCESS_INFORMATION)]
+advapi32.CreateProcessAsUserW.restype = wintypes.BOOL
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+kernel32.GetStdHandle.restype = wintypes.HANDLE
+kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                             ctypes.c_void_p, wintypes.DWORD]
+kernel32.SetInformationJobObject.restype = wintypes.BOOL
+kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+kernel32.ResumeThread.restype = wintypes.DWORD
+kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.WaitForSingleObject.restype = wintypes.DWORD
+kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE,
+                                        ctypes.POINTER(wintypes.DWORD)]
+kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+
+
+def parse_args():
+    argv = sys.argv[1:]
+    if '--' not in argv:
+        fail('missing -- separator')
+    sep = argv.index('--')
+    opts = argv[:sep]
+    cmd = argv[sep + 1:]
+    slot = {'workspace': '', 'mode': '', 'acl': ''}
+    known = ('--workspace', '--mode', '--acl')
+    k = 0
+    while k < len(opts):
+        a = opts[k]
+        if a not in known:
+            fail('unknown option ' + a)
+        if k + 1 >= len(opts):
+            fail('missing value for ' + a)
+        slot[a[2:]] = opts[k + 1]
+        k += 2
+    if not cmd:
+        fail('empty command')
+    if slot['workspace'] == '' or slot['acl'] == '':
+        fail('missing --workspace/--acl')
+    try:
+        acl = json.loads(slot['acl'])
+    except Exception as exc:
+        fail('bad acl json: ' + repr(exc))
+    return slot['workspace'], slot['mode'], acl, cmd
+
+
+def current_token():
+    tok = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(),
+                                     TOKEN_QUERY | TOKEN_DUPLICATE
+                                     | TOKEN_ASSIGN_PRIMARY,
+                                     ctypes.byref(tok)):
+        fail('OpenProcessToken failed: ' + str(ctypes.get_last_error()))
+    return tok
+
+
+def token_user_sid(tok):
+    need = wintypes.DWORD(0)
+    advapi32.GetTokenInformation(tok, TOKEN_USER_CLASS, None, 0,
+                                 ctypes.byref(need))
+    buf = ctypes.create_string_buffer(need.value)
+    if not advapi32.GetTokenInformation(tok, TOKEN_USER_CLASS, buf, need.value,
+                                        ctypes.byref(need)):
+        fail('GetTokenInformation(TokenUser) failed: '
+             + str(ctypes.get_last_error()))
+    tu = ctypes.cast(buf, ctypes.POINTER(TOKEN_USER)).contents
+    return tu.User.Sid
+
+
+def privilege_names(tok):
+    need = wintypes.DWORD(0)
+    advapi32.GetTokenInformation(tok, TOKEN_PRIVILEGES_CLASS, None, 0,
+                                 ctypes.byref(need))
+    buf = ctypes.create_string_buffer(need.value)
+    if not advapi32.GetTokenInformation(tok, TOKEN_PRIVILEGES_CLASS, buf,
+                                        need.value, ctypes.byref(need)):
+        fail('GetTokenInformation(TokenPrivileges) failed: '
+             + str(ctypes.get_last_error()))
+    tp = ctypes.cast(buf, ctypes.POINTER(TOKEN_PRIVILEGES)).contents
+    names = []
+    for i in range(tp.PrivilegeCount):
+        luid = tp.Privileges[i].Luid
+        size = wintypes.DWORD(0)
+        advapi32.LookupPrivilegeNameW(None, ctypes.byref(luid), None,
+                                      ctypes.byref(size))
+        if size.value <= 0:
+            continue
+        nb = ctypes.create_unicode_buffer(size.value + 1)
+        if advapi32.LookupPrivilegeNameW(None, ctypes.byref(luid), nb,
+                                          ctypes.byref(size)):
+            names.append(nb.value)
+    return names
+
+
+def sid_from_string(text):
+    psid = ctypes.c_void_p()
+    if not advapi32.ConvertStringSidToSidW(text, ctypes.byref(psid)):
+        fail('bad SID ' + text + ': ' + str(ctypes.get_last_error()))
+    return psid
+
+
+def restricted_token(acl, user_sid):
+    src = current_token()
+    banned = acl.get('禁用特权', [])
+    admin = sid_from_string(ADMINISTRATORS_SID)
+    sids = (SID_AND_ATTRIBUTES * 1)()
+    sids[0].Sid = admin
+    sids[0].Attributes = SE_GROUP_USE_FOR_DENY_ONLY
+    new_tok = wintypes.HANDLE()
+    if not advapi32.CreateRestrictedToken(src, DISABLE_MAX_PRIVILEGE, 1,
+                                          ctypes.cast(sids, ctypes.c_void_p),
+                                          0, None, 0, None,
+                                          ctypes.byref(new_tok)):
+        fail('CreateRestrictedToken failed: ' + str(ctypes.get_last_error()))
+    left = privilege_names(new_tok)
+    still = []
+    for b in banned:
+        if b in left:
+            still.append(b)
+    if len(still) > 0:
+        fail('restricted token still holds high-risk privileges: '
+             + ','.join(still))
+    return new_tok, left
+
+
+def resolve_sid(obj, user_sid):
+    if obj == '当前用户':
+        return ctypes.c_void_p(user_sid)
+    if obj == 'Everyone':
+        return sid_from_string('S-1-1-0')
+    return sid_from_string(obj)
+
+
+def apply_acl(path, spec, user_sid):
+    # 旧 DACL 先取回（返回给调用方，运行结束后复原，避免把 deny ACE 永久留在 workspace）
+    old_dacl = ctypes.c_void_p()
+    old_sd = ctypes.c_void_p()
+    rc = advapi32.GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION, None, None,
+                                        ctypes.byref(old_dacl), None,
+                                        ctypes.byref(old_sd))
+    if rc != 0:
+        fail('GetNamedSecurityInfo(' + path + ') failed: ' + str(rc))
+    acls = spec.get('ACE们', [])
+    if len(acls) == 0:
+        fail('empty ACE list')
+    buf = ctypes.create_string_buffer(8192)
+    pacl = ctypes.cast(buf, ctypes.POINTER(ACL))
+    if not advapi32.InitializeAcl(pacl, 8192, 2):
+        fail('InitializeAcl failed: ' + str(ctypes.get_last_error()))
+    for ace in acls:
+        kind = ace.get('类型', '允许')
+        mask = int(ace.get('掩码', 0))
+        flags = 0
+        if ace.get('继承', False):
+            flags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+        sid_ptr = resolve_sid(ace.get('对象', '当前用户'), user_sid)
+        if kind == '拒绝':
+            ok = advapi32.AddAccessDeniedAceEx(pacl, 2, flags, mask, sid_ptr)
+        elif kind == '允许':
+            ok = advapi32.AddAccessAllowedAceEx(pacl, 2, flags, mask, sid_ptr)
+        else:
+            fail('bad ACE type ' + kind)
+        if not ok:
+            fail('AddAceEx failed: ' + str(ctypes.get_last_error()))
+    rc = advapi32.SetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION, None, None,
+                                        ctypes.cast(pacl, ctypes.c_void_p),
+                                        None)
+    if rc != 0:
+        fail('SetNamedSecurityInfo(' + path + ') failed: ' + str(rc))
+    return old_dacl, old_sd
+
+
+def restore_acl(path, old_dacl):
+    rc = advapi32.SetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION, None, None,
+                                        ctypes.cast(old_dacl, ctypes.c_void_p),
+                                        None)
+    if rc != 0:
+        sys.stderr.write('dsh-win-acl: warn: restore DACL failed on ' + path
+                         + ': ' + str(rc) + chr(10))
+
+
+def launch(tok, workspace, cmd):
+    si = STARTUPINFO()
+    si.cb = ctypes.sizeof(STARTUPINFO)
+    si.dwFlags = STARTF_USESTDHANDLES
+    si.hStdInput = kernel32.GetStdHandle(-10)
+    si.hStdOutput = kernel32.GetStdHandle(-11)
+    si.hStdError = kernel32.GetStdHandle(-12)
+    pi = PROCESS_INFORMATION()
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(cmd))
+    if not advapi32.CreateProcessAsUserW(tok, None, line, None, None, True,
+                                        CREATE_SUSPENDED
+                                        | CREATE_UNICODE_ENVIRONMENT,
+                                        None, workspace, ctypes.byref(si),
+                                        ctypes.byref(pi)):
+        fail('CreateProcessAsUser failed: ' + str(ctypes.get_last_error()))
+    job = kernel32.CreateJobObjectW(None, None)
+    if job:
+        limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        limits.BasicLimitInformation.LimitFlags = (
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS)
+        limits.BasicLimitInformation.ActiveProcessLimit = 32
+        kernel32.SetInformationJobObject(job,
+                                         JOB_OBJECT_EXTENDED_INFORMATION_CLASS,
+                                         ctypes.byref(limits),
+                                         ctypes.sizeof(limits))
+        kernel32.AssignProcessToJobObject(job, pi.hProcess)
+    kernel32.ResumeThread(pi.hThread)
+    kernel32.CloseHandle(pi.hThread)
+    kernel32.WaitForSingleObject(pi.hProcess, INFINITE)
+    code = wintypes.DWORD(0)
+    kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
+    kernel32.CloseHandle(pi.hProcess)
+    return int(code.value)
+
+
+def main():
+    workspace, mode, acl, cmd = parse_args()
+    if acl.get('模式') != mode:
+        fail('acl mode mismatch: argv=' + mode + ' spec='
+             + str(acl.get('模式')))
+    user_sid = token_user_sid(current_token())
+    tok, left = restricted_token(acl, user_sid)
+    old_dacl, old_sd = apply_acl(workspace, acl, user_sid)
+    sys.stderr.write('dsh-win-acl: mode=' + mode + ' privs=' + ','.join(left)
+                     + chr(10))
+    try:
+        code = launch(tok, workspace, cmd)
+    finally:
+        restore_acl(workspace, old_dacl)
+    sys.exit(code)
+
+
+if __name__ == '__main__':
+    main()"""
+
+# ---------- 运行器解析 ----------
+# 解析序：测试钩子 → 环境变量 DSH_WIN_ACL_RUNNER → 内嵌包装代码（形式="内嵌"）。
+# 返回 {"形式": "外部"|"内嵌", "路径": 外部路径或""}。
+段落 解析acl运行器(测试钩子 = 空):
+  如果 测试钩子 != 空 且 长(测试钩子) > 0:
+    返回 ["形式": "外部", "路径": 测试钩子]
+  设 环境值 为 获取环境变量(默认acl运行器环境变量)
+  如果 环境值 != 空 且 长(环境值) > 0:
+    返回 ["形式": "外部", "路径": 环境值]
+  返回 ["形式": "内嵌", "路径": ""]
+
+# 运行器头：外部运行器 = [路径]；内嵌 = [sys.executable, "-c", 包装代码]。
+段落 构造运行器头(运行器):
+  如果 运行器["形式"] == "外部":
+    返回 [运行器["路径"]]
+  返回 [sys.executable, "-c", 包装代码]
+
+# ---------- ACL 规格 ----------
+# 展开访问掩码：按 掩码表 把名字列表按位或成一个 ACCESS_MASK 数值。
+# 未知名字直接抛出（宁失败不静默放宽）。
+段落 展开掩码(掩码名们):
+  设 结果 为 0
+  遍历 名 之 掩码名们:
+    如果 字典包含键(掩码表, 名) == 假:
+      抛出 "沙箱_windows: 未知访问掩码名 " + 转字符串(名)
+    设 结果 为 结果 位或 掩码表[名]
+  返回 结果
+
+# 是否盘符根（"C:/" / "C:"）：整块盘作为工作区时 DACL 收紧面过大，一律拒绝。
+段落 是盘符根(路径):
+  返回 匹配正则(路径, "^[A-Za-z]:/?$")
+
+# 生成 ACL 规格（纯逻辑，不触文件系统）：返回 runner 侧要落的 ACE 表 + 受限 token 规格。
+#   入参 根 应为已规范化的绝对路径（盘符路径用 沙箱策略.规范路径 消解过 ..）。
+段落 生成acl规格(模式, 根):
+  如果 模式 == "danger-full-access":
+    抛出 "沙箱_windows: danger-full-access 不封装（显式逃生口，由调用方直跑）"
+  如果 列表包含(windows模式词汇, 模式) == 假:
+    抛出 "沙箱_windows: windows-acl 不支持模式 " + 转字符串(模式) + "（仅 read-only/workspace-write）"
+  设 ace们 为 []
+  如果 模式 == "read-only":
+    ace们.追加(["类型": "允许", "对象": "当前用户", "掩码名": 只读允许掩码名, "掩码": 展开掩码(只读允许掩码名), "继承": 真])
+    ace们.追加(["类型": "拒绝", "对象": "Everyone", "掩码名": 只读拒绝掩码名, "掩码": 展开掩码(只读拒绝掩码名), "继承": 真])
+  否则:
+    ace们.追加(["类型": "允许", "对象": "当前用户", "掩码名": 可写允许掩码名, "掩码": 展开掩码(可写允许掩码名), "继承": 真])
+  返回 ["模式": 模式, "工作区根": 根, "禁用最大特权": 禁用最大特权, "禁用特权": 禁用特权表, "保留SID": 保留SID表, "受限SID": 默认受限SID表, "ACE们": ace们]
+
+# ---------- 约束 ----------
+# 约束命令（对齐 confine() + runnerArgv windows-acl 分支）：把 argv 包进受限 token runner。
+#   入参 策略 应为 规范策略() 输出（含 模式 / 工作区根）。
+#   返回 {"argv", "执行强度", "拒绝签名表", "运行器失败规则", "无网络", "已封装", "是逃生口", "acl规格", "运行器"}。
+#   danger-full-access 是显式逃生口 → 不封装，原样返回命令（由调用方直跑）。
+段落 约束命令windows(命令数组, 策略, 测试钩子 = 空):
+  如果 策略 == 空 或 字典包含键(策略, "模式") == 假:
+    抛出 "沙箱_windows: 约束命令需要规范策略（含模式/工作区根）"
+  设 模式 为 策略["模式"]
+  如果 模式 == "danger-full-access":
+    返回 ["argv": 命令数组, "执行强度": "none", "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "已封装": 假, "是逃生口": 真, "acl规格": 空, "运行器": "无"]
+  如果 列表包含(windows模式词汇, 模式) == 假:
+    抛出 "沙箱_windows: windows-acl 不支持模式 " + 转字符串(模式) + "（仅 read-only/workspace-write）"
+  # 工作区根校验（复用 沙箱_freebsd.验证工作目录：绝对、词法无 ..、存在、拒绝宿主根；
+  #   Windows 盘符路径由 沙箱策略.规范路径 折叠 ../. 后再判）
+  设 根 为 验证工作目录(策略["工作区根"])
+  如果 是盘符根(根):
+    抛出 "沙箱_windows: 拒绝把整块盘符根作为工作区: " + 转字符串(根)
+  设 规格 为 生成acl规格(模式, 根)
+  设 运行器 为 解析acl运行器(测试钩子)
+  设 argv 为 构造运行器头(运行器)
+  argv.追加("--workspace")
+  argv.追加(根)
+  argv.追加("--mode")
+  argv.追加(模式)
+  argv.追加("--acl")
+  argv.追加(序列化JSON(规格))
+  argv.追加("--")
+  遍历 段 之 命令数组:
+    argv.追加(段)
+  返回 ["argv": argv, "执行强度": 执行强度partial, "拒绝签名表": 拒绝签名表, "运行器失败规则": [["允许退出码": 运行器失败退出码, "致命签名": 运行器失败签名]], "无网络": 假, "已封装": 真, "是逃生口": 假, "acl规格": 规格, "运行器": 运行器["形式"]]
+
+# 运行时失败分类（对齐 diagnostics.ts classifyRunnerFailure windows-acl 规则）：
+#   退出码 ∈ [2] 且 stderr 含 "dsh-win-acl: fatal: " → 运行器失败（命令没跑）；
+#   否则按命令失败/拒绝处理。与 沙箱_freebsd.运行时失败分类 同构。
+段落 运行时失败分类windows(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "命令正常退出或信号终止"]
+  如果 列表包含(运行器失败退出码, 退出码) == 假:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "退出码不在运行器失败集合（命令自身失败/内核拒绝，非受限 token runner 报错）"]
+  设 行们 为 标准错误.分割("\n")
+  遍历 行 之 行们:
+    设 干净行 为 替换(行, "\r", "")
+    设 小写行 为 干净行.lower()
+    遍历 签名 之 运行器失败签名:
+      如果 小写行.包含(签名.lower()):
+        返回 ["是运行器失败": 真, "详情": 行, "原因": "沙箱运行器失败（受限 token runner 报错，命令未执行）"]
+  返回 ["是运行器失败": 假, "详情": 空, "原因": "命令自身失败或被 Windows ACL 拒绝（非运行器错误）"]
+
+# 匹配拒绝签名（对齐 diagnostics.ts matchesSignature）：非 0 退出 + stderr 含方言子串。
+段落 匹配拒绝签名windows(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 假
+  设 小写 为 标准错误.lower()
+  遍历 签名 之 拒绝签名表:
+    如果 小写.包含(签名.lower()):
+      返回 真
+  返回 假
+
+导出 解析acl运行器, 构造运行器头, 展开掩码, 生成acl规格, 是盘符根, 约束命令windows, 运行时失败分类windows, 匹配拒绝签名windows, 包装代码, 拒绝签名表, 禁用特权表, 掩码表

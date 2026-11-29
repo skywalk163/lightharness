@@ -1,0 +1,168 @@
+# 沙箱_seatbelt.light —— T-0548：macOS sandbox-exec（seatbelt）约束封装（纯逻辑封装层）
+#
+# 对齐 沙箱_freebsd.light 确立的封装层模式：解析二进制 → 构造 sbpl profile →
+# 构造约束 argv → 运行时失败分类 → 工作区根验证。真实 sandbox-exec 运行留待 macOS
+# 真机，本模块纯逻辑可在 Linux/FreeBSD/Windows 对拍（不依赖本机是 macOS）。
+#
+# 安全模型（对齐上游 packages/sandbox seatbelt 分支）：
+#   - sbpl 基线 (version 1) + (allow default)：读与进程等默认放行，只按 mode 收窄写面。
+#   - read-only：deny file-write* 后仅放行临时目录（subpath），workspace 不可写。
+#   - workspace-write：deny file-write* 后仅放行 workspace 根（subpath）。
+#   - danger-full-access：不封装（显式逃生口，与 freebsd-jail/bwrap 语义一致）。
+#   - profile 以 -p 文本传入，不落临时文件；workspace/临时目录路径做 sbpl 字符串转义
+#     （" / \ / 控制字符），防 profile 注入。
+#   - 网络：sbpl 基线 allow default 不封网络 → 本后端声明 无网络=假（不虚报能力）。
+#
+# ⚠️ 本机 Windows 无法真跑 sandbox-exec；本模块只做纯逻辑对拍，e2e 留待 macOS 真机。
+
+从 环境 导入 获取环境变量
+从 文件系统 导入 文件存在
+从 沙箱策略 导入 规范路径
+从 沙箱_freebsd 导入 验证工作目录
+从 字符串处理 导入 替换
+从 字符串工具轻量 导入 连接字符串
+从 内置核心列表 导入 列表包含
+从 内置核心字典 导入 字典包含键
+
+# sandbox-exec 默认安装路径（与 沙箱探测.探测seatbelt 的 /usr/bin/sandbox-exec 对齐）
+设 默认sandboxExec二进制 为 "/usr/bin/sandbox-exec"
+
+# 默认临时目录（TMPDIR 未设时回退 /tmp；macOS TMPDIR 通常是 /var/folders/...）
+设 默认临时目录 为 "/tmp"
+
+# 执行强度：sbpl 治理全部文件效果 → 声明 full
+# （对齐 STATIC_ENFORCEMENT['seatbelt']='full' 与 沙箱探测.强度表['seatbelt']）
+设 执行强度full 为 "full"
+
+# 内核/沙箱拒绝方言（对齐 DENIAL_SIGNATURES['seatbelt']）：
+#   macOS sandbox 拒绝写入报 EPERM（"Operation not permitted"）或 shell 层
+#   "Permission denied"；只读挂载报 "Read-only file system"。
+设 拒绝签名表 为 ["operation not permitted", "permission denied", "read-only file system"]
+
+# 运行器失败规则（对齐 RUNNER_FAILURE_RULES['seatbelt']）：
+#   sandbox-exec 自身报错（profile 语法错、sandbox_init 失败）退出 1/65/71 并打印
+#   "sandbox-exec: <detail>" 或 "sandbox_init..."，据此区分「命令失败」与「运行器失败」。
+设 运行器失败退出码 为 [1, 65, 71]
+设 运行器失败签名 为 ["sandbox-exec: ", "sandbox_init"]
+
+# seatbelt 模式闭集（danger-full-access 不封装，显式逃生口）
+设 seatbelt模式词汇 为 ["read-only", "workspace-write"]
+
+# 解析 sandbox-exec 二进制路径（与 沙箱_freebsd.解析jail二进制 同款解析序）：
+#   测试钩子 → 环境变量 DSH_SANDBOX_EXEC_BIN → 默认 /usr/bin/sandbox-exec。
+段落 解析sandboxExec二进制(测试钩子 = 空):
+  如果 测试钩子 != 空 且 长(测试钩子) > 0:
+    返回 测试钩子
+  设 环境值 为 获取环境变量("DSH_SANDBOX_EXEC_BIN")
+  如果 环境值 != 空 且 长(环境值) > 0:
+    返回 环境值
+  返回 默认sandboxExec二进制
+
+# 探测 seatbelt 是否可用：sandbox-exec 二进制存在即探针
+# （对齐 沙箱探测.探测seatbelt 口径）。纯逻辑对拍用假路径模拟不可用。
+段落 探测seatbelt可用(测试钩子 = 空):
+  设 二进制 为 解析sandboxExec二进制(测试钩子)
+  返回 文件存在(二进制)
+
+# 解析临时目录：入参 → 环境变量 TMPDIR → 默认 /tmp。
+段落 解析临时目录(临时目录 = 空):
+  如果 临时目录 != 空 且 长(临时目录) > 0:
+    返回 临时目录
+  设 环境值 为 获取环境变量("TMPDIR")
+  如果 环境值 != 空 且 长(环境值) > 0:
+    返回 环境值
+  返回 默认临时目录
+
+# 临时可写路径们：macOS 上 /tmp、/var 实为 /private/tmp、/private/var 的符号链接，
+# sandbox 的 subpath 按真实路径匹配 → 同时放行 /private 别名，避免 read-only 档
+# 写临时目录被符号链接解析后拒绝。去重后返回。
+段落 临时可写路径们(临时目录 = 空):
+  设 目录 为 解析临时目录(临时目录)
+  设 结果 为 [目录]
+  如果 目录.startswith("/tmp") 或 目录.startswith("/var"):
+    设 别名 为 "/private" + 目录
+    如果 列表包含(结果, 别名) == 假:
+      结果.追加(别名)
+  返回 结果
+
+# sbpl 字符串转义（本卡最重要的安全断言）：
+#   1) 反斜杠 → \\（必须先做，避免后续转义被二次解释）
+#   2) 双引号 → \"（防提前闭合 subpath 字符串注入新指令）
+#   3) 换行/回车/制表 → \n/\r/\t 字面转义（防 profile 结构被新行撑开）
+段落 转义sbpl字符串(文本):
+  设 结果 为 替换(文本, "\\", "\\\\")
+  设 结果 为 替换(结果, "\"", "\\\"")
+  设 结果 为 替换(结果, "\n", "\\n")
+  设 结果 为 替换(结果, "\r", "\\r")
+  设 结果 为 替换(结果, "\t", "\\t")
+  返回 结果
+
+# 构造 sbpl profile 文本（纯文本层，不触文件系统；供 约束命令seatbelt 与单测注入用例）：
+#   (version 1) + (allow default) 基线，再按 mode 收窄写面（sbpl 后者优先，deny 后 allow 子面）。
+#   read-only      → deny file-write* + allow file-write* (subpath "临时目录/private 别名")
+#   workspace-write→ deny file-write* + allow file-write* (subpath "工作区根")
+段落 构造sbpl档案(模式, 根, 临时目录 = 空):
+  设 行们 为 ["(version 1)", "(allow default)", "(deny file-write*)"]
+  如果 模式 == "read-only":
+    设 目录们 为 临时可写路径们(临时目录)
+    遍历 目录 之 目录们:
+      行们.追加("(allow file-write* (subpath \"" + 转义sbpl字符串(目录) + "\"))")
+  否则 如果 模式 == "workspace-write":
+    行们.追加("(allow file-write* (subpath \"" + 转义sbpl字符串(根) + "\"))")
+  否则:
+    抛出 "沙箱_seatbelt: 未支持的 sbpl 模式 " + 转字符串(模式) + "（仅 read-only/workspace-write）"
+  返回 连接字符串(行们, "\n")
+
+# 约束命令（对齐 confine() + runnerArgv seatbelt 分支）：把 argv 包进 sandbox-exec 调用。
+#   入参 策略 应为 规范策略() 输出（含 模式 / 工作区根）。
+#   返回 {"argv", "执行强度", "拒绝签名表", "运行器失败规则", "无网络", "已封装", "是逃生口", "档案"}。
+#   danger-full-access 是显式逃生口 → 不封装，原样返回命令（由调用方直跑）。
+段落 约束命令seatbelt(命令数组, 策略, 测试钩子 = 空, 临时目录 = 空):
+  如果 策略 == 空 或 字典包含键(策略, "模式") == 假:
+    抛出 "沙箱_seatbelt: 约束命令需要规范策略（含模式/工作区根）"
+  设 模式 为 策略["模式"]
+  # danger-full-access 绕过：不封装（唯一逃生口；沙箱统一.约束 在调用本模块前已放行）
+  如果 模式 == "danger-full-access":
+    返回 ["argv": 命令数组, "执行强度": "none", "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "已封装": 假, "是逃生口": 真, "档案": ""]
+  如果 列表包含(seatbelt模式词汇, 模式) == 假:
+    抛出 "沙箱_seatbelt: seatbelt 不支持模式 " + 转字符串(模式) + "（仅 read-only/workspace-write）"
+  # 工作区根校验（复用 沙箱_freebsd.验证工作目录：绝对、词法无 ..、存在、拒绝宿主根）
+  设 根 为 验证工作目录(策略["工作区根"])
+  设 档案 为 构造sbpl档案(模式, 根, 临时目录)
+  设 二进制 为 解析sandboxExec二进制(测试钩子)
+  # -p 直接传 profile 文本（不落临时文件，避免残留与 TOCTOU）
+  设 argv 为 [二进制, "-p", 档案, "--"]
+  遍历 段 之 命令数组:
+    argv.追加(段)
+  返回 ["argv": argv, "执行强度": 执行强度full, "拒绝签名表": 拒绝签名表, "运行器失败规则": [["允许退出码": 运行器失败退出码, "致命签名": 运行器失败签名]], "无网络": 假, "已封装": 真, "是逃生口": 假, "档案": 档案]
+
+# 运行时失败分类（对齐 diagnostics.ts classifyRunnerFailure seatbelt 规则）：
+#   退出码 ∈ [1, 65, 71] 且 stderr 含 "sandbox-exec: " / "sandbox_init" → 运行器失败；
+#   否则按命令失败/拒绝处理。与 沙箱_freebsd.运行时失败分类 同构。
+#   注意：拒绝（"Operation not permitted" + 子命令退出 1）不命中运行器签名 → 归 denial。
+段落 运行时失败分类seatbelt(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "命令正常退出或信号终止"]
+  # 运行器失败需满足：退出码 ∈ 运行器失败退出码（对齐 RUNNER_FAILURE_RULES 的 allowedExitCodes）
+  如果 列表包含(运行器失败退出码, 退出码) == 假:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "退出码不在运行器失败集合（命令自身失败/内核拒绝，非 sandbox-exec 报错）"]
+  设 行们 为 标准错误.分割("\n")
+  遍历 行 之 行们:
+    设 小写行 为 替换(行, "\r", "")
+    设 小写行 为 小写行.lower()
+    遍历 签名 之 运行器失败签名:
+      如果 小写行.包含(签名.lower()):
+        返回 ["是运行器失败": 真, "详情": 行, "原因": "沙箱运行器失败（sandbox-exec 报错，命令未执行）"]
+  返回 ["是运行器失败": 假, "详情": 空, "原因": "命令自身失败或被沙箱拒绝（非运行器错误）"]
+
+# 匹配拒绝签名（对齐 diagnostics.ts matchesSignature）：非 0 退出 + stderr 含方言子串。
+段落 匹配拒绝签名seatbelt(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 假
+  设 小写 为 标准错误.lower()
+  遍历 签名 之 拒绝签名表:
+    如果 小写.包含(签名.lower()):
+      返回 真
+  返回 假
+
+导出 解析sandboxExec二进制, 探测seatbelt可用, 解析临时目录, 临时可写路径们, 转义sbpl字符串, 构造sbpl档案, 约束命令seatbelt, 运行时失败分类seatbelt, 匹配拒绝签名seatbelt

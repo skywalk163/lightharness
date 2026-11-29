@@ -1,0 +1,139 @@
+# 沙箱_bwrap.light —— T-0547：Linux bubblewrap(bwrap) 约束封装（纯逻辑封装层）
+#
+# 对齐 沙箱_freebsd.light 确立的封装层模式：解析二进制 → 构造约束 argv →
+# 运行时失败分类 → 工作区根验证。真实 bubblewrap 运行留待 Linux 真机，
+# 本模块纯逻辑可任何机器对拍（Windows 本机只跑逻辑用例，不真启 bwrap）。
+#
+# 安全模型（对齐上游 packages/sandbox bubblewrap 分支）：
+#   - bwrap 经 user namespace 构造隔离视图：系统目录 --ro-bind 只读，
+#     workspace 按模式 --ro-bind / --bind，--unshare-net 断网（沙箱无网络承诺）。
+#   - read-only：workspace 只读绑定，tmpfs(/tmp) 为唯一可写。
+#   - workspace-write：workspace 读写绑定，其余系统目录只读。
+#   - danger-full-access：不封装（显式逃生口；沙箱统一.约束 在调用本模块前已放行，
+#     本模块对 danger 档直接返回未封装命令，与 freebsd-jail 的逃生口语义一致）。
+#
+# ⚠️ 本机 Windows 无法真跑 bwrap；本模块只做纯逻辑对拍，e2e 留待 Linux 真机。
+
+从 环境 导入 获取环境变量
+从 文件系统 导入 文件存在
+从 沙箱策略 导入 规范路径
+从 沙箱_freebsd 导入 验证工作目录
+从 字符串处理 导入 替换
+从 内置核心列表 导入 列表包含
+从 内置核心字典 导入 字典包含键
+
+# bwrap 二进制默认安装路径（对齐 沙箱探测.探测bwrap 默认候选 /usr/bin/bwrap，二者一致）
+设 默认bwrap二进制 为 "/usr/bin/bwrap"
+
+# bwrap 后端执行强度：user namespace 内全文件治理 → 声明 full
+# （对齐 STATIC_ENFORCEMENT['bwrap']='full'，与 沙箱探测.强度表 一致）
+设 执行强度full 为 "full"
+
+# 内核拒绝方言（与 freebsd-jail 同款内核拒绝签名）：
+#   EROFS（只读绑定写）/ EACCES、EPERM（越权路径或未授权操作）
+设 拒绝签名表 为 ["read-only file system", "permission denied", "operation not permitted"]
+
+# 运行器失败规则（对齐 RUNNER_FAILURE_RULES['bwrap']）：
+#   bwrap 运行器报错打印 "bwrap: <detail>" / "Failed to create new namespace"，
+#   退出码 1/125（与 freebsd-jail 的 125 同族）。
+设 运行器失败退出码 为 [1, 125]
+设 运行器失败签名 为 ["bwrap: ", "Failed to create new namespace"]
+
+# bwrap 模式闭集（danger-full-access 不封装，显式逃生口）
+设 bwrap模式词汇 为 ["read-only", "workspace-write"]
+
+# 系统目录只读绑定清单（--ro-bind 源=目标，构造最小可用系统视图）
+设 系统只读绑定 为 ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt"]
+
+# 解析 bwrap 二进制路径（对齐 freebsdJailRunBin 解析序）：
+#   测试钩子 → 环境变量 DSH_BWRAP_BIN → 默认 /usr/bin/bwrap。
+段落 解析bwrap二进制(测试钩子 = 空):
+  如果 测试钩子 != 空 且 长(测试钩子) > 0:
+    返回 测试钩子
+  设 环境值 为 获取环境变量("DSH_BWRAP_BIN")
+  如果 环境值 != 空 且 长(环境值) > 0:
+    返回 环境值
+  返回 默认bwrap二进制
+
+# 探测 bwrap 是否可用：二进制存在即探针（对齐 沙箱探测.探测bwrap 口径）。
+#   纯逻辑对拍：用假二进制路径（不存在）模拟不可用。
+段落 探测bwrap可用(测试钩子 = 空):
+  设 二进制 为 解析bwrap二进制(测试钩子)
+  返回 文件存在(二进制)
+
+# 构造只读绑定 argv（--ro-bind 源 目标 平铺展开）
+段落 构造只读绑定(绑定们):
+  设 argv 为 []
+  遍历 绑定 之 绑定们:
+    argv.追加("--ro-bind")
+    argv.追加(绑定)
+    argv.追加(绑定)
+  返回 argv
+
+# 约束命令（对齐 confine() + runnerArgv bwrap 分支）：把 argv 包进 bwrap 调用。
+#   入参 策略 应为 规范策略() 输出（含 模式 / 工作区根）。
+#   返回 {"argv", "执行强度", "拒绝签名表", "运行器失败规则", "无网络", "已封装", "是逃生口"}。
+#   danger-full-access 是显式逃生口 → 不封装 bwrap，原样返回命令（由调用方直跑）。
+段落 约束命令bwrap(命令数组, 策略, 测试钩子 = 空):
+  如果 策略 == 空 或 字典包含键(策略, "模式") == 假:
+    抛出 "沙箱_bwrap: 约束命令需要规范策略（含模式/工作区根）"
+  设 模式 为 策略["模式"]
+  # danger-full-access 绕过：不封装（唯一逃生口；沙箱统一.约束 在调用本模块前已放行）
+  如果 模式 == "danger-full-access":
+    返回 ["argv": 命令数组, "执行强度": "none", "拒绝签名表": [], "运行器失败规则": [], "无网络": 假, "已封装": 假, "是逃生口": 真]
+  如果 列表包含(bwrap模式词汇, 模式) == 假:
+    抛出 "沙箱_bwrap: bwrap 不支持模式 " + 转字符串(模式) + "（仅 read-only/workspace-write）"
+  # 工作区根校验（复用 沙箱_freebsd.验证工作目录：绝对、词法无 ..、存在、拒绝宿主根；
+  #   不复制实现，共享同一判据）
+  设 根 为 验证工作目录(策略["工作区根"])
+  设 二进制 为 解析bwrap二进制(测试钩子)
+  # 只读系统视图（--ro-bind 系统目录）
+  设 argv 为 构造只读绑定(系统只读绑定)
+  # 网络隔离：--unshare-net（user namespace 下无特权断网，对齐沙箱无网络承诺）
+  argv.追加("--unshare-net")
+  如果 模式 == "read-only":
+    # workspace 只读绑定 + tmpfs 为唯一可写
+    argv.追加("--ro-bind")
+    argv.追加(根)
+    argv.追加(根)
+    argv.追加("--tmpfs")
+    argv.追加("/tmp")
+  否则:
+    # workspace-write：workspace 读写绑定
+    argv.追加("--bind")
+    argv.追加(根)
+    argv.追加(根)
+  argv.追加("--")
+  遍历 段 之 命令数组:
+    argv.追加(段)
+  返回 ["argv": argv, "执行强度": 执行强度full, "拒绝签名表": 拒绝签名表, "运行器失败规则": [["允许退出码": 运行器失败退出码, "致命签名": 运行器失败签名]], "无网络": 真, "已封装": 真, "是逃生口": 假]
+
+# 运行时失败分类（对齐 diagnostics.ts classifyRunnerFailure bwrap 规则）：
+#   退出码 ∈ [1, 125] 且 stderr 含 "bwrap: " / "Failed to create new namespace" → 运行器失败；
+#   否则按命令失败/拒绝处理。与 沙箱_freebsd.运行时失败分类 同构。
+段落 运行时失败分类bwrap(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "命令正常退出或信号终止"]
+  # 运行器失败需满足：退出码 ∈ 运行器失败退出码（对齐 RUNNER_FAILURE_RULES 的 allowedExitCodes）
+  如果 列表包含(运行器失败退出码, 退出码) == 假:
+    返回 ["是运行器失败": 假, "详情": 空, "原因": "退出码不在运行器失败集合（命令自身失败/内核拒绝，非 bwrap 报错）"]
+  设 行们 为 标准错误.分割("\n")
+  遍历 行 之 行们:
+    设 小写行 为 替换(行, "\r", "")
+    设 小写行 为 小写行.lower()
+    遍历 签名 之 运行器失败签名:
+      如果 小写行.包含(签名.lower()):
+        返回 ["是运行器失败": 真, "详情": 行, "原因": "沙箱运行器失败（bwrap 报错，命令未执行）"]
+  返回 ["是运行器失败": 假, "详情": 空, "原因": "命令自身失败或被内核拒绝（非运行器错误）"]
+
+# 匹配拒绝签名（对齐 diagnostics.ts matchesSignature）：非 0 退出 + stderr 含方言子串。
+段落 匹配拒绝签名bwrap(退出码, 标准错误):
+  如果 退出码 == 空 或 退出码 == 0:
+    返回 假
+  设 小写 为 标准错误.lower()
+  遍历 签名 之 拒绝签名表:
+    如果 小写.包含(签名.lower()):
+      返回 真
+  返回 假
+
+导出 解析bwrap二进制, 探测bwrap可用, 约束命令bwrap, 运行时失败分类bwrap, 匹配拒绝签名bwrap
