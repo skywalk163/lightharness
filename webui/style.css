@@ -578,17 +578,22 @@ body {
   }
   .config-card h2 { font-size: 18px; }
 }
-/* ===== T-0571：底部状态栏（三段计量条）=====
- * 同一批读数此前在顶栏 #stats、输入区 #ctx-usage、右侧「统计」三处重复；
- * 现在只在这里出现一次（右侧「统计」明细表保留——那是对账用的原始表）。
- * 布局全定宽：数字位用 ch 槽 + tabular-nums 右对齐，位数变化不推动相邻段。 */
+/* ===== T-0581：底部状态栏 v2（三段可点计量条）=====
+ * 形态照 deepseek-harness：三段各是一个按钮，点开在它上方弹一段明细
+ * （标题行 + 细分隔线 + 右对齐两列），不再靠 hover 的 title 承载口径说明。
+ *
+ * 布局硬约束（旧版就栽在这里）：
+ *   - 没有任何固定 px 列宽（旧版 230/250/116px，窗口一窄就按像素裁）；
+ *   - 只允许"文案尾部"被省略号吃掉，数字与单位一律 flex:0 0 auto；
+ *   - 任何 overflow:hidden 都不许落在数字槽上（旧版把花费放进右对齐+隐藏的尾巴容器，
+ *     从左侧把 "$0.29146" 裁成 "0.29146"，另一头把 "13.5 tok/s" 裁成 "13.5 tok"）。 */
 #statusbar {
-  display: grid;
-  grid-template-columns: 230px 250px 116px 1fr;
+  display: flex;
   align-items: center;
-  height: 27px;
+  gap: 2px;
+  height: 28px;
   box-sizing: border-box;
-  padding: 0 2px;
+  padding: 0 4px;
   border-top: 1px solid var(--border);
   background: var(--bg-panel);
   font-size: 11px;
@@ -596,106 +601,159 @@ body {
   user-select: none;
   flex-shrink: 0;
   overflow: hidden;
-}
-
-/* 段：等宽数字 + 单行不换行（宽度由 grid 列固定，内部溢出裁掉而不是挤走邻居） */
-.sb-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 100%;
-  padding: 0 8px;
-  overflow: hidden;
   white-space: nowrap;
 }
-/* 段间 1px 竖线 */
-.sb-seg + .sb-seg { border-left: 1px solid var(--border); }
-.sb-glyph { color: var(--text-muted); flex: 0 0 auto; }
-.sb-dot { color: var(--text-dim); opacity: .6; flex: 0 0 auto; }
-.sb-label, .sb-unit, .sb-count { color: var(--text-muted); flex: 0 0 auto; }
-.sb-count { display: inline-flex; align-items: center; gap: 2px; }
 
-/* 等宽数字：所有读数槽都靠它对齐（tabular-nums 让 1 与 8 同宽，位数变化不抖） */
+/* 三段共用的按钮外壳：能缩、能省略、不撑开邻居 */
+.sb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .sb-pill:hover { background: var(--bg-hover, rgba(255, 255, 255, .06)); color: var(--text); }
+}
+.sb-pill[aria-expanded="true"] { background: var(--bg-hover, rgba(255, 255, 255, .06)); color: var(--text); }
+
+/* 只在这里允许省略号：块级 + nowrap，尾巴被裁也是整段文案 */
+.sb-pill-label {
+  display: block;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-glyph { color: var(--text-muted); flex: 0 0 auto; }
+.sb-sep { color: var(--text-dim); opacity: .6; margin: 0 2px; flex: 0 0 auto; }
+.sb-unit, .sb-count, .sb-cache-label { color: var(--text-muted); flex: 0 0 auto; }
+.sb-num { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+
+/* 等宽数字：所有读数槽都靠它对齐（1 与 8 同宽，位数变化不抖） */
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-/* 段①：阶段(9ch) / 耗时 / 轮次 / 步数 / 速率 */
-.sb-phase {
-  min-width: 9ch;
-  max-width: 9ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-  color: var(--text);
-}
-.sb-elapsed { min-width: 5ch; text-align: right; color: var(--text-muted); }
+/* 段①：阶段(9ch 定宽) / 耗时(6ch) / 轮 / 步 / 速率 —— 波动最大的耗时独占定宽槽，
+ * 200ms 刷新只重绘那一个 span，不推着邻居走。 */
+.sb-phase { min-width: 9ch; max-width: 9ch; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--text); }
+.sb-elapsed { min-width: 6ch; text-align: right; color: var(--text-muted); }
+.sb-pill .num { flex: 0 0 auto; }
+/* 每个数字槽一条独立规则（不共用选择器）：判据要能逐槽核对"定宽 + 右对齐 + 不裁" */
 #sb-turns { min-width: 2ch; text-align: right; }
 #sb-steps { min-width: 2ch; text-align: right; }
-.sb-tps { min-width: 9ch; text-align: right; color: #5aa0ff; }
+#turn-tps { min-width: 9ch; text-align: right; }
+.sb-tps { color: #5aa0ff; }
 
 /* 段②：累计 token / 缓存命中 */
-.sb-total { min-width: 7ch; text-align: right; color: var(--text); }
-.sb-cache { min-width: 4ch; text-align: right; color: var(--text); }
+#sb-total { min-width: 7ch; text-align: right; color: var(--text); }
+#sb-cache { min-width: 4ch; text-align: right; color: var(--text); }
+.sb-cache-wrap { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 
-/* 段③：上下文圆环 + 百分比（圆环是展示口，数字才是权威） */
-.sb-seg-ctx { gap: 6px; }
+/* 段③：上下文圆环 + 百分比 */
+.sb-pill-ctx { gap: 6px; }
 .sb-ring {
   position: relative;
-  width: 11px;
-  height: 11px;
-  flex: 0 0 11px;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
   border-radius: 50%;
   background: conic-gradient(var(--green) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0);
 }
-.sb-ring::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--bg-panel);
-}
+.sb-ring::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--bg-panel); }
 .sb-ctx-pct { min-width: 4ch; text-align: right; color: var(--text); }
 
-/* 段④：花费 + 压缩（右侧弹性区，右对齐，不参与前两段的定宽） */
-.sb-tail {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  height: 100%;
-  padding: 0 8px;
-  border-left: 1px solid var(--border);
-  overflow: hidden;
-  white-space: nowrap;
-}
-.sb-cost { min-width: 8ch; text-align: right; color: var(--text-muted); }
+/* 右侧留白：把三段顶到左边，且不参与任何段的宽度计算 */
+.sb-spacer { flex: 1 1 auto; }
 
 /* 上下文越界的告警只有颜色变化（不改宽度，不动布局） */
-.sb-seg-ctx.warn .sb-ctx-pct { color: var(--yellow); }
-.sb-seg-ctx.warn .sb-ring { background: conic-gradient(var(--yellow) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0); }
-.sb-seg-ctx.danger .sb-ctx-pct { color: var(--red); font-weight: 600; }
-.sb-seg-ctx.danger .sb-ring { background: conic-gradient(var(--red) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0); }
+.sb-pill-ctx.warn .sb-ctx-pct { color: var(--yellow); }
+.sb-pill-ctx.warn .sb-ring { background: conic-gradient(var(--yellow) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0); }
+.sb-pill-ctx.danger .sb-ctx-pct { color: var(--red); font-weight: 600; }
+.sb-pill-ctx.danger .sb-ring { background: conic-gradient(var(--red) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0); }
 
-/* 阶段长时间同一状态（>60s）：变告警色，提示「确实慢，但在跑」 */
-.sb-seg-phase.stale .sb-phase { color: #d29922; }
+/* 阶段长时间同一状态（>60s）：变告警色，提示"确实慢，但在跑" */
+.sb-pill.stale .sb-phase { color: #d29922; }
 
-/* 断点：窄屏只收槽宽/让位低速信息，绝不换行（顶栏与状态栏都必须单行） */
+/* ===== 弹层：三个按钮共用一个节点，同一时刻只会开一个 ===== */
+.sb-dialog {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 300px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-dim);
+  max-height: 60vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.sb-dialog-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  color: var(--text);
+  font-weight: 500;
+}
+.sb-dialog-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sb-dialog-value { font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.sb-dialog-rule { margin-bottom: 10px; border-top: 1px solid var(--border); }
+.sb-dialog-details {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+.sb-dialog-details dt { margin: 0; color: var(--text-muted); }
+.sb-dialog-details dd { margin: 0; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.sb-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.sb-dialog-actions[hidden] { display: none; }
+
+/* 顶栏窄屏让位（T-0571 的定宽稳态；状态栏的列宽不在这条里改——它已经没有固定列宽了） */
 @media (max-width: 1200px) {
-  /* 服务地址与模型名让位：仍可通过 title 看到（顶栏不换行的硬约束优先） */
-  .subtitle { display: none; }
-  .model-badge { display: none; }
+  .subtitle { display: none; }     /* 服务地址收起，title 仍可看 */
+  .model-badge { display: none; }  /* 模型名收起，chip 里仍有 */
 }
 
+/* 断点：宁可整项不显示，也不许出现半个数字/半个单位 */
 @media (max-width: 1100px) {
-  #statusbar { grid-template-columns: 220px 206px 104px 1fr; }
+  .sb-num { display: none; }          /* 段① 让位"轮/步"，速率与阶段仍在 */
+  .sb-cache-label { display: none; }  /* 段② 让位"缓存命中"字样，百分比仍在 */
 }
 
 @media (max-width: 900px) {
-  #statusbar { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 96px 1fr; }
-  .sb-tps { display: none; }       /* 速率让位（数值仍在段 title 里） */
-  .sb-label { display: none; }     /* 「缓存命中」字样让位，百分比保留 */
+  .sb-tps, .sb-sep-tps { display: none; }   /* 段① 只留 阶段 + 耗时 */
+  .sb-cache-wrap { display: none; }         /* 段② 只留 累计 token */
 }
 
 /* ===================== E4：审批面板 + 权限下拉 ===================== */

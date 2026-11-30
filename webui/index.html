@@ -169,38 +169,57 @@
             <span class="input-count" id="input-count"></span>
           </span>
         </div>
-        <!-- T-0571：底部状态栏（三段计量条）。同一批读数只在这里出现一次：
-             ① 阶段 / 轮次步数 / 速率　② 会话累计 token + 缓存命中　③ 上下文圆环 + 用量　④ 花费 + 压缩。
-             composer-foot 里原来的「上下文 xx%」「压缩」并入此条；顶栏不再有任何读数。 -->
+        <!-- T-0581：底部状态栏 v2 —— 三段计量条，照 deepseek-harness 的形态：
+             每段是一个按钮，点开在上方弹一段明细（标题行 + 细分隔线 + 右对齐两列）。
+             读数只在这里出现一次：① 阶段/轮次步数/速率　② 累计 token + 缓存命中　③ 上下文圆环。
+             花费与「压缩」不再挤在条上，分别移进 ②③ 的弹层。 -->
         <div id="statusbar" class="statusbar" role="status" aria-live="off"
-             aria-label="状态栏：阶段与速率、累计 token、上下文用量、花费">
-          <span class="sb-seg sb-seg-phase" id="sb-seg-phase" title="本轮流式阶段与速率">
+             aria-label="状态栏：活动、用量、上下文">
+          <button type="button" id="sb-pill-activity" class="sb-pill" data-sb-pill="activity"
+                  aria-haspopup="dialog" aria-expanded="false" aria-label="会话统计">
             <span class="sb-glyph" aria-hidden="true">⟳</span>
-            <span class="sb-phase num" id="phase-label">就绪</span>
-            <span class="sb-elapsed num" id="turn-timer"><span id="turn-elapsed"></span></span>
-            <span class="sb-dot" aria-hidden="true">·</span>
-            <span class="sb-count"><span class="num" id="sb-turns">—</span> 轮</span>
-            <span class="sb-count"><span class="num" id="sb-steps">—</span> 步</span>
-            <span class="sb-dot" aria-hidden="true">·</span>
-            <span class="sb-tps num" id="turn-tps">—</span>
-          </span>
-          <span class="sb-seg sb-seg-tokens" id="sb-seg-tokens" title="会话累计 token：悬停看输入/输出/缓存读/缓存写四桶">
+            <span class="sb-pill-label" id="sb-activity-label">
+              <span class="sb-phase num" id="phase-label">就绪</span>
+              <span class="sb-elapsed num" id="turn-timer"><span id="turn-elapsed"></span></span>
+              <span class="sb-sep" aria-hidden="true">·</span>
+              <span class="sb-num"><span class="num" id="sb-turns">—</span><span class="sb-count">轮</span></span>
+              <span class="sb-num"><span class="num" id="sb-steps">—</span><span class="sb-count">步</span></span>
+              <span class="sb-sep sb-sep-tps" aria-hidden="true">·</span>
+              <span class="sb-tps num" id="turn-tps">—</span>
+            </span>
+          </button>
+          <button type="button" id="sb-pill-usage" class="sb-pill" data-sb-pill="usage"
+                  aria-haspopup="dialog" aria-expanded="false" aria-label="Token 用量">
             <span class="sb-glyph" aria-hidden="true">⛁</span>
-            <span class="sb-total num" id="sb-total">—</span>
-            <span class="sb-unit">tok</span>
-            <span class="sb-dot" aria-hidden="true">·</span>
-            <span class="sb-label">缓存命中</span>
-            <span class="sb-cache num" id="sb-cache">—</span>
-          </span>
-          <span class="sb-seg sb-seg-ctx ctx-usage" id="ctx-usage" title="上下文占用 / 上下文窗口">
+            <span class="sb-pill-label" id="sb-usage-label">
+              <span class="sb-total num" id="sb-total">—</span><span class="sb-unit">tok</span>
+              <span class="sb-cache-wrap">
+                <span class="sb-sep" aria-hidden="true">·</span>
+                <span class="sb-cache-label">缓存命中</span><span class="sb-cache num" id="sb-cache">—</span>
+              </span>
+            </span>
+          </button>
+          <!-- 第三段的 id 保持 ctx-usage（T-0571 判据按它找节点），定位用 data-sb-pill -->
+          <button type="button" id="ctx-usage" class="sb-pill sb-pill-ctx" data-sb-pill="context"
+                  aria-haspopup="dialog" aria-expanded="false" aria-label="上下文用量">
             <span class="sb-ring" id="ctx-ring" aria-hidden="true"></span>
             <span class="sb-ctx-pct num" id="ctx-pct">—</span>
-          </span>
-          <span class="sb-tail">
-            <span class="sb-cost num" id="sb-cost">—</span>
+          </button>
+          <span class="sb-spacer" aria-hidden="true"></span>
+        </div>
+
+        <!-- 唯一一个弹层节点，三个按钮共用（同一时刻只会开一个，天然不叠） -->
+        <div id="sb-dialog" class="sb-dialog" role="dialog" hidden>
+          <div class="sb-dialog-title">
+            <span class="sb-dialog-name" id="sb-dialog-name">会话统计</span>
+            <span class="sb-dialog-value num" id="sb-dialog-value"></span>
+          </div>
+          <div class="sb-dialog-rule" aria-hidden="true"></div>
+          <dl class="sb-dialog-details" id="sb-dialog-details"></dl>
+          <div class="sb-dialog-actions" id="sb-dialog-actions" hidden>
             <button type="button" id="compact-btn" class="compact-btn"
-                    title="压缩上下文：旧消息进摘要，保留最近消息（与 /compact 同一通道）">压缩</button>
-          </span>
+                    title="压缩上下文：旧消息进摘要，保留最近消息（与 /compact 同一通道）">压缩上下文</button>
+          </div>
         </div>
         <div id="model-popover" class="model-popover" hidden></div>
         <!-- T-0396：目录选择弹层（内容由 new-session.js 渲染） -->
@@ -279,6 +298,7 @@
   <script src="settings.js"></script>
   <script src="slash-palette.js"></script>
   <script src="new-session.js"></script>
-  <script src="app.js"></script>
+  <script src="statusbar-format.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

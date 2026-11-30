@@ -49,9 +49,9 @@
   var cfgModel = document.getElementById("cfg-model");
   var cfgSaveBtn = document.getElementById("cfg-save-btn");
   var cfgError = document.getElementById("cfg-error");
-// T-0571：读数统一由底部状态栏承载（顶栏 #stats / #phase-chip / .turn-timer 已删除）
-  var sbPhaseSegEl = document.getElementById("sb-seg-phase");   // 段① 外壳（stale 判色）
-  var sbTokensSegEl = document.getElementById("sb-seg-tokens"); // 段② 外壳（hover 明细）
+// T-0581：读数统一由底部状态栏承载（三段 pill，点开是明细弹层）
+  var sbPillActivityEl = document.getElementById("sb-pill-activity"); // 段① 外壳（stale 判色 / 锚点）
+  var sbPillUsageEl = document.getElementById("sb-pill-usage");       // 段② 外壳（锚点）
   var phaseLabelEl = document.getElementById("phase-label");    // 段① 阶段槽（9ch）
   var turnElapsedEl = document.getElementById("turn-elapsed");  // 段① 秒数槽（200ms 只写它）
   var sbTurnsEl = document.getElementById("sb-turns");          // 段① 轮次数
@@ -60,7 +60,12 @@
   var sbCacheEl = document.getElementById("sb-cache");          // 段② 缓存命中率
   var ctxRingEl = document.getElementById("ctx-ring");           // 段③ 上下文圆环
   var ctxPctEl = document.getElementById("ctx-pct");             // 段③ 百分比
-  var sbCostEl = document.getElementById("sb-cost");            // 段④ 花费
+  // T-0581：三个 pill 共用同一个弹层节点（同一时刻只会开一个）
+  var sbDialogEl = document.getElementById("sb-dialog");
+  var sbDialogNameEl = document.getElementById("sb-dialog-name");
+  var sbDialogValueEl = document.getElementById("sb-dialog-value");
+  var sbDialogDetailsEl = document.getElementById("sb-dialog-details");
+  var sbDialogActionsEl = document.getElementById("sb-dialog-actions");
   var sessionTitleEl = document.getElementById("session-title"); // 会话标题（点击重命名）
   var sessionTitleTextEl = document.getElementById("session-title-text"); // 标题正文（计划角标作前缀）
   var modelBadgeEl = document.getElementById("model-badge");     // 模型徽标
@@ -385,9 +390,12 @@
   }
 
   // ---------- E5：统计展示 ----------
+  // T-0581：数字格式规则只有一份，在 statusbar-format.js（node 可单测）；
+  //   这里保留同名薄包装，历史调用点一个字都不用改。
+  var FMT = (typeof window !== "undefined" && window.LHStatusFormat) ? window.LHStatusFormat : null;
+
   function formatCost(n) {
-    if (!isFinite(n)) n = 0;
-    return "$" + n.toFixed(5);
+    return FMT ? FMT.fmtCost(n) : "—";
   }
 
   // T-0398：输入区的「上下文 xx%」——数据源与顶栏统计同一个字段（上下文使用率）
@@ -414,14 +422,9 @@
   var SB_PLACEHOLDER = "—";
 
   // 数值压缩：<1000 取整、≥1e3 用 k、≥1e6 用 M（1 位小数）；非法/缺字段 → —
+  // T-0581：规则本体在 statusbar-format.js（node 单测），这里只做名字兼容。
   function fmtStatusNum(v) {
-    if (v === null || v === undefined || v === "") return SB_PLACEHOLDER;
-    var n = (typeof v === "number") ? v : Number(v);
-    if (!isFinite(n)) return SB_PLACEHOLDER;
-    if (n < 0) n = 0;
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
-    return String(Math.round(n));
+    return FMT ? FMT.fmtTokens(v) : SB_PLACEHOLDER;
   }
 
   // 按候选键序取数字（统计帧键名以服务端为准，前端只做多口径兜底；都取不到返回 null）
@@ -445,22 +448,6 @@
       if (has) ctxPctEl.textContent = formatUsagePct(pct);
       else ctxPctEl.textContent = SB_PLACEHOLDER;
     }
-    var tip = has
-      ? "当前上下文占用 / 上下文窗口 = " + formatUsagePct(pct) +
-        "（服务端统计帧回填）；点右侧「压缩」可手动把旧消息收进摘要"
-      : "上下文用量：服务端统计帧还没给这一项（缺字段显示 —）";
-    if (stats && typeof stats === "object") {
-      if (typeof stats["上下文窗口"] === "number" && stats["上下文窗口"] > 0) {
-        tip += "\n窗口 " + stats["上下文窗口"] +
-          (stats["窗口来源"] ? "（来源：" + stats["窗口来源"] + "）" : "");
-      }
-      if (typeof stats["上下文占用"] === "number" && stats["上下文占用"] > 0) {
-        tip += "\n当前占用 " + stats["上下文占用"] + " token" +
-          (stats["占用口径"] ? "（口径：" + stats["占用口径"] + "）" : "");
-      }
-    }
-    if (ctxUsageEl) ctxUsageEl.title = tip;
-    if (ctxRingEl) ctxRingEl.title = tip;
     var n = has ? Math.round(clampUsagePct(pct)) : 0;
     // 圆环进度走 CSS 变量（只改自身样式，不重建 DOM、不触发整段重排）
     if (ctxRingEl && ctxRingEl.style && ctxRingEl.style.setProperty) {
@@ -471,75 +458,262 @@
       if (has && n > 95) ctxUsageEl.classList.add("danger");
       else if (has && n > 80) ctxUsageEl.classList.add("warn");
     }
+    // T-0581：上下文的口径说明不再塞 title（hover 才出、触摸拿不到），
+    //   统一摆在第三段的弹层里；这里只负责圆环与百分比本身。
   }
 
-  // T-0571：状态栏渲染（三段计量条的唯一写入口）。
-  //   取数口径：轮次数/步数/速率 → 段①；累计输入+累计输出 / 缓存命中率 → 段②；
-  //   上下文使用率 → 段③（renderContextUsage）；花费 → 段④。
-  //   缺字段一律显 —（占位撑住定宽槽），不隐藏整段。
+  // ================= T-0581：状态栏（三段 pill + 点击弹层） =================
+  //   取数口径（服务端统计帧为准，缺字段 → —，整行不显示，不编数）：
+  //     段① 轮次数/步数/速率(输出速度)　段② 累计四桶/缓存命中/花费　段③ 上下文占用/窗口/三桶
+  //   阶段与每轮耗时的 200ms 计时仍由 renderPhase / updateTurnTimer 独占写入段①的两个定宽槽。
+
+  var STAT_DIALOG_KINDS = {
+    activity: { name: "会话统计", glyph: "⟳" },
+    usage: { name: "Token 用量", glyph: "⛁" },
+    context: { name: "上下文", glyph: "◔" }
+  };
+  var statDialogKind = "";   // "" = 关闭；否则是当前打开的段名
+  var sbStatsSnapshot = null; // 最近一帧统计（弹层与条上读数同源，不各取一次）
+
+  // 只有真的被截断才挂 title：没截断还挂，等于给用户一条"点了没反应"的提示
+  function setClippedTip(el, text) {
+    if (!el) return;
+    if (!text) { el.removeAttribute("title"); return; }
+    if (el.scrollWidth > el.clientWidth + 1) el.setAttribute("title", text);
+    else el.removeAttribute("title");
+  }
+
+  function sbDialogRow(dl, label, value) {
+    if (!dl || value === null || value === undefined || value === "") return;
+    var dt = document.createElement("dt");
+    dt.textContent = label;
+    var dd = document.createElement("dd");
+    dd.textContent = String(value);
+    dl.appendChild(dt);
+    dl.appendChild(dd);
+  }
+
+  function sbDialogRowNum(dl, label, raw, fmt) {
+    var n = pickStatNum(sbStatsSnapshot, [raw]);
+    if (n === null) return;
+    sbDialogRow(dl, label, fmt(n));
+  }
+
+  function sbDialogRowText(dl, label, raw) {
+    var s = sbStatsSnapshot;
+    if (!s || typeof s !== "object") return;
+    var v = s[raw];
+    if (typeof v === "string" && v) sbDialogRow(dl, label, v);
+  }
+
+  // 弹层正文：三段各一张表；标题行 = 段名 + 该段总计值
+  function renderStatDialog(kind) {
+    if (!sbDialogEl || !sbDialogNameEl || !sbDialogValueEl || !sbDialogDetailsEl) return;
+    if (!FMT) return;
+    var meta = STAT_DIALOG_KINDS[kind] || STAT_DIALOG_KINDS.activity;
+    var s = sbStatsSnapshot;
+
+    sbDialogNameEl.textContent = meta.name;
+    sbDialogValueEl.textContent = "";
+    while (sbDialogDetailsEl.firstChild) sbDialogDetailsEl.removeChild(sbDialogDetailsEl.firstChild);
+    if (sbDialogActionsEl) sbDialogActionsEl.hidden = (kind !== "context");
+
+    if (kind === "activity") {
+      var turns = s ? pickStatNum(s, ["轮次数", "轮次", "累计轮次"]) : null;
+      var cumSteps = s ? pickStatNum(s, ["累计步数"]) : null;
+      if (cumSteps === null && s) cumSteps = pickStatNum(s, ["步数", "本轮步数"]);
+      sbDialogValueEl.textContent =
+        (turns === null ? SB_PLACEHOLDER : (Math.round(turns) + "轮")) + " " +
+        (cumSteps === null ? SB_PLACEHOLDER : (Math.round(cumSteps) + "步"));
+      sbDialogRowNum(sbDialogDetailsEl, "模型用时", "模型用时秒", FMT.fmtDuration);
+      sbDialogRowNum(sbDialogDetailsEl, "工具调用用时", "工具用时秒", FMT.fmtDuration);
+      sbDialogRowNum(sbDialogDetailsEl, "首 token 平均", "首token秒", FMT.fmtDuration);
+      sbDialogRowNum(sbDialogDetailsEl, "输出速度", "输出速度", FMT.fmtTps);
+      sbDialogRowNum(sbDialogDetailsEl, "本轮耗时", "耗时秒", FMT.fmtDuration);
+      sbDialogRowText(sbDialogDetailsEl, "结束原因", "结束原因");
+      return;
+    }
+
+    if (kind === "usage") {
+      var accIn2 = s ? pickStatNum(s, ["累计输入"]) : null;
+      var accOut2 = s ? pickStatNum(s, ["累计输出"]) : null;
+      var total2 = (accIn2 === null && accOut2 === null)
+        ? (s ? pickStatNum(s, ["累计总"]) : null)
+        : ((accIn2 || 0) + (accOut2 || 0));
+      sbDialogValueEl.textContent = (total2 === null ? SB_PLACEHOLDER : (FMT.fmtExact(total2) + " tok"));
+      var hit2 = s ? pickStatNum(s, ["累计缓存命中率", "缓存命中率"]) : null;
+      if (hit2 !== null) sbDialogRow(sbDialogDetailsEl, "缓存命中", FMT.fmtHit(hit2));
+      sbDialogRowNum(sbDialogDetailsEl, "未缓存输入", "累计输入", FMT.fmtExact);
+      sbDialogRowNum(sbDialogDetailsEl, "缓存读取", "累计缓存读", FMT.fmtExact);
+      sbDialogRowNum(sbDialogDetailsEl, "缓存写入", "累计缓存写", FMT.fmtExact);
+      sbDialogRowNum(sbDialogDetailsEl, "输出", "累计输出", FMT.fmtExact);
+      sbDialogRowNum(sbDialogDetailsEl, "花费", "花费", FMT.fmtCost);
+      return;
+    }
+
+    // context
+    var pct = s ? pickStatNum(s, ["上下文使用率", "使用率"]) : null;
+    var used = s ? pickStatNum(s, ["上下文占用"]) : null;
+    var win = s ? pickStatNum(s, ["上下文窗口"]) : null;
+    sbDialogValueEl.textContent =
+      (pct === null ? SB_PLACEHOLDER : formatUsagePct(pct)) + " · " +
+      (used === null ? SB_PLACEHOLDER : ("≈" + FMT.fmtTokens(used))) + " / " +
+      (win === null ? SB_PLACEHOLDER : FMT.fmtTokens(win));
+    sbDialogRowNum(sbDialogDetailsEl, "上下文占用", "上下文占用", FMT.fmtExact);
+    sbDialogRowNum(sbDialogDetailsEl, "上下文窗口", "上下文窗口", FMT.fmtExact);
+    sbDialogRowText(sbDialogDetailsEl, "窗口来源", "窗口来源");
+    sbDialogRowText(sbDialogDetailsEl, "占用口径", "占用口径");
+    if (used !== null && win !== null && win > used) {
+      sbDialogRow(sbDialogDetailsEl, "剩余可用", FMT.fmtExact(win - used));
+    }
+    // 三桶是估算（与 dsh 同源：系统提示 + 工具定义 取定价，第三桶取余额）
+    var sysTok = s ? pickStatNum(s, ["系统提示词token"]) : null;
+    var toolTok = s ? pickStatNum(s, ["工具定义token"]) : null;
+    var msgTok = s ? pickStatNum(s, ["对话消息token"]) : null;
+    if (sysTok !== null) sbDialogRow(sbDialogDetailsEl, "系统提示词", "≈" + FMT.fmtExact(sysTok));
+    if (toolTok !== null) sbDialogRow(sbDialogDetailsEl, "工具定义", "≈" + FMT.fmtExact(toolTok));
+    if (msgTok !== null) sbDialogRow(sbDialogDetailsEl, "对话消息", "≈" + FMT.fmtExact(msgTok));
+  }
+
+  function positionStatDialog(pillEl) {
+    if (!sbDialogEl || !pillEl || !pillEl.getBoundingClientRect) return;
+    var r = pillEl.getBoundingClientRect();
+    var w = sbDialogEl.offsetWidth || 320;
+    var h = sbDialogEl.offsetHeight || 200;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var left = r.left;
+    if (left + w > vw - 12) left = vw - 12 - w;
+    if (left < 12) left = 12;
+    var top = r.top - h - 8;                    // 默认贴在按钮上方
+    if (top < 12) top = r.bottom + 8;           // 上方放不下 → 翻到下方
+    if (top + h > vh - 12) top = Math.max(12, vh - 12 - h);
+    sbDialogEl.style.left = left + "px";
+    sbDialogEl.style.top = top + "px";
+  }
+
+  function pillOfKind(kind) {
+    if (kind === "activity") return sbPillActivityEl;
+    if (kind === "usage") return sbPillUsageEl;
+    return ctxUsageEl;
+  }
+
+  function openStatDialog(kind) {
+    if (!sbDialogEl) return;
+    var pill = pillOfKind(kind);
+    if (!pill) return;
+    if (statDialogKind && statDialogKind !== kind) {
+      var prev = pillOfKind(statDialogKind);
+      if (prev) prev.setAttribute("aria-expanded", "false");
+    }
+    statDialogKind = kind;
+    sbDialogEl.hidden = false;                  // 先显示再量尺寸，否则 offsetWidth = 0
+    renderStatDialog(kind);
+    positionStatDialog(pill);
+    pill.setAttribute("aria-expanded", "true");
+    sbDialogEl.setAttribute("aria-label", (STAT_DIALOG_KINDS[kind] || {}).name || "明细");
+  }
+
+  function closeStatDialog(giveFocusBack) {
+    if (!statDialogKind) return;
+    var kind = statDialogKind;
+    var pill = pillOfKind(kind);
+    statDialogKind = "";
+    if (sbDialogEl) sbDialogEl.hidden = true;
+    if (pill) {
+      pill.setAttribute("aria-expanded", "false");
+      if (giveFocusBack) { try { pill.focus(); } catch (e) { } }
+    }
+  }
+
+  function refreshStatDialog() {
+    if (statDialogKind) renderStatDialog(statDialogKind);
+  }
+
+  function initStatDialog() {
+    var kinds = ["activity", "usage", "context"];
+    for (var i = 0; i < kinds.length; i++) {
+      (function (kind) {
+        var pill = pillOfKind(kind);
+        if (!pill || !pill.addEventListener) return;
+        pill.addEventListener("click", function (e) {
+          if (e && e.stopPropagation) e.stopPropagation();
+          if (statDialogKind === kind) closeStatDialog(false);
+          else openStatDialog(kind);
+        });
+      })(kinds[i]);
+    }
+    // 点弹层与按钮以外的地方关闭（pointerdown 比 click 早一帧，避免"点完才关"的闪烁）
+    document.addEventListener("pointerdown", function (e) {
+      if (!statDialogKind) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest("#sb-dialog") || t.closest("[data-sb-pill]"))) return;
+      closeStatDialog(false);
+    });
+    // Esc 关闭并把焦点还给按钮（键盘用户不该被扔在页面某处）
+    document.addEventListener("keydown", function (e) {
+      if (!statDialogKind) return;
+      if (e.key === "Escape" || e.key === "Esc") {
+        if (e.stopPropagation) e.stopPropagation();
+        closeStatDialog(true);
+      }
+    });
+    // 滚动/resize 后锚点位置就变了：直接关，不做跟随（跟随必然出现错位的一帧）。
+    //   弹层内部的滚动不算（否则滚明细就把它关了）。
+    window.addEventListener("resize", function () { closeStatDialog(false); });
+    window.addEventListener("scroll", function (e) {
+      if (!statDialogKind) return;
+      var t = e.target;
+      if (t && t.closest && t.closest("#sb-dialog")) return;
+      closeStatDialog(false);
+    }, true);
+  }
+
+  // 状态栏渲染（三段 pill 的唯一写入口）。缺字段一律显 —，不隐藏整段。
   function renderStatusbar(stats) {
     var s = (stats && typeof stats === "object") ? stats : null;
+    sbStatsSnapshot = s;
 
     // 段①：阶段/耗时由 renderPhase / updateTurnTimer 独占写入，这里只补轮次、步数、速率
     var turns = s ? pickStatNum(s, ["轮次数", "轮次", "累计轮次"]) : null;
     var steps = s ? pickStatNum(s, ["步数", "本轮步数"]) : null;
     if (sbTurnsEl) sbTurnsEl.textContent = (turns === null) ? SB_PLACEHOLDER : String(Math.round(turns));
     if (sbStepsEl) sbStepsEl.textContent = (steps === null) ? SB_PLACEHOLDER : String(Math.round(steps));
-    var rate = s ? pickStatNum(s, ["速率"]) : null;
-    if (turnTpsEl) {
-      turnTpsEl.textContent = (rate === null || rate <= 0)
-        ? SB_PLACEHOLDER
-        : rate.toFixed(1) + " tok/s";
-    }
-    // 段① hover：耗时/速率口径（服务端权威；流式中由本地计时兜底）
-    if (sbPhaseSegEl) {
-      var durTip = "阶段：" + (phaseLabelEl ? phaseLabelEl.textContent : SB_PLACEHOLDER);
-      var dur = s ? pickStatNum(s, ["耗时秒"]) : null;
-      if (dur !== null && dur >= 0) durTip += "\n本轮耗时 " + dur.toFixed(1) + "s（服务端计时）";
-      durTip += "\n速率" + ((rate === null || rate <= 0)
-        ? "：" + SB_PLACEHOLDER + "（统计帧未给出）"
-        : " = 输出 token / 耗时 = " + rate.toFixed(1) + " tok/s");
-      sbPhaseSegEl.title = durTip;
-    }
+    // 速率优先取「输出速度」（解码时段口径，T-0582）；老帧只有「速率」时退回（口径已在弹层说明）
+    var rate = s ? pickStatNum(s, ["输出速度", "速率"]) : null;
+    if (turnTpsEl) turnTpsEl.textContent = FMT.fmtTps(rate);
 
-    // 段②：会话累计 token（累计输入 + 累计输出；老帧退回 累计总）+ 缓存命中率
+    // 段②：会话累计 token（累计输入 + 累计输出；老帧退回 累计总）+ 缓存命中率（累计口径优先）
     var accIn = s ? pickStatNum(s, ["累计输入"]) : null;
     var accOut = s ? pickStatNum(s, ["累计输出"]) : null;
     var total = (accIn === null && accOut === null)
       ? (s ? pickStatNum(s, ["累计总"]) : null)
       : ((accIn || 0) + (accOut || 0));
-    if (sbTotalEl) sbTotalEl.textContent = fmtStatusNum(total);
-    var hit = s ? pickStatNum(s, ["缓存命中率"]) : null;
-    if (sbCacheEl) {
-      sbCacheEl.textContent = (hit === null)
-        ? SB_PLACEHOLDER
-        : (Math.round(hit) + "%");
-    }
-    if (sbTokensSegEl) {
-      var tokTip = "会话累计 token（切换会话才清零，切模型不清零）";
-      tokTip += "\n累计输入 " + fmtStatusNum(accIn) + " · 累计输出 " + fmtStatusNum(accOut);
-      tokTip += "\n缓存读 " + fmtStatusNum(pickStatNum(s, ["累计缓存读", "本轮缓存读"])) +
-        " · 缓存写 " + fmtStatusNum(pickStatNum(s, ["累计缓存写", "本轮缓存写"]));
-      tokTip += "\n缓存命中率 = 缓存读 / (输入 + 缓存读 + 缓存写) = " +
-        (hit === null ? SB_PLACEHOLDER : (Math.round(hit) + "%"));
-      sbTokensSegEl.title = tokTip;
-    }
+    if (sbTotalEl) sbTotalEl.textContent = FMT.fmtTokens(total);
+    var hit = s ? pickStatNum(s, ["累计缓存命中率", "缓存命中率"]) : null;
+    if (sbCacheEl) sbCacheEl.textContent = FMT.fmtHit(hit);
 
     // 段③：上下文用量（圆环 + 百分比）
     renderContextUsage(s ? pickStatNum(s, ["上下文使用率", "使用率"]) : null, s);
 
-    // 段④：花费
-    var cost = s ? pickStatNum(s, ["花费"]) : null;
-    if (sbCostEl) {
-      sbCostEl.textContent = (cost === null) ? SB_PLACEHOLDER : formatCost(cost);
-      sbCostEl.title = "会话累计花费（命中价与未命中价分别计，服务端统计帧回填）";
-    }
-
     // 段①的第 5 个读数：服务端耗时（流式中以本地 200ms 计时为准，避免两个源打架）
     var durOnly = s ? pickStatNum(s, ["耗时秒"]) : null;
     if (!streaming && durOnly !== null && durOnly > 0 && turnElapsedEl) {
-      turnElapsedEl.textContent = durOnly.toFixed(1) + "s";
+      turnElapsedEl.textContent = FMT.fmtDuration(durOnly);
     }
+
+    // 截断才给 title（全文），没截断就不挂
+    setClippedTip(document.getElementById("sb-activity-label"),
+      (phaseLabelEl ? phaseLabelEl.textContent : "") +
+      (turnElapsedEl && turnElapsedEl.textContent ? " " + turnElapsedEl.textContent : "") +
+      (turns === null ? "" : " · " + Math.round(turns) + "轮") +
+      (steps === null ? "" : " " + Math.round(steps) + "步") +
+      " · " + FMT.fmtTps(rate));
+    setClippedTip(document.getElementById("sb-usage-label"),
+      FMT.fmtExact(total) + " tok · 缓存命中 " + FMT.fmtHit(hit));
+
+    // 弹层开着就跟着刷新（同一帧数据，不额外取数）
+    refreshStatDialog();
   }
 
   function renderStats(s) {
@@ -1596,7 +1770,8 @@ function clearPhase() {
       phaseLabelEl.textContent = label;
       phaseLabelEl.title = full;
     }
-    if (sbPhaseSegEl) sbPhaseSegEl.classList.toggle("stale", stale);
+    // T-0581：段名从 #sb-seg-phase 换到 pill 外壳（data-sb-pill="activity"）
+    if (sbPillActivityEl) sbPillActivityEl.classList.toggle("stale", stale);
   }
 
   function startPhaseTimer() {
@@ -1613,7 +1788,8 @@ function clearPhase() {
   //   顶栏不再有计时节点，读数变化只影响这一个 span 的文本，不会推动任何相邻控件。
   function updateTurnTimer() {
     if (!turnElapsedEl || !turnStartedAt) return;
-    turnElapsedEl.textContent = ((Date.now() - turnStartedAt) / 1000).toFixed(1) + "s";
+    var secs = (Date.now() - turnStartedAt) / 1000;
+    turnElapsedEl.textContent = FMT ? FMT.fmtDuration(secs) : (secs.toFixed(1) + "s");
   }
 
   function renderQueueChip() {
@@ -2527,7 +2703,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     closeModelPopover();
   });
 loadModels("");
-  // T-0571：初始态 —— 段① 显「就绪」，段②③④ 先吃占位 —（等第一帧统计帧回填；不许隐藏整段）
+  // T-0581：初始态 —— 段① 显「就绪」，段②③ 先吃占位 —（等第一帧统计帧回填；不许隐藏整段）
+  initStatDialog();
   renderPhase();
   renderStatusbar(null);
   addSystem("输入内容后发送，agent 会逐字流式回复；工具调用可在右侧「工具」面板查看时间线。");

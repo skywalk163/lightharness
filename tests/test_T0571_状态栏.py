@@ -5,9 +5,10 @@
 style.css / app.js，不起 DOM）：
   1. 顶栏瘦身：`#topbar` 内不再有 turn-timer / turn-tps / phase-chip / stats；
   2. 定宽稳态：`#topbar` nowrap + overflow hidden + height 44px，右区控件定宽；
-  3. 状态栏：`#statusbar` 在 composer-foot 之后、含三段 + 上下文圆环节点，
-     grid 列宽 230/250/116/1fr、高 27px、段间 1px 竖线；
-  4. 读数唯一化：`#ctx-usage` 已离开 composer-foot（并入状态栏），压缩按钮同处；
+  3. 状态栏：`#statusbar` 在 composer-foot 之后、恰好三段（三个 pill 按钮）+ 上下文圆环节点，
+     flex 弹性布局（无固定 px 列宽）、高 28px、数字槽 ch 定宽；
+  4. 读数唯一化：`#ctx-usage` 已离开 composer-foot（并入状态栏第三段），
+     压缩按钮进第三段弹层（不再占条上位置）；
   5. 渲染契约：app.js 有 renderStatusbar、k/M 压缩格式与 `—` 占位，
      200ms 计时只写状态栏（updateTurnTimer 内不再引用 turn-timer），
      旧的 #stats 写入分支已删除。
@@ -92,35 +93,39 @@ def test_状态栏位置在三段之后且挂在输入区底部():
     assert 'id="statusbar"' in composer, '状态栏必须挂在 #composer 内'
     assert composer.index('class="composer-foot"') < composer.index('id="statusbar"'), \
         '状态栏必须在 composer-foot 之后（输入区最底部）'
-    # 段式骨架：恰好三段 .sb-seg + 上下文圆环节点
-    seg_count = html.count('class="sb-seg ')
-    assert seg_count == 3, '状态栏应为三段计量条，实际 %d 段' % seg_count
+    # T-0581 段式骨架：恰好三段（三个 pill 按钮，data-sb-pill 定位）+ 上下文圆环节点
+    assert html.count('data-sb-pill="') == 3, \
+        '状态栏应为三段计量条，实际 %d 段' % html.count('data-sb-pill="')
+    for kind in ('activity', 'usage', 'context'):
+        assert 'data-sb-pill="%s"' % kind in html, '缺少第 %s 段' % kind
     assert 'id="ctx-ring"' in html, '缺少上下文圆环节点'
     assert 'id="ctx-pct"' in html, '缺少上下文百分比节点'
     for anchor in ('id="phase-label"', 'id="turn-elapsed"', 'id="sb-turns"',
-                   'id="sb-steps"', 'id="sb-total"', 'id="sb-cache"', 'id="sb-cost"'):
+                   'id="sb-steps"', 'id="sb-total"', 'id="sb-cache"'):
         assert anchor in html, '状态栏缺少读数槽 %s' % anchor
 
 
-def test_状态栏网格与等宽数字():
+def test_状态栏弹性布局与等宽数字():
     css = _read('webui/style.css')
     block = _css_block(css, '#statusbar')
-    assert 'display: grid' in block, '状态栏必须 grid 布局'
-    assert 'grid-template-columns: 230px 250px 116px 1fr' in block, \
-        '状态栏列宽必须 230px 250px 116px 1fr'
-    assert 'height: 27px' in block, '状态栏高度必须 27px'
+    assert 'display: flex' in block, '状态栏必须 flex 布局（不许固定 px 列宽）'
+    assert 'grid-template-columns' not in block, '状态栏退回 grid 固定列宽会按像素硬裁'
+    assert '230px' not in css, '还有旧的 230px 定宽列（窗口一窄就裁数字）'
+    assert 'height: 28px' in block, '状态栏高度必须 28px'
     assert 'border-top: 1px' in block, '状态栏要有 1px 上边框'
-    # 段间 1px 竖线 + 段内不换行
-    seg = _css_block(css, '.sb-seg')
+    # 段：能缩、能省略、不撑开邻居（旧 .sb-tail 那种右对齐+隐藏会从左侧裁掉 $）
+    seg = _css_block(css, '.sb-pill')
+    assert 'min-width: 0' in seg, '.sb-pill 必须 min-width:0，否则不允许收缩'
     assert 'white-space: nowrap' in seg, '状态栏段内必须单行'
-    assert 'overflow: hidden' in seg, '状态栏段内溢出要裁掉，不许挤走邻居'
-    assert re.search(r'\.sb-seg \+ \.sb-seg\s*\{[^}]*border-left:\s*1px', css), \
-        '段之间缺 1px 竖线'
-    # .num 等宽数字：tabular-nums + 数字槽右对齐 + ch 定宽
+    label = _css_block(css, '.sb-pill-label')
+    assert 'text-overflow: ellipsis' in label and 'min-width: 0' in label, \
+        '.sb-pill-label 必须能省略（只允许整段文案被裁，不许裁半个数字）'
+    assert '.sb-tail' not in css, '旧的 .sb-tail（右对齐+overflow:hidden）还在，会从左侧裁 $'
+    # .num 等宽数字：tabular-nums + 数字槽 ch 定宽
     num = _css_block(css, '.num')
     assert 'tabular-nums' in num, '.num 必须 font-variant-numeric: tabular-nums'
     assert '@media (max-width: 1200px)' in css, '缺 <1200px 断点（服务地址/模型名让位）'
-    assert '#statusbar { grid-template-columns' in css, '断点内没有对状态栏列宽做调整'
+    assert '@media (max-width: 1100px)' in css, '缺 <1100px 降级断点（让位轮/步）'
 
 
 # ---------------------------------------------------------------------
@@ -133,10 +138,13 @@ def test_上下文用量与压缩按钮已并入状态栏():
     foot = _slice(html, '<div class="composer-foot">', '<div id="statusbar"')
     assert 'id="ctx-usage"' not in foot, '#ctx-usage 仍在 composer-foot（读数重复未消除）'
     assert 'id="compact-btn"' not in foot, '压缩按钮仍在 composer-foot'
-    # 两者都在状态栏里
+    # 两者都在状态栏（上下文在第三段按钮里，压缩在第三段的弹层里）
     bar = _slice(html, '<div id="statusbar"', '<div id="model-popover"')
     assert 'id="ctx-usage"' in bar, '#ctx-usage 没有并入状态栏'
-    assert 'id="compact-btn"' in bar, '压缩按钮没有并入状态栏'
+    dialog = _slice(html, '<div id="sb-dialog"', '<div id="model-popover"')
+    assert 'id="compact-btn"' in dialog, '压缩按钮没有并入上下文档的弹层'
+    assert 'id="compact-btn"' not in _slice(html, '<div id="statusbar"', '<div id="sb-dialog"'), \
+        '压缩按钮又回到状态栏条上了（会重新挤掉读数）'
     # 右侧「统计」明细表是对账用的，一张都不许删
     assert 'id="rp-stats"' in html and '<h4>统计</h4>' in html, \
         '右侧工具面板的「统计」明细表被删了（那是对账用的，不是重复展示）'
@@ -148,15 +156,18 @@ def test_上下文用量与压缩按钮已并入状态栏():
 
 def test_app_有renderStatusbar且缺字段显占位():
     js = _read('webui/app.js')
+    fmt = _read('webui/statusbar-format.js')
     assert 'function renderStatusbar(' in js, '缺少 renderStatusbar(stats)'
     assert 'renderStatusbar(s);' in js, '统计帧没有走 renderStatusbar'
-    # 千位压缩格式：<1000 取整、≥1e3 用 k、≥1e6 用 M（1 位小数）
-    assert 'function fmtStatusNum(' in js, '缺少数值压缩格式函数'
-    assert '.toFixed(1) + "k"' in js, '≥1e3 没有按 k（1 位小数）压缩'
-    assert '.toFixed(1) + "M"' in js, '≥1e6 没有按 M（1 位小数）压缩'
+    # T-0581：格式规则搬到 statusbar-format.js（node 可单测），app.js 里只留同名薄包装
+    assert 'LHStatusFormat' in js, 'app.js 没有接上 statusbar-format.js'
+    assert '.toFixed(1)' in fmt and '"k"' in fmt, '≥1e3 没有按 k（1 位小数）压缩'
+    assert '.toFixed(1)' in fmt and '"M"' in fmt, '≥1e6 没有按 M（1 位小数）压缩'
     assert 'SB_PLACEHOLDER' in js and 'SB_PLACEHOLDER = "—"' in js, '缺字段没有 — 占位常量'
-    # 取数口径：轮次数/步数/速率/累计输入+输出/缓存命中率/上下文使用率/花费
-    for key in ('轮次数', '步数', '速率', '累计输入', '累计输出', '缓存命中率', '上下文使用率', '花费'):
+    # 取数口径：轮次数/步数/速率/累计四桶/缓存命中率/上下文使用率/花费 + T-0582 的时序与三桶
+    for key in ('轮次数', '步数', '速率', '累计输入', '累计输出', '缓存命中率', '上下文使用率', '花费',
+                '输出速度', '累计缓存命中率', '累计步数', '模型用时秒', '工具用时秒', '首token秒',
+                '系统提示词token', '工具定义token', '对话消息token'):
         assert key in js, '状态栏没消费统计帧字段 %s' % key
     # 旧的顶栏统计串写入分支必须删除
     assert 'statsEl' not in js, '仍有写顶栏 #stats 的旧分支（读数应只在状态栏）'
@@ -175,7 +186,7 @@ def test_200ms计时与阶段只写状态栏槽():
     assert phase, '找不到 renderPhase 函数体'
     pbody = phase.group(0)
     assert 'phaseChipEl' not in pbody, 'renderPhase 仍在写顶栏 #phase-chip'
-    assert 'phaseLabelEl' in pbody and 'sbPhaseSegEl' in pbody, \
+    assert 'phaseLabelEl' in pbody and 'sbPillActivityEl' in pbody, \
         'renderPhase 没有写状态栏阶段槽 / stale 判色'
     # 空闲态：段① 显「就绪」（不隐藏整段）
     assert '"就绪"' in js, '空闲态没有「就绪」文案'
