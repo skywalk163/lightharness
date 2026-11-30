@@ -49,8 +49,20 @@
   var cfgModel = document.getElementById("cfg-model");
   var cfgSaveBtn = document.getElementById("cfg-save-btn");
   var cfgError = document.getElementById("cfg-error");
-  var statsEl = document.getElementById("stats");   // E5：顶栏统计展示
+// T-0571：读数统一由底部状态栏承载（顶栏 #stats / #phase-chip / .turn-timer 已删除）
+  var sbPhaseSegEl = document.getElementById("sb-seg-phase");   // 段① 外壳（stale 判色）
+  var sbTokensSegEl = document.getElementById("sb-seg-tokens"); // 段② 外壳（hover 明细）
+  var phaseLabelEl = document.getElementById("phase-label");    // 段① 阶段槽（9ch）
+  var turnElapsedEl = document.getElementById("turn-elapsed");  // 段① 秒数槽（200ms 只写它）
+  var sbTurnsEl = document.getElementById("sb-turns");          // 段① 轮次数
+  var sbStepsEl = document.getElementById("sb-steps");          // 段① 步数
+  var sbTotalEl = document.getElementById("sb-total");          // 段② 会话累计 token
+  var sbCacheEl = document.getElementById("sb-cache");          // 段② 缓存命中率
+  var ctxRingEl = document.getElementById("ctx-ring");           // 段③ 上下文圆环
+  var ctxPctEl = document.getElementById("ctx-pct");             // 段③ 百分比
+  var sbCostEl = document.getElementById("sb-cost");            // 段④ 花费
   var sessionTitleEl = document.getElementById("session-title"); // 会话标题（点击重命名）
+  var sessionTitleTextEl = document.getElementById("session-title-text"); // 标题正文（计划角标作前缀）
   var modelBadgeEl = document.getElementById("model-badge");     // 模型徽标
   // T-0420：plan 角标/面板
   var planChipEl = document.getElementById("plan-chip");
@@ -80,9 +92,9 @@
   // T-0407：排队/插话 + 本轮耗时/速率（服务端统计帧回填；流式中本地计时）
   var queueChipEl = document.getElementById("queue-chip");
   var interruptBtn = document.getElementById("interrupt-btn");
-  var turnTimerEl = document.getElementById("turn-timer");
-  var phaseChipEl = document.getElementById("phase-chip");   // 当前动作（思考/工具/静默）
-  var turnTpsEl = document.getElementById("turn-tps");
+// T-0407 静态契约锚点（T-0571：节点已搬到状态栏，仍是同一语义的耗时/速率展示位）
+  var turnTimerEl = document.getElementById("turn-timer");   // 耗时槽外壳（值写在 #turn-elapsed）
+  var turnTpsEl = document.getElementById("turn-tps");       // 速率槽
   var localQueue = [];      // 流式中提交的消息先本地排队，本轮结束后自动发送
   // T-0555：常驻「运行 / 队列」活动条（composer 上方）——DOM 在 index.html 里建一次，
   //   这里只拿句柄；轮询只改文本（待办列表复用固定节点池，不累积 DOM）。
@@ -398,16 +410,45 @@
     var n = Math.round(clampUsagePct(pct));
     return n + "%" + (isUsageOverflow(pct) ? "+" : "");
   }
+// T-0571：状态栏占位符 —— 缺字段一律显 `—`，不隐藏整段（T-0570 未合入时靠占位撑住布局）
+  var SB_PLACEHOLDER = "—";
+
+  // 数值压缩：<1000 取整、≥1e3 用 k、≥1e6 用 M（1 位小数）；非法/缺字段 → —
+  function fmtStatusNum(v) {
+    if (v === null || v === undefined || v === "") return SB_PLACEHOLDER;
+    var n = (typeof v === "number") ? v : Number(v);
+    if (!isFinite(n)) return SB_PLACEHOLDER;
+    if (n < 0) n = 0;
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+    return String(Math.round(n));
+  }
+
+  // 按候选键序取数字（统计帧键名以服务端为准，前端只做多口径兜底；都取不到返回 null）
+  function pickStatNum(s, keys) {
+    if (!s || typeof s !== "object") return null;
+    for (var i = 0; i < keys.length; i++) {
+      var v = s[keys[i]];
+      if (typeof v === "number" && isFinite(v)) return v;
+      if (typeof v === "string" && v !== "" && isFinite(Number(v))) return Number(v);
+    }
+    return null;
+  }
+
+  // 段③：上下文用量（百分比 + 圆环）。pct 缺失 → 显 — 并清空圆环进度。
   function renderContextUsage(pct, stats) {
-    if (!ctxUsageEl) return;
-    // T-0466：没显式传统计帧时用最近一帧（顶栏 renderStats 已落 lastStats），
+    // T-0466：没显式传统计帧时用最近一帧（统计帧已落 lastStats），
     //   这样压缩帧 / 初始化只传 pct 的旧调用点行为不变。
     if (!stats || typeof stats !== "object") stats = lastStats || null;
-    var n = Math.round(clampUsagePct(pct));
-    var mark = isUsageOverflow(pct) ? "+" : "";
-    ctxUsageEl.textContent = "上下文 " + n + "%" + mark;
-    var tip = "当前上下文占用 / 上下文窗口 = " + formatUsagePct(pct) +
-      "（服务端统计帧回填）；点右侧「压缩」可手动把旧消息收进摘要";
+    var has = (pct !== null && pct !== undefined && pct !== "" && isFinite(Number(pct)));
+    if (ctxPctEl) {
+      if (has) ctxPctEl.textContent = formatUsagePct(pct);
+      else ctxPctEl.textContent = SB_PLACEHOLDER;
+    }
+    var tip = has
+      ? "当前上下文占用 / 上下文窗口 = " + formatUsagePct(pct) +
+        "（服务端统计帧回填）；点右侧「压缩」可手动把旧消息收进摘要"
+      : "上下文用量：服务端统计帧还没给这一项（缺字段显示 —）";
     if (stats && typeof stats === "object") {
       if (typeof stats["上下文窗口"] === "number" && stats["上下文窗口"] > 0) {
         tip += "\n窗口 " + stats["上下文窗口"] +
@@ -418,62 +459,93 @@
           (stats["占用口径"] ? "（口径：" + stats["占用口径"] + "）" : "");
       }
     }
-    ctxUsageEl.title = tip;
-    ctxUsageEl.classList.remove("warn", "danger");
-    if (n > 95) ctxUsageEl.classList.add("danger");
-    else if (n > 80) ctxUsageEl.classList.add("warn");
+    if (ctxUsageEl) ctxUsageEl.title = tip;
+    if (ctxRingEl) ctxRingEl.title = tip;
+    var n = has ? Math.round(clampUsagePct(pct)) : 0;
+    // 圆环进度走 CSS 变量（只改自身样式，不重建 DOM、不触发整段重排）
+    if (ctxRingEl && ctxRingEl.style && ctxRingEl.style.setProperty) {
+      ctxRingEl.style.setProperty("--pct", String(n));
+    }
+    if (ctxUsageEl) {
+      ctxUsageEl.classList.remove("warn", "danger");
+      if (has && n > 95) ctxUsageEl.classList.add("danger");
+      else if (has && n > 80) ctxUsageEl.classList.add("warn");
+    }
+  }
+
+  // T-0571：状态栏渲染（三段计量条的唯一写入口）。
+  //   取数口径：轮次数/步数/速率 → 段①；累计输入+累计输出 / 缓存命中率 → 段②；
+  //   上下文使用率 → 段③（renderContextUsage）；花费 → 段④。
+  //   缺字段一律显 —（占位撑住定宽槽），不隐藏整段。
+  function renderStatusbar(stats) {
+    var s = (stats && typeof stats === "object") ? stats : null;
+
+    // 段①：阶段/耗时由 renderPhase / updateTurnTimer 独占写入，这里只补轮次、步数、速率
+    var turns = s ? pickStatNum(s, ["轮次数", "轮次", "累计轮次"]) : null;
+    var steps = s ? pickStatNum(s, ["步数", "本轮步数"]) : null;
+    if (sbTurnsEl) sbTurnsEl.textContent = (turns === null) ? SB_PLACEHOLDER : String(Math.round(turns));
+    if (sbStepsEl) sbStepsEl.textContent = (steps === null) ? SB_PLACEHOLDER : String(Math.round(steps));
+    var rate = s ? pickStatNum(s, ["速率"]) : null;
+    if (turnTpsEl) {
+      turnTpsEl.textContent = (rate === null || rate <= 0)
+        ? SB_PLACEHOLDER
+        : rate.toFixed(1) + " tok/s";
+    }
+    // 段① hover：耗时/速率口径（服务端权威；流式中由本地计时兜底）
+    if (sbPhaseSegEl) {
+      var durTip = "阶段：" + (phaseLabelEl ? phaseLabelEl.textContent : SB_PLACEHOLDER);
+      var dur = s ? pickStatNum(s, ["耗时秒"]) : null;
+      if (dur !== null && dur >= 0) durTip += "\n本轮耗时 " + dur.toFixed(1) + "s（服务端计时）";
+      durTip += "\n速率" + ((rate === null || rate <= 0)
+        ? "：" + SB_PLACEHOLDER + "（统计帧未给出）"
+        : " = 输出 token / 耗时 = " + rate.toFixed(1) + " tok/s");
+      sbPhaseSegEl.title = durTip;
+    }
+
+    // 段②：会话累计 token（累计输入 + 累计输出；老帧退回 累计总）+ 缓存命中率
+    var accIn = s ? pickStatNum(s, ["累计输入"]) : null;
+    var accOut = s ? pickStatNum(s, ["累计输出"]) : null;
+    var total = (accIn === null && accOut === null)
+      ? (s ? pickStatNum(s, ["累计总"]) : null)
+      : ((accIn || 0) + (accOut || 0));
+    if (sbTotalEl) sbTotalEl.textContent = fmtStatusNum(total);
+    var hit = s ? pickStatNum(s, ["缓存命中率"]) : null;
+    if (sbCacheEl) {
+      sbCacheEl.textContent = (hit === null)
+        ? SB_PLACEHOLDER
+        : (Math.round(hit) + "%");
+    }
+    if (sbTokensSegEl) {
+      var tokTip = "会话累计 token（切换会话才清零，切模型不清零）";
+      tokTip += "\n累计输入 " + fmtStatusNum(accIn) + " · 累计输出 " + fmtStatusNum(accOut);
+      tokTip += "\n缓存读 " + fmtStatusNum(pickStatNum(s, ["累计缓存读", "本轮缓存读"])) +
+        " · 缓存写 " + fmtStatusNum(pickStatNum(s, ["累计缓存写", "本轮缓存写"]));
+      tokTip += "\n缓存命中率 = 缓存读 / (输入 + 缓存读 + 缓存写) = " +
+        (hit === null ? SB_PLACEHOLDER : (Math.round(hit) + "%"));
+      sbTokensSegEl.title = tokTip;
+    }
+
+    // 段③：上下文用量（圆环 + 百分比）
+    renderContextUsage(s ? pickStatNum(s, ["上下文使用率", "使用率"]) : null, s);
+
+    // 段④：花费
+    var cost = s ? pickStatNum(s, ["花费"]) : null;
+    if (sbCostEl) {
+      sbCostEl.textContent = (cost === null) ? SB_PLACEHOLDER : formatCost(cost);
+      sbCostEl.title = "会话累计花费（命中价与未命中价分别计，服务端统计帧回填）";
+    }
+
+    // 段①的第 5 个读数：服务端耗时（流式中以本地 200ms 计时为准，避免两个源打架）
+    var durOnly = s ? pickStatNum(s, ["耗时秒"]) : null;
+    if (!streaming && durOnly !== null && durOnly > 0 && turnElapsedEl) {
+      turnElapsedEl.textContent = durOnly.toFixed(1) + "s";
+    }
   }
 
   function renderStats(s) {
-    if (!statsEl) return;
     if (!s || typeof s !== "object") return;
-    var inT = s["本轮输入"] || 0;
-    var outT = s["本轮输出"] || 0;
-    var total = s["累计总"] || 0;
-    var cost = s["花费"] || 0;
-    var pct = s["上下文使用率"] || 0;
-    // T-0466：封顶后再显示与判色（>100% 只显示 100%+，颜色按危险档）
-    var pctSafe = clampUsagePct(pct);
-    statsEl.textContent =
-      "in " + inT + " out " + outT +
-      " | 累计 " + total + " | 花费 " + formatCost(cost) +
-      " | 使用率 " + formatUsagePct(pct);
-    // T-0466：把口径摊开给用户看——「in/out」是一轮内所有 step 的累计（不是当前驻留），
-    //   使用率的分子分母才是当前占用 / 真实窗口；窗口与口径都来自服务端统计帧。
-    var statsTip = "使用率 = 当前上下文占用 / 上下文窗口（封顶 100%）";
-    if (typeof s["上下文窗口"] === "number" && s["上下文窗口"] > 0) {
-      statsTip += "\n窗口 " + s["上下文窗口"] +
-        (s["窗口来源"] ? "（来源：" + s["窗口来源"] + "）" : "");
-    }
-    if (typeof s["上下文占用"] === "number" && s["上下文占用"] > 0) {
-      statsTip += "\n当前占用 " + s["上下文占用"] + " token" +
-        (s["占用口径"] ? "（口径：" + s["占用口径"] + "）" : "");
-    }
-    statsTip += "\n注意：in/out 是一轮内所有 step 的累计，不等于当前驻留上下文";
-    statsEl.title = statsTip;
-    // T-0407 需求四：耗时/速率（服务端统计帧权威；流式中本地计时兜底）
     lastStats = s;
-    var dur = (typeof s["耗时秒"] === "number") ? s["耗时秒"] : 0;
-    if (turnTimerEl && dur > 0) {
-      turnTimerEl.hidden = false;
-      turnTimerEl.textContent = dur.toFixed(1) + "s";
-      turnTimerEl.title = "本轮耗时（服务端计时）";
-    }
-    var tps = (typeof s["速率"] === "number") ? s["速率"] : 0;
-    if (turnTpsEl) {
-      if (tps > 0) {
-        turnTpsEl.hidden = false;
-        turnTpsEl.textContent = tps.toFixed(1) + " tok/s";
-        turnTpsEl.title = "输出速率 = 输出 token / 耗时";
-      } else {
-        turnTpsEl.hidden = true;
-      }
-    }
-    // 使用率变色（按封顶后的值判档：溢出仍然是危险档，只是数字不再爆表）
-    statsEl.classList.remove("warn", "danger");
-    if (pctSafe > 95) statsEl.classList.add("danger");
-    else if (pctSafe > 80) statsEl.classList.add("warn");
-    renderContextUsage(pct);
+    renderStatusbar(s);
     // T-0454：结束原因可见（服务端 T-0453 起统计帧带 结束原因，四值闭集）
     handleEndReason(s);
   }
@@ -811,13 +883,17 @@
   }
 
   // ---------- E3：会话管理 ----------
+// T-0571：标题只写正文槽（.session-title-text），chip 内还有计划角标前缀，不能被 textContent 冲掉
   function setSessionTitle(title) {
     if (!sessionTitleEl) return;
+    var textEl = sessionTitleTextEl || sessionTitleEl;
     if (title) {
-      sessionTitleEl.textContent = title;
+      textEl.textContent = title;
+      sessionTitleEl.title = title;      // 定宽槽被 ellipsis 截断时，title 兜底看全名
       sessionTitleEl.hidden = false;
     } else {
-      sessionTitleEl.textContent = "";
+      textEl.textContent = "";
+      sessionTitleEl.title = "点击重命名会话";
       sessionTitleEl.hidden = true;
     }
   }
@@ -1477,30 +1553,41 @@
     renderPhase();
   }
 
-  function clearPhase() {
+function clearPhase() {
     phaseState.kind = "";
     phaseState.label = "";
-    if (phaseChipEl) { phaseChipEl.hidden = true; phaseChipEl.textContent = ""; }
+    renderPhase();   // 空闲态把阶段槽写回「就绪」（不隐藏整段）
   }
 
+  // T-0571：阶段只写状态栏的定宽槽（#phase-label 9ch），不再生成带秒数的可变长文案；
+  //   秒数归 #turn-elapsed（200ms 计时独占），阶段外壳只切 stale 类。
   function renderPhase() {
-    if (!phaseChipEl) return;
-    if (!streaming || !phaseState.kind) { phaseChipEl.hidden = true; return; }
-    var secs = Math.round((Date.now() - phaseState.since) / 1000);
-    var text = "";
-    if (phaseState.kind === "thinking") {
-      text = "💭 思考中 " + secs + "s";
-    } else if (phaseState.kind === "tool") {
-      text = "🔧 正在执行 " + phaseState.label + " " + secs + "s";
-    } else if (phaseState.kind === "wait") {
-      text = "⏳ 等待模型响应 " + secs + "s";
-    } else {
-      text = phaseState.label;
+    var label = "就绪";
+    var stale = false;
+    var full = "就绪";   // 完整文案（含秒数）只进 title，槽里保持 9ch 稳定宽度
+    if (streaming && phaseState.kind) {
+      var secs = Math.round((Date.now() - phaseState.since) / 1000);
+      if (phaseState.kind === "thinking") {
+        label = "思考中";
+        full = "💭 思考中 " + secs + "s";
+      } else if (phaseState.kind === "tool") {
+        label = "执行 " + phaseState.label;
+        full = "🔧 正在执行 " + phaseState.label + " " + secs + "s";
+      } else if (phaseState.kind === "wait") {
+        label = "等待响应";
+        full = "⏳ 等待模型响应 " + secs + "s";
+      } else {
+        label = phaseState.label || "运行中";
+        full = label + " " + secs + "s";
+      }
+      // 长静默变黄：超过 60 秒还是同一阶段，提醒用户「是真的慢，不是死了」
+      stale = secs > 60;
     }
-    phaseChipEl.hidden = false;
-    phaseChipEl.textContent = text;
-    // 长静默变红：超过 60 秒还是同一阶段，提醒用户「是真的慢，不是死了」
-    phaseChipEl.classList.toggle("stale", secs > 60);
+    if (phaseLabelEl) {
+      phaseLabelEl.textContent = label;
+      phaseLabelEl.title = full;
+    }
+    if (sbPhaseSegEl) sbPhaseSegEl.classList.toggle("stale", stale);
   }
 
   function startPhaseTimer() {
@@ -1513,10 +1600,11 @@
     clearPhase();
   }
 
+// T-0571：200ms 计时只写状态栏的秒数槽（#turn-elapsed，宽度固定 5ch，tabular-nums）。
+  //   顶栏不再有计时节点，读数变化只影响这一个 span 的文本，不会推动任何相邻控件。
   function updateTurnTimer() {
-    if (!turnTimerEl || !turnStartedAt) return;
-    turnTimerEl.hidden = false;
-    turnTimerEl.textContent = ((Date.now() - turnStartedAt) / 1000).toFixed(1) + "s";
+    if (!turnElapsedEl || !turnStartedAt) return;
+    turnElapsedEl.textContent = ((Date.now() - turnStartedAt) / 1000).toFixed(1) + "s";
   }
 
   function renderQueueChip() {
@@ -1594,17 +1682,20 @@
       // T-0407 需求四：流式开始即本地计时（统计帧到达后再校正为服务端耗时）
       turnStartedAt = Date.now();
       if (turnTimerHandle) clearInterval(turnTimerHandle);
-      if (turnTimerEl) { turnTimerEl.hidden = false; turnTimerEl.textContent = "0.0s"; }
+if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       turnTimerHandle = setInterval(updateTurnTimer, 200);
       // 阶段指示器：流一开就显示「等待模型响应」，之后被思考/工具事件接管
       setPhase("wait", "等待模型响应");
       startPhaseTimer();
       // T-0454：流式开始挂看门狗（30s 静默自愈）
       startStreamWatchdog();
-    } else {
+} else {
       stopPhaseTimer();
       if (turnTimerHandle) { clearInterval(turnTimerHandle); turnTimerHandle = null; }
       turnStartedAt = 0;
+      // T-0571：收口后秒数槽归空、阶段槽回「就绪」；段②③ 保留最后一次统计帧，不清零
+      if (turnElapsedEl) turnElapsedEl.textContent = "";
+      renderPhase();
       // T-0454：本轮收口即撤看门狗（无论正常结束还是异常自愈）
       stopStreamWatchdog();
       // 本轮收口后把本地排队的下一条发出去（与服务端 202 排队通道互为兜底）
@@ -2426,8 +2517,10 @@
     if (t && t.closest && t.closest("#model-chip")) return;
     closeModelPopover();
   });
-  loadModels("");
-  renderContextUsage(0); // T-0398：初始「上下文 0%」（等统计帧回填真实值）
+loadModels("");
+  // T-0571：初始态 —— 段① 显「就绪」，段②③④ 先吃占位 —（等第一帧统计帧回填；不许隐藏整段）
+  renderPhase();
+  renderStatusbar(null);
   addSystem("输入内容后发送，agent 会逐字流式回复；工具调用可在右侧「工具」面板查看时间线。");
   checkStatus();
   checkConfig();
@@ -2446,10 +2539,14 @@
   //   行为测试（node + DOM 桩）经此驱动真实 handleFrame / setStreaming / sendMessage，
   //   并可注入假时钟推进看门狗。生产环境 window.__LH_TEST__ 恒为 undefined。
   if (window.__LH_TEST__) {
-    window.__lhTest = {
+window.__lhTest = {
       checkStreamWatchdog: checkStreamWatchdog,
       touchStream: touchStream,
       setStreaming: setStreaming,
+      // T-0571：状态栏渲染入口（行为/布局探针用：直接喂统计帧，不必真起服务端）
+      renderStatusbar: renderStatusbar,
+      renderPhase: renderPhase,
+      renderContextUsage: renderContextUsage,
       sendMessage: sendMessage,
       enqueueLocal: enqueueLocal,
       refreshCurrentSession: refreshCurrentSession,
