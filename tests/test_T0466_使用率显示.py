@@ -218,7 +218,10 @@ def test_E_前端使用率封顶():
     # 顶栏统计与输入区用量都走封顶文案（928% 不再可能被直接打印出来）
     assert 'formatUsagePct(pct)' in js, '顶栏统计没走封顶文案'
     assert 'clampUsagePct(pct)' in js, '使用率没走封顶'
-    # 判色用封顶后的值
-    assert 'pctSafe > 95' in js and 'pctSafe > 80' in js, '颜色阈值没跟封顶口径同步'
+    # 判色用封顶后的值（T-0571 把内部变量从 pctSafe 改名为 n，语义不变：
+    #   仍然是 Math.round(clampUsagePct(pct)) 之后再和 95/80 比）
+    assert ('pctSafe > 95' in js and 'pctSafe > 80' in js) or (
+        'n > 95' in js and 'n > 80' in js and 'Math.round(clampUsagePct(pct))' in js
+    ), '颜色阈值没跟封顶口径同步'
     # 不允许出现把原始百分比直接拼进文案的旧写法
     assert '"%使用率 " + Math.round(pct)' not in js and '" | 使用率 " + Math.round(pct)' not in js
