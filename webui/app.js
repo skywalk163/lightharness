@@ -1458,6 +1458,9 @@
       return;
     }
     stopQueuedPoll();
+    // T-0572：切会话先把底栏清回占位，避免上一个会话的累计/命中率留在界面上；
+    //   随后由详情里的 统计 种子（或下一帧 SSE 统计帧）覆盖。
+    renderStatusbar(null);
     var abortedQueue = -1;                                  // T-0422：-1 = 原本没在流式
     if (streaming) abortedQueue = abortActiveTurnForSwitch();
     fetch("/api/sessions/" + encodeURIComponent(id), { headers: apiHeaders() })
@@ -1498,6 +1501,12 @@
             " 个未发送的附件（避免把附件带进另一个会话）。");
         }
         renderContextUsage(0); // 用量是本会话的：换会话先归零，等统计帧回填
+        // T-0572：服务端只对「当前活跃会话」在详情里下发 统计；带了就种子一次
+        //   （同一份统计帧字段，仍由 renderStatusbar 唯一写入口落盘）；不带保持 —。
+        if (data && data["统计"] && typeof data["统计"] === "object") {
+          lastStats = data["统计"];
+          renderStatusbar(data["统计"]);
+        }
         loadModels(id); // 切会话：恢复该会话自己的模型
         applySessionMode(data["模式"], data["权限预设"], data["沙箱模式"]); // T-0397/T-0551：恢复该会话的模式/权限/沙箱
         if (list.length) addSystem("已载入会话历史（" + list.length + " 条消息）。");
