@@ -52,41 +52,40 @@
     <!-- 中栏：顶栏 + 消息列表 + 输入区 -->
     <div class="main-col">
 
-      <!-- 顶部：标题 + 服务地址 + 连接状态 -->
+<!-- 顶栏：只留「变化慢」的部件（T-0571 定宽稳态化：nowrap + 固定槽位，读数全部下移状态栏） -->
       <header id="topbar">
         <button id="sidebar-toggle" class="btn btn-ghost sidebar-toggle" title="会话列表">☰</button>
         <div class="brand">
           <h1>lightharness</h1>
           <span class="subtitle" id="subtitle" title="">服务：…</span>
         </div>
-        <span class="session-title-chip" id="session-title" hidden title="点击重命名会话"></span>
+        <!-- T-0571：会话标题固定 200px 槽（ellipsis）；计划中角标收进 chip 作前缀图标，不另占位 -->
+        <span class="session-title-chip" id="session-title" hidden title="点击重命名会话">
+          <span class="plan-chip" id="plan-chip" hidden title="计划模式：只规划不执行">📋</span>
+          <span class="session-title-text" id="session-title-text"></span>
+        </span>
         <span class="model-badge" id="model-badge" hidden></span>
-        <!-- T-0420：plan 模式角标（点开看已提交计划） -->
-        <span class="plan-chip" id="plan-chip" hidden title="计划模式：只规划不执行">📋 计划中</span>
-        <!-- T-0407：本轮耗时/速率（服务端统计帧回填，流式中本地计时） -->
-        <span class="turn-timer" id="turn-timer" hidden>0.0s</span>
-        <span class="turn-tps" id="turn-tps" hidden></span>
-        <!-- 当前动作（正在思考 / 正在执行工具名 / 静默 n 秒）：解决「大任务像卡住」 -->
-        <span class="phase-chip" id="phase-chip" hidden></span>
-        <span class="status check" id="status">连接检测中…</span>
-        <span class="stats" id="stats" title="E5：本轮/累计 token 与花费"></span>
-        <select id="perm-preset" class="perm-select" title="E4：权限预设">
-          <option value="">权限：…</option>
-          <option value="全放行">全放行</option>
-          <option value="按类别">按类别</option>
-          <option value="全拒绝">全拒绝</option>
-          <option value="自定义">自定义</option>
-        </select>
-        <!-- T-0551：沙箱是系统层命令约束强度（与「权限=工具是否需审批」正交，不是同一维度） -->
-        <select id="sandbox-mode" class="perm-select" title="沙箱：命令的系统级约束强度（与权限不同：权限管工具是否需审批，沙箱管系统层能做什么）">
-          <option value="">沙箱：跟随默认</option>
-          <option value="read-only">只读</option>
-          <option value="workspace-write">工作区可写</option>
-          <option value="danger-full-access">无限制</option>
-        </select>
-        <button id="approvals-btn" class="btn btn-ghost approvals-toggle" title="E4：审批队列">🛡 审批 <span id="approvals-count" class="badge" hidden>0</span></button>
-        <button id="settings-btn" class="btn btn-ghost" title="设置">⚙ 设置</button>
-        <button id="rp-toggle" class="btn btn-ghost rp-toggle" title="工具调用面板">▤ 工具</button>
+        <!-- T-0571：右区固定顺序与固定宽（连接 / 权限 / 沙箱 / 审批 / 设置 / 工具），margin-left:auto 顶最右 -->
+        <div class="topbar-right">
+          <span class="status check" id="status">连接检测中…</span>
+          <select id="perm-preset" class="perm-select" title="E4：权限预设">
+            <option value="">权限：…</option>
+            <option value="全放行">全放行</option>
+            <option value="按类别">按类别</option>
+            <option value="全拒绝">全拒绝</option>
+            <option value="自定义">自定义</option>
+          </select>
+          <!-- T-0551：沙箱是系统层命令约束强度（与「权限=工具是否需审批」正交，不是同一维度） -->
+          <select id="sandbox-mode" class="perm-select" title="沙箱：命令的系统级约束强度（与权限不同：权限管工具是否需审批，沙箱管系统层能做什么）">
+            <option value="">沙箱：跟随默认</option>
+            <option value="read-only">只读</option>
+            <option value="workspace-write">工作区可写</option>
+            <option value="danger-full-access">无限制</option>
+          </select>
+          <button id="approvals-btn" class="btn btn-ghost approvals-toggle" title="E4：审批队列">🛡 审批 <span id="approvals-count" class="badge" hidden>0</span></button>
+          <button id="settings-btn" class="btn btn-ghost" title="设置">⚙ 设置</button>
+          <button id="rp-toggle" class="btn btn-ghost rp-toggle" title="工具调用面板">▤ 工具</button>
+        </div>
       </header>
 
       <!-- 中部：消息列表 + T-0552 回底浮动箭头（上翻后不抢滚动，只提示有新内容） -->
@@ -160,12 +159,7 @@
               </optgroup>
             </select>
           </span>
-          <span class="composer-right">
-            <!-- T-0398：上下文用量 + 一键压缩（与斜杠面板 /compact 同一通道） -->
-            <span id="ctx-usage" class="ctx-usage"
-                  title="本轮上下文占上下文窗口的比例（服务端统计帧回填）">上下文 0%</span>
-            <button type="button" id="compact-btn" class="compact-btn"
-                    title="压缩上下文：旧消息进摘要，保留最近消息（与 /compact 同一通道）">压缩</button>
+<span class="composer-right">
             <!-- T-0407 需求五：排队角标 + 立即插话（插话走 X-LH-Interrupt 请求头，下一轮前注入） -->
             <span id="queue-chip" class="queue-chip" hidden
                   title="排队中的消息：同一会话串行执行，会在此轮结束后依次跑">排队中 0</span>
@@ -173,6 +167,39 @@
                     title="立即插话：在本轮结束后、下一轮开始前注入">立即插话</button>
             <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行</span>
             <span class="input-count" id="input-count"></span>
+          </span>
+        </div>
+        <!-- T-0571：底部状态栏（三段计量条）。同一批读数只在这里出现一次：
+             ① 阶段 / 轮次步数 / 速率　② 会话累计 token + 缓存命中　③ 上下文圆环 + 用量　④ 花费 + 压缩。
+             composer-foot 里原来的「上下文 xx%」「压缩」并入此条；顶栏不再有任何读数。 -->
+        <div id="statusbar" class="statusbar" role="status" aria-live="off"
+             aria-label="状态栏：阶段与速率、累计 token、上下文用量、花费">
+          <span class="sb-seg sb-seg-phase" id="sb-seg-phase" title="本轮流式阶段与速率">
+            <span class="sb-glyph" aria-hidden="true">⟳</span>
+            <span class="sb-phase num" id="phase-label">就绪</span>
+            <span class="sb-elapsed num" id="turn-timer"><span id="turn-elapsed"></span></span>
+            <span class="sb-dot" aria-hidden="true">·</span>
+            <span class="sb-count"><span class="num" id="sb-turns">—</span> 轮</span>
+            <span class="sb-count"><span class="num" id="sb-steps">—</span> 步</span>
+            <span class="sb-dot" aria-hidden="true">·</span>
+            <span class="sb-tps num" id="turn-tps">—</span>
+          </span>
+          <span class="sb-seg sb-seg-tokens" id="sb-seg-tokens" title="会话累计 token：悬停看输入/输出/缓存读/缓存写四桶">
+            <span class="sb-glyph" aria-hidden="true">⛁</span>
+            <span class="sb-total num" id="sb-total">—</span>
+            <span class="sb-unit">tok</span>
+            <span class="sb-dot" aria-hidden="true">·</span>
+            <span class="sb-label">缓存命中</span>
+            <span class="sb-cache num" id="sb-cache">—</span>
+          </span>
+          <span class="sb-seg sb-seg-ctx ctx-usage" id="ctx-usage" title="上下文占用 / 上下文窗口">
+            <span class="sb-ring" id="ctx-ring" aria-hidden="true"></span>
+            <span class="sb-ctx-pct num" id="ctx-pct">—</span>
+          </span>
+          <span class="sb-tail">
+            <span class="sb-cost num" id="sb-cost">—</span>
+            <button type="button" id="compact-btn" class="compact-btn"
+                    title="压缩上下文：旧消息进摘要，保留最近消息（与 /compact 同一通道）">压缩</button>
           </span>
         </div>
         <div id="model-popover" class="model-popover" hidden></div>
