@@ -199,7 +199,8 @@ el('sb-pill-usage').click();
 check(el('sb-pill-activity').getAttribute('aria-expanded') === 'false', '开新段要收起旧段');
 check(openCount() === 1, '同一时刻只允许一个弹层');
 check(el('sb-dialog-name').textContent === 'Token 用量', '第二段标题', el('sb-dialog-name').textContent);
-check(el('sb-dialog-value').textContent === '277,106 tok', '第二段总计（精确数）', el('sb-dialog-value').textContent);
+// T-0583：头行=未缓存输入+输出；有缓存读取时补「含缓存」合计，才能与明细四行对得上
+check(el('sb-dialog-value').textContent === '277,106 tok · 含缓存 283.3k', '第二段总计（精确数）', el('sb-dialog-value').textContent);
 rows = detailMap();
 check(rows['缓存命中'] === '8%', '缓存命中行', rows['缓存命中']);
 check(rows['未缓存输入'] === '216,303', '未缓存输入', rows['未缓存输入']);

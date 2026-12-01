@@ -710,7 +710,19 @@ body {
   max-height: 60vh;
   overflow-x: hidden;
   overflow-y: auto;
+  /* T-0583：照 dsh 的 popover 手感——出现有方向感，键盘聚焦有明确描边 */
+  animation: sb-dialog-in .12s ease-out;
 }
+@keyframes sb-dialog-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.sb-dialog:focus-visible { outline: 2px solid #4c8dff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .sb-dialog { animation: none; }
+}
+/* 段按钮按下有一点点位移，点没点中一眼能看出来 */
+.sb-pill:active { transform: translateY(1px); }
 .sb-dialog-title {
   display: flex;
   justify-content: space-between;
@@ -720,7 +732,36 @@ body {
   font-weight: 500;
 }
 .sb-dialog-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.sb-dialog-value { font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.sb-dialog-value { font-variant-numeric: tabular-nums; flex: 0 0 auto; margin-left: auto; }
+/* T-0583：明细一键复制（dsh 的 stat-dialog 同款能力） */
+.sb-dialog-copy {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .sb-dialog-copy:hover { color: var(--text); border-color: var(--text-muted); }
+}
+.sb-dialog-copy:active { transform: translateY(1px); }
+@media (max-width: 520px) {
+  /* 手机上固定宽度会顶到屏幕外：改成贴底整宽，明细再长也不会被裁 */
+  .sb-dialog {
+    left: 8px !important;
+    right: 8px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 50vh;
+  }
+}
 .sb-dialog-rule { margin-bottom: 10px; border-top: 1px solid var(--border); }
 .sb-dialog-details {
   display: grid;

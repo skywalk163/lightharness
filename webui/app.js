@@ -66,6 +66,9 @@
   var sbDialogValueEl = document.getElementById("sb-dialog-value");
   var sbDialogDetailsEl = document.getElementById("sb-dialog-details");
   var sbDialogActionsEl = document.getElementById("sb-dialog-actions");
+  // T-0583：弹层「复制」按钮（照 dsh 的 stat-dialog：明细能一键带走）
+  var sbDialogCopyEl = document.getElementById("sb-dialog-copy");
+  var sbDialogCopyTimer = null;
   var sessionTitleEl = document.getElementById("session-title"); // 会话标题（点击重命名）
   var sessionTitleTextEl = document.getElementById("session-title-text"); // 标题正文（计划角标作前缀）
   var modelBadgeEl = document.getElementById("model-badge");     // 模型徽标
@@ -393,6 +396,26 @@
   // T-0581：数字格式规则只有一份，在 statusbar-format.js（node 可单测）；
   //   这里保留同名薄包装，历史调用点一个字都不用改。
   var FMT = (typeof window !== "undefined" && window.LHStatusFormat) ? window.LHStatusFormat : null;
+  // T-0583：格式化模块缺失时不许把整段渲染打断。
+  //   现场症状：/statusbar-format.js 没进静态白名单 → 404 → FMT=null，
+  //   renderStatusbar 写完「轮/步」后在 FMT.fmtTps 处抛错，段②③永远停在「—」，
+  //   三段弹层也在入口 `if (!FMT) return` 处直接空着——看起来就像"统计没往前端送"。
+  //   这里给一份只保证"不抛错、不编数"的降级格式器（读不到就显 —），
+  //   并在控制台留一条明确错误，避免同类接线再被"界面像没数据"掩盖。
+  if (!FMT) {
+    try {
+      console.error("[lightharness] statusbar-format.js 未加载（检查静态路由白名单）；状态栏降级为只显示原始读数。");
+    } catch (e) { /* 控制台不可用就算了 */ }
+    FMT = {
+      DASH: "—",
+      fmtExact: function (v) { var n = Number(v); return (v === null || v === undefined || v === "" || !isFinite(n)) ? "—" : String(Math.round(n)); },
+      fmtTokens: function (v) { var n = Number(v); return (v === null || v === undefined || v === "" || !isFinite(n)) ? "—" : String(Math.round(n)); },
+      fmtTps: function (v) { var n = Number(v); return (!isFinite(n) || n <= 0) ? "—" : n.toFixed(1) + " tok/s"; },
+      fmtDuration: function (v) { var n = Number(v); return (!isFinite(n) || n < 0) ? "—" : n.toFixed(1) + "秒"; },
+      fmtCost: function (v) { var n = Number(v); return (!isFinite(n) || n < 0) ? "—" : "$" + n.toFixed(4); },
+      fmtHit: function (v) { var n = Number(v); return (!isFinite(n) || n < 0) ? "—" : Math.round(n) + "%"; }
+    };
+  }
 
   function formatCost(n) {
     return FMT ? FMT.fmtCost(n) : "—";
@@ -540,7 +563,13 @@
       var total2 = (accIn2 === null && accOut2 === null)
         ? (s ? pickStatNum(s, ["累计总"]) : null)
         : ((accIn2 || 0) + (accOut2 || 0));
-      sbDialogValueEl.textContent = (total2 === null ? SB_PLACEHOLDER : (FMT.fmtExact(total2) + " tok"));
+      // 头行只写「未缓存输入+输出」，明细里却有缓存读取 —— 读起来像总数对不上。
+      // 有缓存时补一句「含缓存」，让头行和下面四行能加得平（取不到缓存字段就不写）。
+      var cacheR2 = s ? pickStatNum(s, ["累计缓存读"]) : null;
+      var cacheW2 = s ? pickStatNum(s, ["累计缓存写"]) : null;
+      var grand2 = (total2 === null) ? null : total2 + (cacheR2 || 0) + (cacheW2 || 0);
+      var grandText = (grand2 !== null && grand2 > total2) ? (" · 含缓存 " + FMT.fmtTokens(grand2)) : "";
+      sbDialogValueEl.textContent = (total2 === null ? SB_PLACEHOLDER : (FMT.fmtExact(total2) + " tok" + grandText));
       var hit2 = s ? pickStatNum(s, ["累计缓存命中率", "缓存命中率"]) : null;
       if (hit2 !== null) sbDialogRow(sbDialogDetailsEl, "缓存命中", FMT.fmtHit(hit2));
       sbDialogRowNum(sbDialogDetailsEl, "未缓存输入", "累计输入", FMT.fmtExact);
@@ -586,10 +615,19 @@
     if (left + w > vw - 12) left = vw - 12 - w;
     if (left < 12) left = 12;
     var top = r.top - h - 8;                    // 默认贴在按钮上方
-    if (top < 12) top = r.bottom + 8;           // 上方放不下 → 翻到下方
+    var side = "up";
+    if (top < 12) { top = r.bottom + 8; side = "down"; }  // 上方放不下 → 翻到下方
     if (top + h > vh - 12) top = Math.max(12, vh - 12 - h);
     sbDialogEl.style.left = left + "px";
     sbDialogEl.style.top = top + "px";
+    // T-0583：箭头指向被点的那一段（dsh 的 popover 同款锚点），窗口一挪也不会看丢
+    if (sbDialogEl.dataset) sbDialogEl.dataset.side = side;
+    var arrowX = r.left + r.width / 2 - left;
+    if (arrowX < 14) arrowX = 14;
+    if (arrowX > w - 14) arrowX = w - 14;
+    if (sbDialogEl.style && sbDialogEl.style.setProperty) {
+      sbDialogEl.style.setProperty("--sb-arrow-x", arrowX + "px");
+    }
   }
 
   function pillOfKind(kind) {
@@ -612,6 +650,11 @@
     positionStatDialog(pill);
     pill.setAttribute("aria-expanded", "true");
     sbDialogEl.setAttribute("aria-label", (STAT_DIALOG_KINDS[kind] || {}).name || "明细");
+    // T-0583：打开就把焦点交给弹层——键盘用户可以直接滚动明细、Esc 一定关得掉
+    if (sbDialogEl.focus) {
+      try { sbDialogEl.focus({ preventScroll: true }); }
+      catch (e) { try { sbDialogEl.focus(); } catch (e2) { } }
+    }
   }
 
   function closeStatDialog(giveFocusBack) {
@@ -628,6 +671,57 @@
 
   function refreshStatDialog() {
     if (statDialogKind) renderStatDialog(statDialogKind);
+  }
+
+  // T-0583：把当前弹层内容拼成可粘贴的纯文本（段名 + 总计 + 明细 key：value）
+  function statDialogCopyText() {
+    var parts = [];
+    var head = sbDialogNameEl ? sbDialogNameEl.textContent : "";
+    var val = sbDialogValueEl ? sbDialogValueEl.textContent : "";
+    if (val === SB_PLACEHOLDER) val = "";
+    if (head || val) parts.push((head + " " + val).trim());
+    var dl = sbDialogDetailsEl;
+    if (dl && dl.children) {
+      for (var i = 0; i + 1 < dl.children.length; i += 2) {
+        var k = dl.children[i].textContent;
+        var v = dl.children[i + 1].textContent;
+        if (k) parts.push(k + "：" + v);
+      }
+    }
+    return parts.join("\n");
+  }
+
+  function copyPlainText(text) {
+    if (!text) return;
+    var done = function () {
+      if (!sbDialogCopyEl) return;
+      sbDialogCopyEl.textContent = "已复制";
+      if (sbDialogCopyTimer) clearTimeout(sbDialogCopyTimer);
+      sbDialogCopyTimer = setTimeout(function () {
+        if (sbDialogCopyEl) sbDialogCopyEl.textContent = "复制";
+      }, 1400);
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+        return;
+      }
+    } catch (e) { /* 走兜底 */ }
+    fallbackCopy(text);
+    done();
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) { /* 复制失败不弹窗，按钮文案保持原样即可 */ }
   }
 
   function initStatDialog() {
@@ -649,8 +743,7 @@
       var t = e.target;
       if (t && t.closest && (t.closest("#sb-dialog") || t.closest("[data-sb-pill]"))) return;
       closeStatDialog(false);
-    });
-    // Esc 关闭并把焦点还给按钮（键盘用户不该被扔在页面某处）
+    });    // Esc 关闭并把焦点还给按钮（键盘用户不该被扔在页面某处）
     document.addEventListener("keydown", function (e) {
       if (!statDialogKind) return;
       if (e.key === "Escape" || e.key === "Esc") {
@@ -658,6 +751,13 @@
         closeStatDialog(true);
       }
     });
+    // T-0583：「复制」把这段明细带走（对齐 dsh 的 stat-dialog 交互）
+    if (sbDialogCopyEl) {
+      sbDialogCopyEl.addEventListener("click", function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        copyPlainText(statDialogCopyText());
+      });
+    }
     // 滚动/resize 后锚点位置就变了：直接关，不做跟随（跟随必然出现错位的一帧）。
     //   弹层内部的滚动不算（否则滚明细就把它关了）。
     window.addEventListener("resize", function () { closeStatDialog(false); });

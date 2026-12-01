@@ -209,10 +209,11 @@
         </div>
 
         <!-- 唯一一个弹层节点，三个按钮共用（同一时刻只会开一个，天然不叠） -->
-        <div id="sb-dialog" class="sb-dialog" role="dialog" hidden>
+        <div id="sb-dialog" class="sb-dialog" role="dialog" aria-modal="false" tabindex="-1" hidden>
           <div class="sb-dialog-title">
             <span class="sb-dialog-name" id="sb-dialog-name">会话统计</span>
             <span class="sb-dialog-value num" id="sb-dialog-value"></span>
+            <button type="button" class="sb-dialog-copy" id="sb-dialog-copy" title="复制这段明细">复制</button>
           </div>
           <div class="sb-dialog-rule" aria-hidden="true"></div>
           <dl class="sb-dialog-details" id="sb-dialog-details"></dl>
