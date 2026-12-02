@@ -10,7 +10,8 @@
 本文件判据（对齐任务书 §目标/验收）：
   1. 跑完一轮后 `GET /api/sessions/<活跃会话>` 的详情里带 `统计`，
      且 `累计输入 + 累计输出 > 0`，与 SSE 统计帧同一份口径（键名/数值一致）；
-  2. 非活跃会话的详情里**不得**带 `统计`（宁可显示 —，也不许串数字）；
+  2. 非活跃会话的详情可以带 `统计`（T-0583 起从自己的事件折种子），但数值必须是
+     它自己的，绝不能把另一个会话的累计贴过来；
   3. 详情只增 `统计` 键，既有键（id/消息/模型/工作目录/模式/权限预设/沙箱模式/计划）一个不少；
   4. 前端静态断言：`selectSession` 里先 `renderStatusbar(null)` 清、拿到 `统计` 才种子，
      启动仍是 `renderStatusbar(null)`，不新增轮询，`#statusbar` 仍只有一个写入口。
@@ -384,16 +385,20 @@ def test_非活跃会话绝不带统计(srv, llm):
     assert detail_b['统计']['累计输入'] == prompt_b, 'B 的种子累计不是 B 自己的：%s' % detail_b['统计']
     assert detail_b['统计']['累计输入'] == st_b['累计输入']
 
-    # A 已不是活跃会话：绝不返回统计（哪怕它刚才确实有数）
+    # A 已不是活跃会话：T-0583 起允许从 A 自己的事件折种子，但绝不能借 B 的数
     detail_a = srv.session_detail(SID_A)
-    assert '统计' not in detail_a, '非活跃会话仍返回 统计（会把 A 的累计贴给 B）：%r' % detail_a.get('统计')
+    prompt_a = llm.last_usage('第一轮')['prompt_tokens']
+    seed_a = detail_a.get('统计')
+    assert isinstance(seed_a, dict), 'A 的历史事件应能折出自己的统计种子：%r' % (seed_a,)
+    assert seed_a['累计输入'] == prompt_a, 'A 的种子不是 A 自己的：%s vs %s' % (seed_a['累计输入'], prompt_a)
+    assert seed_a['累计输入'] != prompt_b, 'A 的种子串了 B 的累计：%s' % seed_a['累计输入']
     assert detail_a['消息'], 'A 的历史仍应照常返回（只是不带统计）'
 
     # 新建但从未跑过的会话：同样不带
     sid_c = srv.create_session('从未跑过的新会话')
     detail_c = srv.session_detail(sid_c)
     assert '统计' not in detail_c, '未跑过的会话带了 统计：%r' % detail_c.get('统计')
-    print('T0572 非活跃会话 A/C 无 统计；B 有，累计输入=%s' % detail_b['统计']['累计输入'])
+    print('T0572 A 种子=%s（自己的 746）；B 累计输入=%s' % (seed_a['累计输入'], detail_b['统计']['累计输入']))
 
 
 # ---------------------------------------------------------------------------
