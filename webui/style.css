@@ -650,20 +650,61 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 段①：阶段(9ch 定宽) / 耗时(6ch) / 轮 / 步 / 速率 —— 波动最大的耗时独占定宽槽，
- * 200ms 刷新只重绘那一个 span，不推着邻居走。 */
-.sb-phase { min-width: 9ch; max-width: 9ch; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--text); }
-.sb-elapsed { min-width: 6ch; text-align: right; color: var(--text-muted); }
+/* 段①：阶段(9ch) / 耗时(9ch) / 轮(3ch) / 步(3ch) / 速率(12ch) —— 每个读数都是
+ * 「定宽槽」：width/min-width/max-width 三者相等，位数变化只在槽内右对齐补白。
+ * 注意 span 默认是 inline，width/min-width 对 inline 不生效（旧版抖动就是这么来的），
+ * 所以每个槽都必须 display:inline-block；槽在 flex 外壳里时再由 flex-shrink:0 兜住。 */
+.sb-phase {
+  display: inline-block;
+  width: 9ch; min-width: 9ch; max-width: 9ch;
+  flex-shrink: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: bottom; text-align: left; color: var(--text);
+}
+.sb-elapsed {
+  display: inline-block;
+  width: 9ch; min-width: 9ch; max-width: 9ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom;
+  text-align: right; color: var(--text-muted);
+}
 .sb-pill .num { flex: 0 0 auto; }
 /* 每个数字槽一条独立规则（不共用选择器）：判据要能逐槽核对"定宽 + 右对齐 + 不裁" */
-#sb-turns { min-width: 2ch; text-align: right; }
-#sb-steps { min-width: 2ch; text-align: right; }
-#turn-tps { min-width: 9ch; text-align: right; }
+#sb-turns {
+  display: inline-block;
+  width: 3ch; min-width: 3ch; max-width: 3ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom; text-align: right;
+}
+#sb-steps {
+  display: inline-block;
+  width: 3ch; min-width: 3ch; max-width: 3ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom; text-align: right;
+}
+#turn-tps {
+  display: inline-block;
+  width: 12ch; min-width: 12ch; max-width: 12ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom; text-align: right;
+}
 .sb-tps { color: #5aa0ff; }
 
 /* 段②：累计 token / 缓存命中 */
-#sb-total { min-width: 7ch; text-align: right; color: var(--text); }
-#sb-cache { min-width: 4ch; text-align: right; color: var(--text); }
+#sb-total {
+  display: inline-block;
+  width: 7ch; min-width: 7ch; max-width: 7ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom;
+  text-align: right; color: var(--text);
+}
+#sb-cache {
+  display: inline-block;
+  width: 4ch; min-width: 4ch; max-width: 4ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom;
+  text-align: right; color: var(--text);
+}
 .sb-cache-wrap { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 
 /* 段③：上下文圆环 + 百分比 */
@@ -677,7 +718,13 @@ body {
   background: conic-gradient(var(--green) calc(var(--pct, 0) * 1%), rgba(255, 255, 255, .14) 0);
 }
 .sb-ring::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--bg-panel); }
-.sb-ctx-pct { min-width: 4ch; text-align: right; color: var(--text); }
+.sb-ctx-pct {
+  display: inline-block;
+  width: 5ch; min-width: 5ch; max-width: 5ch;
+  flex-shrink: 0;
+  white-space: nowrap; vertical-align: bottom;
+  text-align: right; color: var(--text);
+}
 
 /* 右侧留白：把三段顶到左边，且不参与任何段的宽度计算 */
 .sb-spacer { flex: 1 1 auto; }
@@ -732,7 +779,15 @@ body {
   font-weight: 500;
 }
 .sb-dialog-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.sb-dialog-value { font-variant-numeric: tabular-nums; flex: 0 0 auto; margin-left: auto; }
+/* 标题值右对齐且不换行：数值位数变化只向左吃掉标题名，不改变明细各行的列位置 */
+.sb-dialog-value {
+  min-width: 9ch;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
 /* T-0583：明细一键复制（dsh 的 stat-dialog 同款能力） */
 .sb-dialog-copy {
   flex: 0 0 auto;
@@ -770,7 +825,13 @@ body {
   margin: 0;
 }
 .sb-dialog-details dt { margin: 0; color: var(--text-muted); }
-.sb-dialog-details dd { margin: 0; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.sb-dialog-details dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;   /* 读数只占自己的 1fr 列，位数变化不许把别的行挤换行 */
+}
 .sb-dialog-actions {
   display: flex;
   justify-content: flex-end;
