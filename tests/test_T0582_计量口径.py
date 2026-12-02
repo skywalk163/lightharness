@@ -7,7 +7,8 @@ turn-metrics 口径改成「首块 → 完成」的解码时段后应为百级 t
 
 本文件判五组：
   A. 时从事件算时序：两步配对四项 / 中止重试只认落定那条 / 无 chunk 速度为空 /
-     轮次上限只算最近 N 轮 / 空事件表全空 / 10k 事件折叠 < 200ms。
+     轮次上限只算最近 N 轮 / 空事件表全空 / 10k 事件折叠 < 200ms /
+     T-0611：上游 completion_tokens + 真窗口=76 tok/s、压扁→空、无 usage→空、chunk usage 兜底。
   B. 时取最近请求头：取最后一条 / 无 header 返回空壳。
   C. 时上下文三桶：三桶和 == 占用 / 余额夹 0 / 占用 0 全空。
   D. 统计帧：新九键在、旧键一个不少、速率 == 输出速度、累计缓存命中率按会话累计算。
@@ -204,6 +205,83 @@ def test_轮次上限只算最近轮(tmp_path):
     assert int(float(kv['近一输出'])) == 400, out
     # 解码 = 14.5-12.5 = 2s，400/2 = 200
     assert abs(float(kv['近一速度']) - 200.0) < 1e-6, out
+
+
+# --------------------------------------------------------------------------- #
+# A4b. T-0611：上游 completion_tokens + 真实解码窗口 → 上游真 token ÷ 窗口
+# --------------------------------------------------------------------------- #
+def test_上游completion_tokens加真实窗口算速度(tmp_path):
+    src = BOOT + APPEND + '''
+设 表 为 []
+追加(表, "step/start", 1, 10.0, ["turn": 1, "step": 1])
+追加(表, "assistant/chunk", 2, 10.5, ["turn": 1, "step": 1, "chunk": ["type": "text-delta", "text": "x"]])
+追加(表, "assistant/message", 3, 12.5, ["turn": 1, "step": 1,
+  "用量": ["输入": 100, "输出": 152, "completion_tokens": 152]])
+设 时序 为 时从事件算时序(表)
+打印("速度=" + 转字符串(时序["输出速度"]))
+打印("模型用时=" + 转字符串(时序["模型用时秒"]))
+'''
+    rc, out, kv = _run(src, tmp_path)
+    assert rc == 0, f'驱动脚本失败 rc={rc}\n{out}'
+    # 152 tok / 2s 解码窗口 = 76 tok/s（不是 152 / 2.5 墙钟）
+    assert abs(float(kv['速度']) - 76.0) < 1e-6, out
+    assert abs(float(kv['模型用时']) - 2.5) < 1e-6, out
+
+
+# --------------------------------------------------------------------------- #
+# A4c. T-0611：窗口被压扁 → 该 step 不参与，输出速度为空（不再用模型用时兜底）
+# --------------------------------------------------------------------------- #
+def test_解码窗口被压扁输出速度为空(tmp_path):
+    src = BOOT + APPEND + '''
+设 表 为 []
+追加(表, "step/start", 1, 10.0, ["turn": 1, "step": 1])
+追加(表, "assistant/chunk", 2, 12.0, ["turn": 1, "step": 1, "chunk": ["type": "text-delta", "text": "x"]])
+追加(表, "assistant/message", 3, 12.02, ["turn": 1, "step": 1,
+  "用量": ["输入": 100, "输出": 152, "completion_tokens": 152]])
+设 时序 为 时从事件算时序(表)
+打印("速度空=" + 转字符串(时序["输出速度"] == 空))
+打印("模型用时=" + 转字符串(时序["模型用时秒"]))
+# 生产链路的用量桶是 客户端.翻译用量 从 wire completion_tokens 搬来的「输出」，同样不许兜底
+设 表2 为 []
+追加(表2, "step/start", 1, 10.0, ["turn": 1, "step": 1])
+追加(表2, "assistant/chunk", 2, 12.0, ["turn": 1, "step": 1, "chunk": ["type": "text-delta", "text": "x"]])
+追加(表2, "assistant/message", 3, 12.02, ["turn": 1, "step": 1, "用量": ["输入": 100, "输出": 152]])
+设 时序2 为 时从事件算时序(表2)
+打印("输出桶压扁空=" + 转字符串(时序2["输出速度"] == 空))
+'''
+    rc, out, kv = _run(src, tmp_path)
+    assert rc == 0, f'驱动脚本失败 rc={rc}\n{out}'
+    assert kv['速度空'] == 'True', f'压扁窗口不许退回模型用时口径：{out}'
+    assert kv['输出桶压扁空'] == 'True', f'翻译后的上游输出桶同样不许兜底：{out}'
+    assert abs(float(kv['模型用时']) - 2.02) < 1e-6, out
+
+
+# --------------------------------------------------------------------------- #
+# A4d. T-0611：没有上游 usage → 输出速度为空；chunk 自带 usage 是唯一合法兜底
+# --------------------------------------------------------------------------- #
+def test_无上游usage输出速度为空(tmp_path):
+    src = BOOT + APPEND + '''
+设 表 为 []
+追加(表, "step/start", 1, 10.0, ["turn": 1, "step": 1])
+追加(表, "assistant/chunk", 2, 10.5, ["turn": 1, "step": 1, "chunk": ["type": "text-delta", "text": "abcd"]])
+追加(表, "assistant/message", 3, 12.5, ["turn": 1, "step": 1])
+设 时序 为 时从事件算时序(表)
+打印("速度空=" + 转字符串(时序["输出速度"] == 空))
+打印("模型用时=" + 转字符串(时序["模型用时秒"]))
+# 上游只在 chunk 报 usage：按 step 累加，仍是真 token
+设 表2 为 []
+追加(表2, "step/start", 1, 10.0, ["turn": 1, "step": 1])
+追加(表2, "assistant/chunk", 2, 10.5, ["turn": 1, "step": 1,
+  "chunk": ["type": "usage", "usage": ["completion_tokens": 152]]])
+追加(表2, "assistant/message", 3, 12.5, ["turn": 1, "step": 1])
+设 时序2 为 时从事件算时序(表2)
+打印("chunk速度=" + 转字符串(时序2["输出速度"]))
+'''
+    rc, out, kv = _run(src, tmp_path)
+    assert rc == 0, f'驱动脚本失败 rc={rc}\n{out}'
+    assert kv['速度空'] == 'True', f'没有 usage 时不得拿估算字数当 token：{out}'
+    assert abs(float(kv['模型用时']) - 2.5) < 1e-6, out
+    assert abs(float(kv['chunk速度']) - 76.0) < 1e-6, f'chunk usage 兜底口径错：{out}'
 
 
 # --------------------------------------------------------------------------- #
