@@ -21,8 +21,10 @@ import unicodedata
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # selector -> (期望 ch 宽度, 期望 text-align)
+# T-0619：阶段槽 9ch → 14ch——renderPhase 生成「执行 <中文工具名>」
+#   （「执行 读取文件」按 CJK=2ch 估算 = 13ch），旧 9ch 腰斩成省略号；实测依据 78px vs 54px。
 FIXED_SLOTS = {
-    '.sb-phase': (9, 'left'),
+    '.sb-phase': (14, 'left'),
     '.sb-elapsed': (9, 'right'),
     '#sb-turns': (3, 'right'),
     '#sb-steps': (3, 'right'),
@@ -34,6 +36,7 @@ FIXED_SLOTS = {
 
 # 实际会出现的读数样本：槽宽必须 >= 样本估算宽度，否则数字会溢出到邻居身上
 SAMPLES = {
+    '.sb-phase': ['就绪', '思考中', '等待响应', '执行 读取文件'],
     '.sb-elapsed': ['9秒', '10秒', '59分59秒', '123.4秒'],
     '#sb-turns': ['1', '12', '999'],
     '#sb-steps': ['1', '12', '999'],
@@ -107,6 +110,17 @@ def test_槽宽装得下实际读数():
                 '%s 宽 %sch，装不下 %r（需 %sch），会溢出到邻居身上' % (selector, width, text, need)
 
 
+def test_数字与单位防贴死():
+    """T-0619：#sb-total 定宽右对齐，读数满槽（如 999.9k）时与右邻「tok」
+    零间距相贴（Edge headless 实测 gap=0.0px）——.sb-unit 必须带独立 margin-left。"""
+    css = _css_block(_read('webui/style.css'), '.sb-unit')
+    assert 'margin-left' in css, \
+        '.sb-unit 缺 margin-left：数字与单位贴死（现场实测 gap=0.0px，满槽读数与 tok 相互粘连）'
+    # 独占一条规则（不跟 .sb-count/.sb-cache-label 共用选择器），判据才能逐槽核对
+    assert css.strip().startswith('margin-left'), \
+        '.sb-unit 规则应只有防贴死声明，别把共享样式拉进来干扰判据阅读'
+
+
 def test_位数变化时兄弟节点偏移不变():
     """定宽槽下，后续兄弟的起点只由槽宽累计决定，与槽内文本位数无关。"""
     css = _read('webui/style.css')
@@ -158,7 +172,7 @@ def test_三段布局没被破坏且1280下可见():
             assert not re.search(re.escape(sel) + r'\s*\{[^}]*display\s*:\s*none', chunk), \
                 '媒体查询把整段藏了（%s），1280 宽下三段必须都可见' % sel
 
-    # 定宽槽合计 52ch；11px 等宽字体下约 350px，1280 宽的条有充足余量
+    # 定宽槽合计 57ch（T-0619：阶段槽 9→14）；11px 等宽字体下约 350px，1280 宽的条有充足余量
     total_ch = sum(w for w, _ in FIXED_SLOTS.values())
     assert total_ch <= 60, '定宽槽合计 %sch，过大，窄窗口会挤掉段③' % total_ch
 

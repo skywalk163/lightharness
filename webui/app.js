@@ -760,11 +760,14 @@
     }
     // 滚动/resize 后锚点位置就变了：直接关，不做跟随（跟随必然出现错位的一帧）。
     //   弹层内部的滚动不算（否则滚明细就把它关了）。
+    //   T-0619：消息区（#messages）的自动滚动也不算——弹层是 fixed 定位、锚点贴在
+    //   状态栏上，消息区长内容触发 scrollTop=scrollHeight 时锚点并没有移动；
+    //   旧写法把这种滚动当"页面滚动"关掉弹层，工作区持续输出时弹层根本看不住。
     window.addEventListener("resize", function () { closeStatDialog(false); });
     window.addEventListener("scroll", function (e) {
       if (!statDialogKind) return;
       var t = e.target;
-      if (t && t.closest && t.closest("#sb-dialog")) return;
+      if (t && t.closest && (t.closest("#sb-dialog") || t.closest("#messages"))) return;
       closeStatDialog(false);
     }, true);
   }

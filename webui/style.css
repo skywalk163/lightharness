@@ -650,13 +650,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 段①：阶段(9ch) / 耗时(9ch) / 轮(3ch) / 步(3ch) / 速率(12ch) —— 每个读数都是
+/* 段①：阶段(14ch) / 耗时(9ch) / 轮(3ch) / 步(3ch) / 速率(12ch) —— 每个读数都是
  * 「定宽槽」：width/min-width/max-width 三者相等，位数变化只在槽内右对齐补白。
+ * T-0619：阶段槽 9ch → 14ch——renderPhase 会生成「执行 <中文工具名>»
+ *   （如「执行 读取文件」按 ch 估算 = 13ch），旧 9ch 直接把工具名腰斩成省略号；
+ *   更长英文工具名仍由省略号兑底。合计 14+9+3+3+12+7+4+5 = 57ch，仍低于 60ch 预算。
  * 注意 span 默认是 inline，width/min-width 对 inline 不生效（旧版抖动就是这么来的），
  * 所以每个槽都必须 display:inline-block；槽在 flex 外壳里时再由 flex-shrink:0 兜住。 */
 .sb-phase {
   display: inline-block;
-  width: 9ch; min-width: 9ch; max-width: 9ch;
+  width: 14ch; min-width: 14ch; max-width: 14ch;
   flex-shrink: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   vertical-align: bottom; text-align: left; color: var(--text);
@@ -698,6 +701,9 @@ body {
   white-space: nowrap; vertical-align: bottom;
   text-align: right; color: var(--text);
 }
+/* T-0619：数字-单位防贴死——#sb-total 定宽右对齐，读数满槽（如 999.9k）时与
+ * 右邻「tok」零间距相贴（Edge headless 实测 gap=0.0px）；独占一条规则，判据可查。 */
+.sb-unit { margin-left: 4px; }
 #sb-cache {
   display: inline-block;
   width: 4ch; min-width: 4ch; max-width: 4ch;
