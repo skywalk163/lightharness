@@ -30,10 +30,12 @@ import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 症状 3 的消息层缺口（T-0627 实测发现）：
-#   插话能进模型上下文（终答回显），但 收件箱/队列 两条通道都**不写会话库**，
-#   刷新/切回后气泡消失。登记为后续卡，脚本据此只判"上下文不丢 + 回执状态非空"。
-KNOWN_GAP_STEER_MESSAGE_LAYER = "T-0628"
+# 症状 3 的「消息层」判据：
+#   T-0627 实测时，插话只进模型上下文（终答回显），收件箱/队列两条通道都**不写会话库**，
+#   刷新/切回后气泡消失。该缺口已由 **T-0631** 补齐（`处理插话投递` 落库 + 代理侧
+#   `收件落库器` 回写，状态 `steered`）。所以从 T-0631 起，消息层可见是**硬判据**，
+#   不再是"已知缺口"——查不到就说明回归了，脚本要判 FAIL 并点名 T-0631。
+STEER_MESSAGE_LAYER_FIXED_BY = "T-0631"
 
 
 # ---------------------------------------------------------------- 模型上游桩
@@ -384,7 +386,8 @@ def main(argv=None):
                         for m in report["detail_final"])
         report["metrics"]["steer_in_context"] = echo_ok
         report["metrics"]["steer_in_session_store"] = persisted
-        report["checks"]["b_steer_not_lost"] = bool(ack_ok and echo_ok)
+        # T-0631 起消息层可见是硬判据：上下文回显 + 回执状态 + 会话库落库，三者缺一即 FAIL。
+        report["checks"]["b_steer_not_lost"] = bool(ack_ok and echo_ok and persisted)
 
         user_seen = any(m.get("角色") == "user" and "长任务" in str(m.get("内容", ""))
                         for m in report["detail_after_switch"])
@@ -437,9 +440,9 @@ def main(argv=None):
             _tag(c["a_no_false_disconnect"]), gap, args.keepalive_max, early_done))
         print("2 运行中可停止        : %s  /queue 忙=%s" % (
             _tag(c["d_can_stop_while_running"]), report["metrics"]["queue_busy"]))
-        print("3 插话不丢(上下文)    : %s  回执状态=%s 终答回显=%s 消息层可见=%s(缺口→%s)" % (
+        print("3 插话不丢(上下文+消息层): %s  回执状态=%s 终答回显=%s 消息层可见=%s（判据见 %s）" % (
             _tag(c["b_steer_not_lost"]),
-            [s.get("状态") for s in steer_acks], echo_ok, persisted, KNOWN_GAP_STEER_MESSAGE_LAYER))
+            [s.get("状态") for s in steer_acks], echo_ok, persisted, STEER_MESSAGE_LAYER_FIXED_BY))
         print("4 切走→切回不丢        : %s  user=%s assistant片段=%s" % (
             _tag(c["c_switch_back_keeps"]), user_seen, part_seen))
         print("5 断线续流(since)      : %s  续流帧 seq=%s（切走前 last=%s）" % (

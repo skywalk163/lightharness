@@ -37,9 +37,10 @@ def test_对标文档_覆盖dsh五处做法与卡号():
     # 五个主题小节
     for title in ("两级 inbox", "QueueDock", "事件溯源", "中断", "两阶段"):
         assert title in doc, "对标文档缺小节: " + title
-    # 每条差距都要有卡号：已修的 T-0621..T-0626，未修的 T-0628/29/30
+    # 每条差距都要有卡号：已修的 T-0621..T-0626/T-0631，未修的 T-0634/T-0635
+    #   （T-0628..T-0630 号段已被 macOS / LightPrism 卡占用，文档里只保留"原计划号"说明，不作后续卡）
     for card in ("T-0621", "T-0622", "T-0623", "T-0624", "T-0625", "T-0626",
-                 "T-0628", "T-0629", "T-0630"):
+                 "T-0631", "T-0634", "T-0635"):
         assert card in doc, "对标文档缺卡号: " + card
     # 差不能留白：不许只写"有差距"三个字
     assert doc.count("差距") >= 5, "每个主题都要写清差距，不是一句总结"
@@ -68,11 +69,11 @@ def test_五症状文档_逐条四要素与证据():
 def test_未通过的必须写原因与后续卡():
     doc = _read(ACC)
     assert "⚠️" in doc, "症状 3 的缺口必须显式标成部分通过"
-    # 缺口说明要落在同一节里：定位症状 3 小节，断言里面同时有"原因/后续卡 + T-0628"
+    # 缺口说明要落在同一节里：定位症状 3 小节，断言闭环卡号与遗留卡号都在
     idx = doc.index("## 症状 3")
     nxt = doc.index("## 症状 4")
     section = doc[idx:nxt]
-    assert "T-0628" in section, "症状 3 的缺口必须挂后续卡号"
+    assert "T-0631" in section, "症状 3 的消息层闭环必须挂 T-0631"
     assert "原因" in section, "症状 3 必须写清本期不修的原因"
     assert "消息层" in section, "症状 3 的缺口要说清是哪一层（消息层）"
     assert "steer_in_session_store" in section, "缺口要有可复核的字段依据"
