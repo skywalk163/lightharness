@@ -353,8 +353,12 @@ if (!T) { console.error('app.js 未挂载 __lhTest 测试钩子'); process.exit(
 ''' % lib_dir
 
 
-def compose_harness(cases_js, omit_apis=()):
-    """拼装完整 harness JS：共用桩前奏 + 加载真实脚本 + 场景脚本 + 运行器。"""
+def compose_harness(cases_js, omit_apis=(), pre_case_js=''):
+    """拼装完整 harness JS：共用桩前奏 + 用例前置 + 加载真实脚本 + 场景脚本 + 运行器。
+
+    :param pre_case_js: 需要在 **app.js 加载之前**生效的用例前置（例如「刷新页面」语义要先写
+        `lh.session`、或启动即探 `/queue` 的用例要先装 fetch 桩）。空串表示不需要。
+    """
     prelude = _prelude_js(omit_apis=omit_apis)
     runner = r'''
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -372,11 +376,15 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   }
 })();
 '''
-    return '\n'.join([prelude, _load_scripts_js(), cases_js, runner])
+    parts = [prelude]
+    if pre_case_js and pre_case_js.strip():
+        parts.append('// ---------- 用例前置（app.js 加载前）----------\n' + pre_case_js.strip())
+    parts.extend([_load_scripts_js(), cases_js, runner])
+    return '\n'.join(parts)
 
 
 def run_case(tmp_path, cases_js, case_name, app_src=None, tag='lh',
-             timeout=NODE_TIMEOUT, omit_apis=()):
+             timeout=NODE_TIMEOUT, omit_apis=(), pre_case_js=''):
     """写 harness 到 tmp 并用 node 跑指定场景。
 
     :return: (returncode, stdout, stderr)
@@ -387,7 +395,8 @@ def run_case(tmp_path, cases_js, case_name, app_src=None, tag='lh',
     else:
         app_copy.write_text(app_src, encoding='utf-8')
     harness = tmp_path / ('%s_%s_harness.js' % (tag, case_name))
-    harness.write_text(compose_harness(cases_js, omit_apis=omit_apis), encoding='utf-8')
+    harness.write_text(compose_harness(cases_js, omit_apis=omit_apis,
+                                       pre_case_js=pre_case_js), encoding='utf-8')
 
     env = dict(os.environ)
     env['NODE_OPTIONS'] = ''

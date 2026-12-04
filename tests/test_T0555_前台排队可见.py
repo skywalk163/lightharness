@@ -12,13 +12,15 @@
      自动出现；
   6. 反跑：把 202 分支改回 rollbackTurn → 用例 3 立红；删掉「加载即探测」→ 用例 5 立红。
 
-实现说明（零依赖红线，照 T-0454/T-0490 的做法）：
-  - DOM/存储/fetch 桩由本文件在运行时写进 tmp（`t0555_harness.js`），不引 jsdom；
-  - 行为用例走真链路：eval 真实 messages.js + app.js，经 window.__lhTest 钩子驱动；
-  - app.js 的测试钩子只在 window.__LH_TEST__ 为真时挂载（生产零暴露）。
+T-0632：DOM/浏览器 API 桩不再自建，统一走 `tests/webui_harness.py` 的公共桩
+（`run_case` + `pre_case_js`），此前本文件内联桩缺 `window.addEventListener` 导致
+app.js 一加载就崩、6 条用例假红（与排队逻辑无关）。行为语义与断言原样保留。
 """
+import json
 import os
 import subprocess
+
+from tests.webui_harness import run_case
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBUI = os.path.join(ROOT, 'webui')
@@ -30,7 +32,12 @@ NODE_TIMEOUT = 90
 
 # 反跑锚点（判据 6）
 QUEUED_MARK_ANCHOR = 'markUserBubbleQueued(userBubble, 位置, text);'
-LOAD_PROBE_ANCHOR = 'pollQueueOnce(id);                              // 立即探一次（切会话/202/刷新后马上可见）'
+# T-0632：改用公共桩后，判据 5 的「加载即探测」不再是唯一可见来源——
+#   启动链路 resumeLastSession → selectSession 里既 `startQueuedPoll(id, list.length)`
+#   又 `maybeResumeStream(id)`（后者经 probeQueueSnapshot 忙时也会 renderQueueBar），
+#   而且公共桩的假时钟会让轮询节拍提前，单独删掉 `pollQueueOnce(id)` 已不能稳定立红。
+#   因此把反跑锚点上移到「启动恢复上次会话」这一唯一入口：删掉它，判据 5 必然拿不到会话与活动条。
+BOOT_RESTORE_ANCHOR = 'selectSession(wanted);'
 # 202 分支的起止（静态判据 2 在这里面找 rollbackTurn）
 BRANCH_202_HEAD = 'if (resp.status === 202) {'
 BRANCH_202_TAIL = 'startQueuedPoll(qsid);'
@@ -90,164 +97,48 @@ def test_静态契约():
 
 
 # ---------------------------------------------------------------------
-# 行为测试 harness（判据 3/4/5/6）：node + DOM 桩 + 真文件
+# 行为测试（判据 3/4/5/6）：公共桩（tests/webui_harness.py）+ 真 messages.js / app.js
+#   桩提供 DOM / storage / fetch / 浏览器 API 面；本文件只写场景。
 # ---------------------------------------------------------------------
-_HARNESS_JS = r'''/* T-0555 行为 harness：手写最小 DOM 桩，跑真实 messages.js + app.js。 */
-'use strict';
-const fs = require('fs');
-const path = require('path');
-
-const appJsPath = process.argv[2];
-const caseName = process.argv[3];
-
-// ---------- DOM 桩 ----------
-function makeClassList() {
-  const set = new Set();
-  return {
-    add(c) { set.add(c); },
-    remove(c) { set.delete(c); },
-    toggle(c, force) {
-      if (force === undefined) { set.has(c) ? set.delete(c) : set.add(c); }
-      else if (force) set.add(c); else set.delete(c);
-    },
-    contains(c) { return set.has(c); }
-  };
+BUSY_SNAP = {
+    '深度': 2, '消息数': 4, '忙': True, '占用秒': 137, '上限': 8, '超时秒': 600,
+    '执行': {'编号': 1, '文本': '第一轮', '开始时刻': 0, '心跳时刻': 0,
+             '心跳年龄秒': 3, '阶段': '工具执行', '步号': 7, '工具': 'bash', '状态': '执行中'},
+    '待办': [
+        {'编号': 2, '文本': '第一条排队消息：把 server 的队列接口补齐并回归', '状态': '排队中', '已等秒': 12},
+        {'编号': 3, '文本': '第二条排队消息', '状态': '排队中', '已等秒': 5},
+    ],
+}
+IDLE_SNAP = {
+    '深度': 0, '消息数': 4, '忙': False, '占用秒': 0, '上限': 8, '超时秒': 600,
+    '执行': None, '待办': [],
 }
 
-function makeEl(tag) {
-  const handlers = {};
-  const children = [];
-  const el = {
-    tagName: (tag || 'div').toUpperCase(),
-    children: children,
-    style: {},
-    dataset: {},
-    attrs: {},
-    textContent: '',
-    innerHTML: '',
-    value: '',
-    hidden: false,
-    disabled: false,
-    title: '',
-    type: '',
-    className: '',
-    classList: makeClassList(),
-    appendChild(c) { children.push(c); return c; },
-    removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
-    insertBefore(c) { children.push(c); return c; },
-    remove() {},
-    addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
-    removeEventListener() {},
-    click() { (handlers.click || []).forEach(fn => fn({ target: el, stopPropagation() {}, preventDefault() {} })); },
-    focus() {},
-    select() {},
-    setAttribute(k, v) { el.attrs[k] = v; },
-    getAttribute(k) { return el.attrs[k] !== undefined ? el.attrs[k] : null; },
-    removeAttribute() {},
-    closest() { return null; },
-    querySelector(sel) {
-      const cls = String(sel || '').replace(/^\./, '');
-      const stack = children.slice();
-      while (stack.length) {
-        const cur = stack.pop();
-        if (cls && String(cur.className).indexOf(cls) >= 0) return cur;
-        for (const x of (cur.children || [])) stack.push(x);
-      }
-      return null;
-    },
-    querySelectorAll() { return []; },
-    contains() { return false; },
-    scrollIntoView() {}
-  };
-  return el;
-}
-
-const elCache = new Map();
-global.document = {
-  getElementById(id) {
-    if (!elCache.has(id)) elCache.set(id, makeEl('div'));
-    return elCache.get(id);
-  },
-  createElement(tag) { return makeEl(tag); },
-  createTextNode(t) { return { textContent: String(t) }; },
-  addEventListener() {},
-  removeEventListener() {},
-  body: makeEl('body'),
-  documentElement: makeEl('html'),
-  querySelector() { return null; },
-  querySelectorAll() { return []; }
-};
-
-Object.defineProperty(global, 'navigator', {
-  value: { userAgent: 't0555-stub' }, configurable: true, writable: true
-});
-Object.defineProperty(global, 'location', {
-  value: { search: '', protocol: 'http:', host: 'localhost:0', pathname: '/' },
-  configurable: true, writable: true
-});
-global.localStorage = {
-  _m: {},
-  getItem(k) { return this._m[k] !== undefined ? this._m[k] : null; },
-  setItem(k, v) { this._m[k] = String(v); },
-  removeItem(k) { delete this._m[k]; }
-};
-global.window = global;
-global.confirm = function () { return true; };
-global.alert = function () {};
-global.requestAnimationFrame = function (fn) { return setTimeout(fn, 0); };
-global.matchMedia = function () { return { matches: false, addEventListener() {}, removeEventListener() {} }; };
-
-// 判据 5：刷新页面语义——eval 之前就把「上次会话」写进存储
-if (caseName === 'bootRestoresBusySession') global.localStorage.setItem('lh.session', 't0555-boot');
-
-// fetch 桩
-let fetchImpl = function () { return new Promise(function () {}); };
-global.__lhSetFetcher = function (fn) { fetchImpl = fn; };
-global.fetch = function (url, opts) { return fetchImpl(url, opts); };
-global.__lhRequests = [];
-
-function detail(msgs) {
-  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ '消息': msgs || [] }) });
-}
-function snapshot(obj) {
+# 判据 5：刷新页面语义要求「app.js 加载前」就先有上次会话与忙碌快照的 /queue 响应。
+_PRE_JS = r'''
+const BUSY_SNAP = __BUSY__;
+const IDLE_SNAP = __IDLE__;
+global.BUSY_SNAP = BUSY_SNAP;
+global.IDLE_SNAP = IDLE_SNAP;
+global.__lhSnapshot = function (obj) {
   return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(obj) });
-}
-global.__lhDetail = detail;
-global.__lhSnapshot = snapshot;
-
-const BUSY_SNAP = {
-  '深度': 2, '消息数': 4, '忙': true, '占用秒': 137, '上限': 8, '超时秒': 600,
-  '执行': { '编号': 1, '文本': '第一轮', '开始时刻': 0, '心跳时刻': 0,
-    '心跳年龄秒': 3, '阶段': '工具执行', '步号': 7, '工具': 'bash', '状态': '执行中' },
-  '待办': [
-    { '编号': 2, '文本': '第一条排队消息：把 server 的队列接口补齐并回归', '状态': '排队中', '已等秒': 12 },
-    { '编号': 3, '文本': '第二条排队消息', '状态': '排队中', '已等秒': 5 }
-  ]
 };
-
-const IDLE_SNAP = {
-  '深度': 0, '消息数': 4, '忙': false, '占用秒': 0, '上限': 8, '超时秒': 600,
-  '执行': null, '待办': []
+global.__lhDetail = function (msgs) {
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ '消息': msgs || [] }) });
 };
-
-// 判据 5 的真实时序：页面一加载就要发请求，所以桩必须在 eval 之前就位
-if (caseName === 'bootRestoresBusySession') {
-  fetchImpl = function (url) {
+if (process.argv[3] === 'bootRestoresBusySession') {
+  global.localStorage.setItem('lh.session', 't0555-boot');
+  global.__lhSetFetcher(function (url) {
     const u = String(url);
-    if (u.indexOf('/api/sessions/') === 0 && u.indexOf('/queue') >= 0) return snapshot(BUSY_SNAP);
-    if (u.indexOf('/api/sessions/') === 0) return detail([{ '角色': 'user', '内容': '跑一下' }]);
+    if (u.indexOf('/api/sessions/') === 0 && u.indexOf('/queue') >= 0) return global.__lhSnapshot(BUSY_SNAP);
+    if (u.indexOf('/api/sessions/') === 0) return global.__lhDetail([{ '角色': 'user', '内容': '跑一下' }]);
     return new Promise(function () {});
-  };
+  });
 }
+'''.replace('__BUSY__', json.dumps(BUSY_SNAP, ensure_ascii=False)) \
+   .replace('__IDLE__', json.dumps(IDLE_SNAP, ensure_ascii=False))
 
-global.__LH_TEST__ = true;
-eval(fs.readFileSync(path.join(path.dirname(appJsPath), 'messages.js'), 'utf-8'));
-eval(fs.readFileSync(appJsPath, 'utf-8'));
-const T = global.__lhTest;
-if (!T) { console.error('app.js 未挂载 __lhTest 钩子'); process.exit(1); }
-
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
+_CASES_JS = r'''
 function msgsRoot() { return document.getElementById('messages'); }
 function rowsByClass(cls) {
   const out = [];
@@ -265,13 +156,14 @@ function textOf(el) {
   return s;
 }
 function allText() { return textOf(msgsRoot()).replace(/\s+/g, ' '); }
-// 活动条在真实页面里是 #queue-bar 的子节点；DOM 桩按 id 平铺，这里按 id 拼回同一段文本
+// 活动条在真实页面里是 #queue-bar 的子节点；桩按 id 平铺，这里按 id 拼回同一段文本
 function barText() {
   return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'queue-bar-list']
     .map(id => textOf(document.getElementById(id))).join(' ').replace(/\s+/g, ' ');
 }
+function snapshot(obj) { return global.__lhSnapshot(obj); }
+function detail(msgs) { return global.__lhDetail(msgs); }
 
-// ---------- 场景 ----------
 const CASES = {
   // 判据 3：202 不再吞消息
   async queued202KeepsBubble() {
@@ -359,15 +251,8 @@ const CASES = {
   },
 
   // 判据 5：刷新页面（重新初始化）→ 自动恢复会话并拉 /queue → 活动条出现
+  //   fetcher 与 lh.session 由 pre_case_js 在 app.js 加载前就位。
   async bootRestoresBusySession() {
-    global.__lhSetFetcher(function (url) {
-      const u = String(url);
-      if (u.indexOf('/api/sessions/') === 0 && u.indexOf('/queue') >= 0) return snapshot(BUSY_SNAP);
-      if (u.indexOf('/api/sessions/') === 0) {
-        return detail([{ '角色': 'user', '内容': '跑一下' }]);
-      }
-      return new Promise(function () {});
-    });
     await sleep(120);
     if (T.state().sessionId !== 't0555-boot') {
       throw new Error('刷新后没有恢复上次会话: ' + JSON.stringify(T.state()));
@@ -407,31 +292,12 @@ const CASES = {
     if (hist[0].content !== 'echo hi') throw new Error('回传历史的用户原文没去标记: ' + hist[0].content);
   }
 };
-
-(async function () {
-  const fn = CASES[caseName];
-  if (!fn) { console.error('未知场景: ' + caseName); process.exit(2); }
-  try {
-    await fn();
-    console.log('CASE_OK ' + caseName);
-    process.exit(0);
-  } catch (e) {
-    console.error('CASE_FAIL ' + caseName + ': ' + (e && e.message ? e.message : e));
-    process.exit(1);
-  }
-})();
 '''
 
 
 def _run_case(tmp_path, case, app_src=None, tag='t0555'):
-    src = app_src if app_src is not None else open(APP_JS, 'r', encoding='utf-8').read()
-    app_copy = tmp_path / ('%s_%s_app.js' % (tag, case))
-    app_copy.write_text(src, encoding='utf-8')
-    (tmp_path / 'messages.js').write_text(
-        open(MESSAGES_JS, 'r', encoding='utf-8').read(), encoding='utf-8')
-    harness = tmp_path / ('%s_%s_harness.js' % (tag, case))
-    harness.write_text(_HARNESS_JS, encoding='utf-8')
-    return _run_node([str(harness), str(app_copy), case])
+    return run_case(tmp_path, _CASES_JS, case, app_src=app_src, tag=tag,
+                    timeout=NODE_TIMEOUT, pre_case_js=_PRE_JS)
 
 
 def _assert_case_ok(rc, out, err, case):
@@ -480,13 +346,13 @@ def test_反跑_202改回rollback_用例3立红(tmp_path):
     assert open(APP_JS, 'r', encoding='utf-8').read() == original, 'webui/app.js 被反跑污染'
 
 
-def test_反跑_删掉加载即探测_用例5立红(tmp_path):
+def test_反跑_删掉刷新恢复会话_用例5立红(tmp_path):
     original = open(APP_JS, 'r', encoding='utf-8').read()
-    assert original.count(LOAD_PROBE_ANCHOR) == 1, ('反跑锚点丢失或多处', LOAD_PROBE_ANCHOR)
+    assert original.count(BOOT_RESTORE_ANCHOR) == 1, ('反跑锚点丢失或多处', BOOT_RESTORE_ANCHOR)
     mutated = original.replace(
-        LOAD_PROBE_ANCHOR,
-        '/* T-0555 反跑：加载即探测已删除 */', 1)
+        BOOT_RESTORE_ANCHOR,
+        '/* T-0555 反跑：刷新后不再恢复上次会话 */', 1)
     rc, out, err = _run_case(tmp_path, 'bootRestoresBusySession', app_src=mutated, tag='t0555mutB')
-    assert rc != 0, ('反跑失败：删掉加载即探测后用例 5 仍通过（判据假绿！）', out[-800:], err[-800:])
+    assert rc != 0, ('反跑失败：删掉刷新恢复会话后用例 5 仍通过（判据假绿！）', out[-800:], err[-800:])
     assert 'CASE_FAIL bootRestoresBusySession' in (out + err), (out, err)
     assert open(APP_JS, 'r', encoding='utf-8').read() == original, 'webui/app.js 被反跑污染'

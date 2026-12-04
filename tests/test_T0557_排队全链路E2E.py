@@ -43,6 +43,8 @@ import urllib.request
 
 import pytest
 
+from tests.webui_harness import run_case
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, '运行.py')
 SERVER_SCRIPT = os.path.join(ROOT, 'examples', '运行Web服务器.light')
@@ -51,8 +53,12 @@ MESSAGES_JS = os.path.join(ROOT, 'webui', 'messages.js')
 TOKEN = 't0557-token'
 BOOT_TIMEOUT = 180
 
-# 反跑锚点：把 202 分支改回 rollbackTurn（吞消息）→ 前端行为用例必须变红
+# 反跑锚点：把 202 分支改回 rollbackTurn（吞消息）→ 前端行为用例必须变红。
+#   T-0632 起，本文件的前端用例现场是「刷新后服务端仍在跑」→ 走运行中通道 `sendWhileRunning`，
+#   故反跑钉它的徽标挂载点（`挂徽标` 是 `markUserBubbleQueued` 的别名，T-0631 为保证
+#   T-0555/T-0557 静态锚点唯一而设）；`sendMessage` 那一行由 `test_T0555_前台排队可见.py` 守着。
 QUEUED_MARK_ANCHOR = 'markUserBubbleQueued(userBubble, 位置, text);'
+SEND_WHILE_BADGE_ANCHOR = '挂徽标(userBubble, 位置, text);'
 
 
 def _env(extra=None):
@@ -634,132 +640,106 @@ def test_node语法检查():
 # ---------------------------------------------------------------------------
 # 判据 2（前端行为）：刷新后接上活动条 → 发第二条 202 → 气泡在/输入框空/「排队 1 条」
 #   → 点活动条「停止本轮」真的打 /api/task/stop
+#
+# T-0632：桩不再自建，统一走 tests/webui_harness.py（run_case + pre_case_js）。
+#   本用例要求「app.js 加载前」就有 lh.session 与 /queue 忙响应，故把这两件事放进前置。
 # ---------------------------------------------------------------------------
-_HARNESS = r'''/* T-0557 前端行为 harness：手写 DOM 桩，跑真实 messages.js + app.js。 */
-'use strict';
-const fs = require('fs');
-const path = require('path');
-const appPath = process.argv[2];
-const caseName = process.argv[3];
-
-function classList() {
-  const s = new Set();
-  return { add(c){s.add(c);}, remove(c){s.delete(c);}, toggle(c,f){f?s.add(c):s.delete(c);}, contains(c){return s.has(c);} };
-}
-function makeEl(tag) {
-  const h = {}, children = [];
-  const el = {
-    tagName:(tag||'div').toUpperCase(), children, style:{}, dataset:{}, attrs:{},
-    textContent:'', innerHTML:'', value:'', hidden:false, disabled:false, title:'', className:'',
-    classList:classList(), handlers:h,
-    appendChild(c){children.push(c);return c;}, removeChild(c){const i=children.indexOf(c);if(i>=0)children.splice(i,1);return c;},
-    insertBefore(c){children.push(c);return c;}, remove(){}, addEventListener(t,f){(h[t]=h[t]||[]).push(f);},
-    removeEventListener(){}, click(){(h.click||[]).forEach(f=>f({target:el,stopPropagation(){},preventDefault(){}}));},
-    focus(){}, select(){}, setAttribute(k,v){el.attrs[k]=v;}, getAttribute(k){return el.attrs[k]!==undefined?el.attrs[k]:null;},
-    removeAttribute(){}, closest(){return null;},
-    querySelector(sel){const cls=String(sel||'').replace(/^\./,'');const st=children.slice();while(st.length){const c=st.pop();if(cls&&String(c.className).indexOf(cls)>=0)return c;for(const x of (c.children||[]))st.push(x);}return null;},
-    querySelectorAll(){return [];}, contains(){return false;}, scrollIntoView(){}
-  };
-  return el;
-}
-const cache = new Map();
-global.document = {
-  getElementById(id){if(!cache.has(id))cache.set(id,makeEl('div'));return cache.get(id);},
-  createElement(t){return makeEl(t);}, createTextNode(t){return {textContent:String(t)};},
-  addEventListener(){}, removeEventListener(){}, body:makeEl('body'), documentElement:makeEl('html'),
-  querySelector(){return null;}, querySelectorAll(){return [];}
-};
-Object.defineProperty(global,'navigator',{value:{userAgent:'t0557-stub'},configurable:true,writable:true});
-Object.defineProperty(global,'location',{value:{search:'',protocol:'http:',host:'localhost:0',pathname:'/'},configurable:true,writable:true});
-global.localStorage={_m:{},getItem(k){return this._m[k]!==undefined?this._m[k]:null;},setItem(k,v){this._m[k]=String(v);},removeItem(k){delete this._m[k];}};
-global.window=global; global.confirm=()=>true; global.alert=()=>{};
-global.requestAnimationFrame=fn=>setTimeout(fn,0);
-global.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
-global.__LH_TEST__=true;
-
-// 刷新语义：上次会话已存 → app 启动即恢复并探 /queue
-global.localStorage.setItem('lh.session','t0557-refresh');
+_PRE_JS = r'''
+global.localStorage.setItem('lh.session', 't0557-refresh');
 
 let phase = 'boot';
-const calls = {chat:[], stop:[]};
+const calls = { chat: [], stop: [] };
 function snap(忙, 深度, 待办, 心跳秒) {
   return {
     '深度': 深度, '消息数': phase === 'queued' ? 3 : 2,
     '忙': 忙, '占用秒': 42, '上限': 8, '超时秒': 600,
-    '执行': 忙 ? {'编号':1,'文本':'断流首轮 E2E T0557','开始时刻':0,'心跳时刻':0,
-      '心跳年龄秒':心跳秒,'阶段':'执行中','步号':7,'工具':'','状态':'执行中'} : null,
+    '执行': 忙 ? { '编号': 1, '文本': '断流首轮 E2E T0557', '开始时刻': 0, '心跳时刻': 0,
+      '心跳年龄秒': 心跳秒, '阶段': '执行中', '步号': 7, '工具': '', '状态': '执行中' } : null,
     '待办': 待办 || []
   };
 }
-let fetchImpl = function (url, opts) {
+function __snapResp(obj) {
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(obj) });
+}
+global.__lhSetFetcher(function (url, opts) {
   const u = String(url);
   if (u.indexOf('/api/task/stop') === 0) {
     calls.stop.push(opts && opts.body ? JSON.parse(opts.body) : {});
-    return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({ok:true,状态:'stopping'})});
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, 状态: 'stopping' }) });
   }
   if (u.indexOf('/api/sessions/') === 0 && u.indexOf('/queue') >= 0) {
-    return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve(
-      phase === 'queued'
-        ? snap(true, 1, [{'编号':2,'文本':'排队第二条 E2E T0557','状态':'排队中','已等秒':2}], 3)
-        : snap(true, 0, [], 3))});
+    return __snapResp(phase === 'queued'
+      ? snap(true, 1, [{ '编号': 2, '文本': '排队第二条 E2E T0557', '状态': '排队中', '已等秒': 2 }], 3)
+      : snap(true, 0, [], 3));
   }
   if (u.indexOf('/api/sessions/') === 0) {
-    return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({'消息':[
-      {'角色':'user','内容':'断流首轮 E2E T0557'},
-      {'角色':'system','内容':'[排队中] 排队第二条 E2E T0557'}
-    ]})});
+    return __snapResp({ '消息': [
+      { '角色': 'user', '内容': '断流首轮 E2E T0557' },
+      { '角色': 'system', '内容': '[排队中] 排队第二条 E2E T0557' }
+    ] });
   }
   if (u.indexOf('/v1/chat/completions') === 0) {
     calls.chat.push(opts && opts.body ? JSON.parse(opts.body) : {});
     phase = 'queued';
-    return Promise.resolve({ok:true,status:202,json:()=>Promise.resolve({状态:'排队',位置:1,会话:'t0557-refresh'})});
+    return Promise.resolve({ ok: true, status: 202, json: () => Promise.resolve({ 状态: '排队', 位置: 1, 会话: 't0557-refresh' }) });
   }
   // 其它（/api/models、/api/config…）一律挂住：本用例不依赖，也不能被误当成对话请求
   return new Promise(function () {});
-};
-global.__lhSetFetcher = fn => { fetchImpl = fn; };
-global.fetch = (u,o) => fetchImpl(u,o);
+});
+global.__lhT0557 = { calls: calls, phaseNow: function () { return phase; } };
+'''
 
-eval(fs.readFileSync(path.join(path.dirname(appPath),'messages.js'),'utf-8'));
-eval(fs.readFileSync(appPath,'utf-8'));
-const T = global.__lhTest;
-if (!T) { console.error('缺少 __lhTest 钩子'); process.exit(1); }
-
-function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
-function textOf(el){let s=String(el.textContent||'')+' '+String(el.innerHTML||'');for(const c of (el.children||[]))s+=' '+textOf(c);return s;}
-function barText(){return ['queue-bar-run-text','queue-bar-stop','queue-bar-head','queue-bar-list']
-  .map(id=>textOf(document.getElementById(id))).join(' ').replace(/\s+/g,' ');}
-function rowsByClass(cls){const out=[];(function walk(el){for(const c of (el.children||[])){if(String(c.className).indexOf(cls)>=0)out.push(c);walk(c);}})(document.getElementById('messages'));return out;}
+_CASES_JS = r'''
+const t557 = global.__lhT0557.calls;
+function textOf(el) {
+  let s = String(el.textContent || '') + ' ' + String(el.innerHTML || '');
+  for (const c of (el.children || [])) s += ' ' + textOf(c);
+  return s;
+}
+function barText() {
+  return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'queue-bar-list']
+    .map(id => textOf(document.getElementById(id))).join(' ').replace(/\s+/g, ' ');
+}
+function rowsByClass(cls) {
+  const out = [];
+  (function walk(el) {
+    for (const c of (el.children || [])) {
+      if (String(c.className).indexOf(cls) >= 0) out.push(c);
+      walk(c);
+    }
+  })(document.getElementById('messages'));
+  return out;
+}
 
 const CASES = {
   async refreshThenQueueNoDuplicate() {
     await sleep(200);                       // 启动即恢复会话 + 立即探 /queue
-    if (T.state().sessionId !== 't0557-refresh') throw new Error('刷新后没恢复上次会话: '+JSON.stringify(T.state()));
+    if (T.state().sessionId !== 't0557-refresh') throw new Error('刷新后没恢复上次会话: ' + JSON.stringify(T.state()));
     const bar = document.getElementById('queue-bar');
     if (bar.hidden !== false) throw new Error('刷新后服务端还在跑，活动条却没出现');
     let bt = barText();
     for (const token of ['运行中 42s', '第 7 步', '最近活动 3s 前']) {
-      if (bt.indexOf(token) < 0) throw new Error('刷新后活动条缺「'+token+'」: '+bt);
+      if (bt.indexOf(token) < 0) throw new Error('刷新后活动条缺「' + token + '」: ' + bt);
     }
     const stopBtn = document.getElementById('queue-bar-stop');
     if (stopBtn.hidden !== true) throw new Error('心跳新鲜时不应露出「停止本轮」');
 
     // 心跳停 60s（前端 QUEUE_STALL_SEC=45 判停滞）→ 红字 + 停止本轮
     T.renderQueueBar({
-      '深度':0,'消息数':2,'忙':true,'占用秒':42,'上限':8,'超时秒':600,
-      '执行':{'编号':1,'文本':'断流首轮 E2E T0557','开始时刻':0,'心跳时刻':0,
-        '心跳年龄秒':60,'阶段':'执行中','步号':7,'工具':'','状态':'执行中'},
-      '待办':[]
+      '深度': 0, '消息数': 2, '忙': true, '占用秒': 42, '上限': 8, '超时秒': 600,
+      '执行': { '编号': 1, '文本': '断流首轮 E2E T0557', '开始时刻': 0, '心跳时刻': 0,
+        '心跳年龄秒': 60, '阶段': '执行中', '步号': 7, '工具': '', '状态': '执行中' },
+      '待办': []
     });
     bt = barText();
-    if (bt.indexOf('疑似卡住：60s 无活动') < 0) throw new Error('长时间无心跳没有红字提示: '+bt);
+    if (bt.indexOf('疑似卡住：60s 无活动') < 0) throw new Error('长时间无心跳没有红字提示: ' + bt);
     if (document.getElementById('queue-bar-stop').hidden !== false) throw new Error('停滞时「停止本轮」没露出');
 
     // 刷新后点「停止本轮」→ 真的打任务控制接口
     document.getElementById('queue-bar-stop').click();
     await sleep(60);
-    if (!calls.stop.length) throw new Error('点停止本轮没有请求 /api/task/stop');
-    if (calls.stop[0].session_id !== 't0557-refresh') throw new Error('停止请求没带 session_id: '+JSON.stringify(calls.stop[0]));
+    if (!t557.stop.length) throw new Error('点停止本轮没有请求 /api/task/stop');
+    if (t557.stop[0].session_id !== 't0557-refresh') throw new Error('停止请求没带 session_id: ' + JSON.stringify(t557.stop[0]));
 
     // 刷新后发第二条 → 202
     document.getElementById('input').value = '排队第二条 E2E T0557';
@@ -772,41 +752,27 @@ const CASES = {
 
     const users = rowsByClass('mrow user');
     const mine = users.filter(u => textOf(u).indexOf('排队第二条 E2E T0557') >= 0);
-    if (mine.length !== 1) throw new Error('202 后用户气泡数量不对（重复排队/被吞）: '+mine.length);
-    if (textOf(mine[0]).indexOf('排队中 · 第 1 位') < 0) throw new Error('缺「排队中 · 第 N 位」徽标: '+textOf(mine[0]));
-    if (document.getElementById('input').value !== '') throw new Error('202 把原文回填进输入框了: '+document.getElementById('input').value);
+    if (mine.length !== 1) throw new Error('202 后用户气泡数量不对（重复排队/被吞）: ' + mine.length);
+    if (textOf(mine[0]).indexOf('排队中 · 第 1 位') < 0) throw new Error('缺「排队中 · 第 N 位」徽标: ' + textOf(mine[0]));
+    if (document.getElementById('input').value !== '') throw new Error('202 把原文回填进输入框了: ' + document.getElementById('input').value);
     if (T.state().streaming !== false) throw new Error('202 收口后 streaming 应为 false');
 
-    const chatWithText = calls.chat.filter(b => (b.messages||[]).some(m => m.role==='user' && m.content==='排队第二条 E2E T0557'));
-    if (chatWithText.length !== 1) throw new Error('同一条消息被重复发送了 '+chatWithText.length+' 次（重复排队）');
+    const chatWithText = t557.chat.filter(b => (b.messages || []).some(m => m.role === 'user' && m.content === '排队第二条 E2E T0557'));
+    if (chatWithText.length !== 1) throw new Error('同一条消息被重复发送了 ' + chatWithText.length + ' 次（重复排队）');
     if (chatWithText[0].session_id !== 't0557-refresh') throw new Error('排队请求丢了 session_id');
 
     const bt2 = barText();
-    if (bt2.indexOf('排队 1 条') < 0) throw new Error('活动条没有「排队 1 条」: '+bt2);
-    if (bt2.indexOf('排队第二条 E2E T0557') < 0) throw new Error('活动条没有待办文本: '+bt2);
+    if (bt2.indexOf('排队 1 条') < 0) throw new Error('活动条没有「排队 1 条」: ' + bt2);
+    if (bt2.indexOf('排队第二条 E2E T0557') < 0) throw new Error('活动条没有待办文本: ' + bt2);
     T.stopQueuedPoll();
   }
 };
-
-(async function(){
-  const fn = CASES[caseName];
-  if (!fn) { console.error('未知场景 '+caseName); process.exit(2); }
-  try { await fn(); console.log('CASE_OK '+caseName); process.exit(0); }
-  catch(e){ console.error('CASE_FAIL '+caseName+': '+(e&&e.message?e.message:e)); process.exit(1); }
-})();
 '''
 
 
 def _run_case(tmp_path, case, app_src=None, tag='t0557'):
-    src = app_src if app_src is not None else open(APP_JS, 'r', encoding='utf-8').read()
-    app_copy = tmp_path / ('%s_app.js' % tag)
-    app_copy.write_text(src, encoding='utf-8')
-    (tmp_path / 'messages.js').write_text(open(MESSAGES_JS, 'r', encoding='utf-8').read(), encoding='utf-8')
-    harness = tmp_path / ('%s_harness.js' % tag)
-    harness.write_text(_HARNESS, encoding='utf-8')
-    proc = subprocess.run(['node', str(harness), str(app_copy), case],
-                          capture_output=True, timeout=90)
-    return proc.returncode, proc.stdout.decode('utf-8', errors='replace'), proc.stderr.decode('utf-8', errors='replace')
+    return run_case(tmp_path, _CASES_JS, case, app_src=app_src, tag=tag,
+                    timeout=90, pre_case_js=_PRE_JS)
 
 
 def test_前端_刷新后排队不重复(tmp_path):
@@ -815,12 +781,18 @@ def test_前端_刷新后排队不重复(tmp_path):
     assert 'CASE_OK' in out, out
 
 
-def test_反跑_202改回rollback_前端用例立红(tmp_path):
+def test_反跑_运行中通道退回吞消息_前端用例立红(tmp_path):
     original = open(APP_JS, 'r', encoding='utf-8').read()
-    assert original.count(QUEUED_MARK_ANCHOR) == 1, '反跑锚点丢失或多处：%s' % QUEUED_MARK_ANCHOR
+    # T-0632：本用例的现场是「刷新后服务端仍在跑」→ 发第二条走的是**运行中通道**
+    #   `sendWhileRunning`（T-0631 起），它的 202 分支用别名 `挂徽标(...)` 挂排队徽标，
+    #   所以原来钉 `sendMessage` 里那一行已打不到这条链路（改了几轮都仍绿，属判据假绿）。
+    #   反跑改为钉运行中通道的徽标挂载点：退回修复前行为（撤掉气泡 = 吞消息）。
+    assert original.count(SEND_WHILE_BADGE_ANCHOR) == 1, \
+        '反跑锚点丢失或多处：%s' % SEND_WHILE_BADGE_ANCHOR
     mutated = original.replace(
-        QUEUED_MARK_ANCHOR,
-        'addSystem("T-0557 反跑：退回吞消息");', 1)
+        SEND_WHILE_BADGE_ANCHOR,
+        'rollbackTurn(""); /* T-0557 反跑：运行中通道退回吞消息 */', 1)
     rc, out, err = _run_case(tmp_path, 'refreshThenQueueNoDuplicate', app_src=mutated, tag='t0557mut')
-    assert rc != 0, ('反跑失败：202 分支不挂排队徽标后前端用例仍通过（判据假绿）', out[-900:], err[-900:])
+    assert rc != 0, ('反跑失败：运行中 202 回滚用户气泡后前端用例仍通过（判据假绿）', out[-900:], err[-900:])
     assert 'CASE_FAIL refreshThenQueueNoDuplicate' in (out + err), (out, err)
+    assert open(APP_JS, 'r', encoding='utf-8').read() == original, 'webui/app.js 被反跑污染'
