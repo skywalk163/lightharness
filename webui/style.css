@@ -2217,6 +2217,94 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* ==== T-0634：QueueDock（队列项的目标标签 + 三态 + 转移这一条）==== */
+.dock-list {
+  list-style: none;
+  margin: 2px 0 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dock-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 12px;
+}
+.dock-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 目标标签：下一步（蓝，插进当前任务）/ 下一轮（灰，等这轮完再跑） */
+.dock-target {
+  padding: 0 6px;
+  border-radius: 999px;
+  line-height: 16px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.dock-target.next-step {
+  border-color: rgba(31, 111, 235, 0.7);
+  color: #5aa0ff;
+}
+.dock-target.next-turn {
+  border-color: rgba(160, 160, 160, 0.6);
+  color: var(--text-dim);
+}
+/* 状态：等待中 / 转移中 / 已执行 / 未生效 */
+.dock-state {
+  padding: 0 6px;
+  border-radius: 999px;
+  line-height: 16px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+}
+.dock-state.state-转移中,
+.dock-state.state-执行中 {
+  background: rgba(227, 179, 65, 0.18);
+  color: #e3b341;
+}
+.dock-state.state-完成 {
+  background: rgba(63, 185, 80, 0.18);
+  color: #3fb950;
+}
+.dock-state.state-失败,
+.dock-state.state-超时 {
+  background: rgba(248, 81, 73, 0.18);
+  color: #f85149;
+}
+.dock-text {
+  flex: 1 1 100%;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-move {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--blue);
+  background: transparent;
+  color: var(--blue);
+  cursor: pointer;
+}
+.dock-move:hover { background: rgba(31, 111, 235, 0.12); }
+.dock-move[hidden] { display: none; }
+.dock-reason {
+  flex: 1 1 100%;
+  color: #f85149;
+  font-size: 11px;
+}
 /* 202 受理徽标：挂在用户气泡下方，点开看全文 */
 .queued-badge {
   margin-top: 4px;

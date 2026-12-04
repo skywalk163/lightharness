@@ -114,6 +114,12 @@
   var queueBarListEl = document.getElementById("queue-bar-list");
   var queueBarItems = [];       // 待办行的节点池（复用，不重建）
   var queueSnapshot = null;     // 最近一次 /queue 快照（活动条唯一数据源）
+  // T-0634：QueueDock —— 队列项的「目标 + 三态」视图。
+  //   数据只来自服务端 GET /api/sessions/:id/dock（单一真源），前端**不许自造状态机**：
+  //   行上的「下一步/下一轮」「等待中/转移中/已执行/未生效」全部照抄服务端字段。
+  //   dockItems 是节点池，按服务端项数增删，反复轮询不累积 DOM。
+  var dockItems = [];
+  var dockSnapshot = null;      // 最近一次 /dock 视图（转移中态的唯一数据源）
   var turnStartedAt = 0;    // 本地计时起点（毫秒）；统计帧到达后以服务端 耗时秒 为准
   var turnTimerHandle = null;
   var lastStats = null;
@@ -1562,6 +1568,194 @@
     }
   }
 
+  // ---------- T-0634：QueueDock（目标标签 + 转移中态）----------
+  //   对标 dsh 的 QueueDock：队列项常驻可见，每项带
+  //     · 目标：下一步（next-step，插进当前任务）/ 下一轮（next-turn，等这轮完再跑）
+  //     · 状态：等待中 / 转移中 / 已执行 / 未生效
+  //   三态**只由服务端驱动**（GET /dock 的 状态文案；POST /dock/转移 的回执），
+  //   前端不做任何推断——这是红线（「前端不许自造状态机」）。
+  var DOCK_ITEM_ID = "dock-list";
+
+  function dockListEl() {
+    return document.getElementById(DOCK_ITEM_ID);
+  }
+
+  // 清空一个节点的子节点。为什么不只写 textContent = ""：node 桩（tests/webui_harness.py）
+  //   的 textContent 不联动 children 数组，只靠它清会残留旧按钮/旧徽标（浏览器里没这问题，
+  //   但判据必须在桩上也成立——残留节点正是「两处都在」的假象来源）。
+  function clearChildren(el) {
+    if (!el) return;
+    while (el.children && el.children.length) {
+      el.removeChild(el.children[el.children.length - 1]);
+    }
+    el.textContent = "";
+  }
+
+  // 一行 dock 项：目标胶囊 + 文本 + 状态胶囊 +（可转移时）「转移这一条」按钮。
+  function renderDockItem(li, 项, 序号) {
+    var 目标 = String(项["目标"] || "");
+    var 目标文案 = String(项["目标文案"] || (目标 === "next-step" ? "下一步" : "下一轮"));
+    var 状态文案 = String(项["状态文案"] || "等待中");
+    var 状态 = String(项["状态"] || "");
+    var 编号 = asNum(项["编号"], 0);
+    li.className = "dock-item";
+    li.dataset.target = 目标;
+    li.dataset.state = 状态;
+    li.dataset.queueNo = String(编号);
+    clearChildren(li);
+    var 头 = document.createElement("div");
+    头.className = "dock-head";
+    var 目标胶囊 = document.createElement("span");
+    目标胶囊.className = "dock-target" + (目标 === "next-step" ? " next-step" : " next-turn");
+    目标胶囊.textContent = 目标文案;
+    var 状态胶囊 = document.createElement("span");
+    状态胶囊.className = "dock-state state-" + (状态 || "queued");
+    状态胶囊.textContent = 状态文案;
+    头.appendChild(目标胶囊);
+    头.appendChild(状态胶囊);
+    li.appendChild(头);
+    var 正文 = document.createElement("div");
+    正文.className = "dock-text";
+    正文.textContent = (序号 + 1) + ". " + clipText(项["文本"], 60);
+    正文.title = String(项["文本"] == null ? "" : 项["文本"]);
+    li.appendChild(正文);
+    // 转移按钮：只在服务端说「可转移」时出现（next-turn 且仍等待中）。
+    //   点下去先本地置「转移中」——这是**服务端受理前的乐观显示**，随即被 /dock 的
+    //   服务端状态覆盖；服务端若回未生效，行立刻变红并带理由（绝不停在中间态）。
+    if (项["可转移"] === true) {
+      var 按钮 = document.createElement("button");
+      按钮.type = "button";
+      按钮.className = "dock-move";
+      按钮.textContent = "转移这一条";
+      按钮.title = "把这条从「下一轮」改投到「下一步」（只在当前轮未结束时可用）";
+      按钮.addEventListener("click", function () { moveDockItem(编号); });
+      li.appendChild(按钮);
+    } else if (项["理由"]) {
+      var 理由 = document.createElement("div");
+      理由.className = "dock-reason";
+      理由.textContent = String(项["理由"]);
+      li.appendChild(理由);
+    }
+    return li;
+  }
+
+  // 渲染整个 dock：项数变化才增删节点，其余只改内容（不累积 DOM）。
+  function renderDock(snap) {
+    var 列表 = dockListEl();
+    if (!列表) return;
+    dockSnapshot = (snap && typeof snap === "object") ? snap : null;
+    var 项表 = (dockSnapshot && Object.prototype.toString.call(dockSnapshot["项"]) === "[object Array]")
+      ? dockSnapshot["项"] : [];
+    while (dockItems.length < 项表.length) {
+      var li = document.createElement("li");
+      li.className = "dock-item";
+      列表.appendChild(li);
+      dockItems.push(li);
+    }
+    while (dockItems.length > 项表.length) {
+      var 尾 = dockItems.pop();
+      列表.removeChild(尾);
+    }
+    for (var i = 0; i < 项表.length; i++) {
+      renderDockItem(dockItems[i], 项表[i] || {}, i);
+    }
+    var bar = document.getElementById("queue-bar");
+    if (bar) bar.hidden = !(项表.length > 0) && !(queueSnapshot && queueSnapshot["忙"] === true);
+  }
+
+  // 拉一次 dock 视图（单一真源）。失败静默——由 /queue 的轮询节奏兜底重试。
+  function refreshDock(id) {
+    if (!id || id !== sessionId) return Promise.resolve(null);
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock", { headers: apiHeaders() })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (j) {
+        if (!j || id !== sessionId) return null;
+        renderDock(j);
+        return j;
+      })
+      .catch(function () { return null; });
+  }
+
+  // 转移这一条（next-turn → next-step）。
+  //   时序：本地先标「转移中」（乐观，可见）→ POST /dock/转移 → 用服务端回执落终态
+  //   （已执行 / 未生效 + 理由）→ 再拉一次 dock 对齐。
+  //   **绝不停在中间态**：哪怕网络断了（拿不到服务端视图），本地也要把这一行落到
+  //   终态（未生效 + 理由），用户看得到「没转移成功」，可以重试。
+  function moveDockItem(编号) {
+    if (!sessionId) return Promise.resolve(null);
+    var id = sessionId;
+    var n = asNum(编号, 0);
+    if (n <= 0) return Promise.resolve(null);
+    markDockItemMoving(n);
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock/" + encodeURIComponent("转移"), {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ "编号": n })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return { ok: false, "理由": "HTTP " + resp.status }; });
+    }).then(function (j) {
+      if (id !== sessionId) return null;
+      var 结果 = j || {};
+      if (结果.ok === true) {
+        addSystem("已转移第 " + n + " 条到「下一步」：" + (结果["方式"] === "收件箱"
+          ? "会在当前任务的下一步之前生效。" : "已回到插入列表，等下一步取用。"));
+      } else {
+        addSystem("转移未生效：" + (结果["理由"] || "会话不在运行中") +
+          "（该条仍留在队列里，可稍后重试）", true);
+      }
+      return refreshDock(id).then(function (视图) {
+        // 服务端视图拿不到（网络抖动）→ 本地落终态，绝不留「转移中」
+        if (!视图) settleDockItemLocally(n, 结果.ok === true, 结果["理由"] || "服务端视图不可用");
+        return 视图;
+      });
+    }).catch(function () {
+      addSystem("转移请求失败（网络错误）：该条仍在队列里。", true);
+      return refreshDock(id).then(function (视图) {
+        if (!视图) settleDockItemLocally(n, false, "转移请求失败（网络错误）");
+        return 视图;
+      });
+    });
+  }
+
+  // 乐观「转移中」：只改本行的状态胶囊文案与类名（服务端随后覆盖）。
+  function markDockItemMoving(编号) {
+    for (var i = 0; i < dockItems.length; i++) {
+      var li = dockItems[i];
+      if (!li || String(li.dataset && li.dataset.queueNo) !== String(编号)) continue;
+      li.dataset.state = "转移中";
+      var 胶囊 = li.querySelector(".dock-state");
+      if (胶囊) {
+        胶囊.textContent = "转移中";
+        胶囊.className = "dock-state state-转移中";
+      }
+      var 按钮 = li.querySelector(".dock-move");
+      if (按钮) 按钮.hidden = true;
+    }
+  }
+
+  // 兜底落终态：服务端视图拿不到时，把这一行从「转移中」改到 已执行/未生效（带理由）。
+  //   这不是自造状态机——它复刻的是服务端已给出的回执（结果 ok/理由），只是没有视图可拉。
+  function settleDockItemLocally(编号, 成功, 理由) {
+    for (var i = 0; i < dockItems.length; i++) {
+      var li = dockItems[i];
+      if (!li || String(li.dataset && li.dataset.queueNo) !== String(编号)) continue;
+      li.dataset.state = 成功 ? "完成" : "失败";
+      var 胶囊 = li.querySelector(".dock-state");
+      if (胶囊) {
+        胶囊.textContent = 成功 ? "已执行" : "未生效";
+        胶囊.className = "dock-state state-" + (成功 ? "完成" : "失败");
+      }
+      var 旧理由 = li.querySelector(".dock-reason");
+      if (旧理由) li.removeChild(旧理由);
+      if (!成功) {
+        var 行 = document.createElement("div");
+        行.className = "dock-reason";
+        行.textContent = String(理由 || "未生效");
+        li.appendChild(行);
+      }
+    }
+  }
+
   // ---------- T-0555：会话历史回放与「对话历史」投影 ----------
   // 排队回执（[排队中]/[开始]/[完成]/[失败]）在会话库里是 角色=system。此前回放把它们
   //   当助手正文渲染、又把它们塞进发给模型的历史里（等于让模型以为这些话是自己说的）。
@@ -1767,6 +1961,9 @@
           queueIdleStreak += 1;
         }
         renderQueueBar(snap);
+        // T-0634：同一拍里把 dock（目标标签 + 三态）也刷新一次——队列项的唯一可见面。
+        //   数据全部来自服务端 /dock，前端只渲染，不做状态推断（红线）。
+        refreshDock(id);
         // T-0623：/queue 是 serverBusy 的主信号（含切会话/刷新后仍忙的场景）。
         if (忙 || 深度 > 0) {
           setServerBusy(true, "queue");
@@ -2902,6 +3099,10 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     }
     var body = { messages: msgs, stream: true };
     body["用户消息id"] = userMsgId;
+    // T-0634：目标标签——运行中发送 = 排队下一轮（next-turn），落服务端会话队列。
+    //   显式带上（而不是让服务端按入口推断），这样「同一句话换目标」在协议层就说得清；
+    //   服务端对不带该字段的旧载荷仍按入口缺省（回归护栏）。
+    body["目标"] = "next-turn";
     if (currentModel) body.model = currentModel;
     if (sessionId) body.session_id = sessionId;
     if (modeSelectEl && modeSelectEl.value) body.preset = currentCombo();
@@ -3063,7 +3264,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     inputEl.value = "";
     autoResize();
     updateCharCount();
-    taskControl("steer", { text: text, id: msgId }).then(function (j) {
+    // T-0634：目标标签显式 = next-step（插入按钮的唯一语义：插进当前任务的下一个步骤）。
+    taskControl("steer", { text: text, id: msgId, "目标": "next-step" }).then(function (j) {
       if (!j || j.ok !== true) {
         Messages.markSteerFailed(msgId, text);
         addSystem("插话未受理：" + ((j && j["理由"]) || "会话不在运行中") + "（内容已留在上方的插话气泡里，可点「重发这条插话」）", true);
@@ -3540,6 +3742,14 @@ window.__lhTest = {
       // T-0555：单拍采样/活动条渲染/历史投影——行为测试直接驱动，不必等真实 2s 节拍
       probeQueue: pollQueueOnce,
       renderQueueBar: renderQueueBar,
+      // T-0634：QueueDock（目标标签 + 三态 + 转移这一条）——行为测试直接驱动
+      renderDock: renderDock,
+      refreshDock: refreshDock,
+      moveDockItem: moveDockItem,
+      dockState: function () {
+        return { items: dockItems.length,
+          snapshot: dockSnapshot ? dockSnapshot["项"] : null };
+      },
       renderSessionHistory: renderSessionHistory,
       buildApiHistory: buildApiHistory,
       pollState: function () {
