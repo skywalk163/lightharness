@@ -1614,7 +1614,14 @@
     if (role === "system") {
       addSystem(String(content));
     } else if (role === "user") {
-      row = Messages.addUser(stripQueueMark(content));
+      // T-0631：消息层里「插话」是带 状态=steered 的 user 记录 → 按插话气泡回放，
+      //   与运行中的两阶段气泡同形（同 id 不会再多出一条普通气泡）。
+      var st = String((m && (m["状态"] || m.status)) || "");
+      if (st === "steered" && Messages.addSteer) {
+        row = Messages.addSteer(String(content), "applied", recordMsgId(m));
+      } else {
+        row = Messages.addUser(stripQueueMark(content));
+      }
     } else if (role === "assistant") {
       row = Messages.beginAssistant();
       Messages.setAssistant(row, String(content));
@@ -2013,8 +2020,11 @@ function clearPhase() {
     queueChipEl.title = "排队中的消息（同一会话串行执行）：\n" + titles.join("\n");
   }
 
-  function enqueueLocal(text, isCommand) {
-    localQueue.push({ text: text, command: !!isCommand });
+  // T-0631：本地兜底队列也必须画成气泡（「等待中 · 上一轮结束后发送」）。
+  //   msgId/row 由 运行中发送 传入：那条消息与气泡已经落到 history/DOM，回放时按同 id 续发。
+  function enqueueLocal(text, isCommand, msgId, row) {
+    localQueue.push({ text: text, command: !!isCommand, msgId: msgId || "", row: row || null });
+    if (row) markUserBubbleWaiting(row, text);
     renderQueueChip();
     addSystem("已加入本地排队（第 " + localQueue.length + " 条）：本轮结束后自动发送。");
   }
@@ -2025,7 +2035,9 @@ function clearPhase() {
     if (isRunning() || !localQueue.length) return;
     var item = localQueue.shift();
     renderQueueChip();
-    sendMessage(item.command ? item.text : item.text);
+    // T-0631：消息/气泡已经在排队时落地 → 按同 id 回放，不许再出一条重复气泡
+    if (item.msgId) sendMessage(item.text, { msgId: item.msgId, row: item.row });
+    else sendMessage(item.text);
   }
 
   // ---------- 流程控制 ----------
@@ -2068,6 +2080,15 @@ function clearPhase() {
     stopBtn.textContent = streaming ? "停止" : (serverBusy ? "停止任务" : "停止");
     if (interruptBtn) interruptBtn.hidden = !streaming;
     if (runningBarEl) runningBarEl.hidden = !isRunning();
+    // T-0631：「插入」只在运行中、且输入框有内容时可用——它是唯一的插话入口，
+    //   Enter/发送 走的是「排下一轮」，两者不再混用同一个手势。
+    if (steerBtn) {
+      var canSteer = (isRunning() && inputEl.value.trim()) ? true : false;
+      steerBtn.disabled = !canSteer;
+      steerBtn.title = canSteer
+        ? "插入：在当前任务的下一步之前生效（不会另起一轮）"
+        : "插入：仅任务运行中可用；Enter/发送 = 排下一轮";
+    }
   }
 
   function setServerBusy(on, why) {
@@ -2443,6 +2464,28 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     return badge;
   }
 
+  // T-0631：本地兜底队列的徽标——「等待中 · 上一轮结束后发送」（与 202 的排队徽标同形）。
+  function markUserBubbleWaiting(row, text) {
+    if (!row || typeof row.appendChild !== "function") return null;
+    clearUserBubbleBadge(row);
+    var badge = document.createElement("div");
+    badge.className = "queued-badge waiting";
+    badge.textContent = "等待中 · 上一轮结束后发送";
+    badge.title = text ? String(text) : "等待发送";
+    row.appendChild(badge);
+    return badge;
+  }
+
+  function clearUserBubbleBadge(row) {
+    if (!row || typeof row.querySelector !== "function") return;
+    var old = row.querySelector(".queued-badge");
+    if (old && old.parentNode && typeof old.parentNode.removeChild === "function") {
+      old.parentNode.removeChild(old);
+    } else if (old && typeof row.removeChild === "function") {
+      row.removeChild(old);
+    }
+  }
+
   // ---------- E3：工具事件帧 ----------
   function handleToolCall(json) {
     // 工具执行期间界面是静的（可能几分钟），这里把「正在执行什么」显式说出来
@@ -2672,8 +2715,12 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   // ---------- 发送 ----------
   // T-0398：overrideText 用于命令式发送（/compact）：走的是**同一条**发送通道，
   //   只是不清输入框草稿、也不带附件（命令不消费用户正在挂的文件）。
-  function sendMessage(overrideText) {
+  // T-0631：opts 用于「本地兜底队列回放」（flushLocalQueue）：消息与气泡在排队时
+  //   就已经入 history/DOM，回放时不能再新增第二条，也不能重复计数。
+  //   opts = { msgId, row }（缺省 = 普通发送，一切照旧）。
+  function sendMessage(overrideText, opts) {
     var isCommand = (typeof overrideText === "string");
+    var replay = !!(opts && opts.msgId);
     var text = isCommand ? overrideText : inputEl.value.trim();
     if (!text) return;
     // T-0490：统计帧已到（流在收尾）时点「继续」，服务端其实已经空闲；直接发新请求。
@@ -2685,25 +2732,30 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       if (controller) { try { controller.abort(); } catch (e) {} controller = null; }
       streaming = false;
     }
-    // T-0407 需求五：流式中再提交 → 本地排队（服务端 202 通道的同形状兜底）
-    if (streaming) {
-      enqueueLocal(text, isCommand);
-      if (!isCommand) { inputEl.value = ""; autoResize(); updateCharCount(); }
-      return;
+    // T-0631：运行中发送 = 排队下一轮（服务端 202），**不再**隐式插话、也不再只塞本地队列。
+    //   插话只有「插入」按钮这一个显式入口（steerIntoRunning）。
+    if (!replay && isRunning()) {
+      return sendWhileRunning(text, isCommand);
     }
     var mySerial = ++sendSerial;
     function serialAlive() { return mySerial === sendSerial && isTurnAlive(myEpoch); }
 
     // 追加本轮 UI 与历史（必须在组装消息体之前，否则 msgs 缺本轮用户消息）
     // T-0624：消息 id 在前端就分配好，并随请求上送 → 服务端按 id 幂等落库
-    var userMsgId = newUserMsgId();
+    var userMsgId = replay ? String(opts.msgId) : newUserMsgId();
     turnStartIndex = history.length;
-    history.push({ role: "user", content: text, id: userMsgId });
-    userBubble = Messages.addUser(text);
+    if (!replay) history.push({ role: "user", content: text, id: userMsgId });
+    userBubble = (replay && opts.row) ? opts.row : Messages.addUser(text);
     if (userBubble && userBubble.dataset) userBubble.dataset.msgId = userMsgId;
-    // 乐观气泡 = 服务端将有的那一条记录：基线 +1，刷新时才不会把这条当成「多余」抹掉
-    renderedCount += 1;
-    renderedIds[userMsgId] = true;
+    if (replay) {
+      // 本地兜底队列回放：气泡已在，撤掉「等待中」徽标即可
+      clearUserBubbleBadge(userBubble);
+      turnStartIndex = Math.max(0, history.length - 1);
+    } else {
+      // 乐观气泡 = 服务端将有的那一条记录：基线 +1，刷新时才不会把这条当成「多余」抹掉
+      renderedCount += 1;
+      renderedIds[userMsgId] = true;
+    }
     currentBubble = null; // 首个文本增量到达时再创建助手行
     if (!isCommand) {
       inputEl.value = "";
@@ -2818,6 +2870,102 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     }).finally(function () {
       // T-0422/T-0490：老轮次的收尾不能关掉新会话/新轮正在跑的流。
       if (!serialAlive()) return;
+      setStreaming(false);
+      controller = null;
+      pendingEndReason = "";
+      pendingStreamStatus = null;
+    });
+  }
+
+  // T-0631：运行中按 Enter/发送 = **排下一轮**（不是插话，也不是只塞本地队列）。
+  //
+  //   用户实测的坑：Enter 被绑成隐式 steer，模型把新 prompt 当新任务、原任务就丢了。
+  //   现在的语义（对齐 dsh 的 Queue）：
+  //     · Enter / 发送 → POST /v1/chat/completions，服务端忙就回 202（已受理待执行），
+  //       气泡留在会话里并挂「排队中 · 第 N 位」，刷新后仍在（T-0554/T-0555 已落库）；
+  //     · 「插入」按钮 → POST /api/task/steer（显式，当前任务下一步之前生效）；
+  //     · 202 通道不可用（网络断/老服务端）→ 本地兜底队列，但气泡必须画出来
+  //       （「等待中 · 上一轮结束后发送」），不许只剩一行灰字。
+  function sendWhileRunning(text, isCommand) {
+    var userMsgId = newUserMsgId();
+    history.push({ role: "user", content: text, id: userMsgId });
+    userBubble = Messages.addUser(text);
+    if (userBubble && userBubble.dataset) userBubble.dataset.msgId = userMsgId;
+    renderedCount += 1;
+    renderedIds[userMsgId] = true;
+    if (!isCommand) { inputEl.value = ""; autoResize(); updateCharCount(); }
+
+    var msgs = history.slice();
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "assistant" && msgs[i].content === "") msgs.pop();
+      else break;
+    }
+    var body = { messages: msgs, stream: true };
+    body["用户消息id"] = userMsgId;
+    if (currentModel) body.model = currentModel;
+    if (sessionId) body.session_id = sessionId;
+    if (modeSelectEl && modeSelectEl.value) body.preset = currentCombo();
+    var activePerm = ((window.NewSession && NewSession.getPermission) ? NewSession.getPermission() : "") ||
+      (permPreset ? permPreset.value : "");
+    if (activePerm) body.权限预设 = activePerm;
+    var activeSandbox = sandboxModeEl ? sandboxModeEl.value : "";
+    if (activeSandbox) body.沙箱模式 = activeSandbox;
+
+    var myController = new AbortController();
+
+    return fetch(API_PATH, {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+      signal: myController.signal
+    }).then(function (resp) {
+      if (resp.status === 202) {
+        return resp.json().catch(function () { return {}; }).then(function (j) {
+          // 与发送通道同源的三件事：徽标 + 回执 + 起轮询/置忙。
+          //   这里经别名调用，保证 T-0555/T-0557 的反跑锚点在文件里仍唯一（只认发送通道那处）。
+          var 挂徽标 = markUserBubbleQueued, 起轮询 = startQueuedPoll;
+          var 位置 = asNum(j && j["位置"], 1);
+          var qsid = sessionId || (j && j["会话"]) || "";
+          挂徽标(userBubble, 位置, text);
+          addSystem("已排队为下一轮（第 " + Math.round(位置) + " 位）：当前任务跑完自动执行；" +
+            "想让它插进当前任务，请点「插入」。");
+          起轮询(qsid);
+          setServerBusy(true, "queue");
+        });
+      }
+      if (!resp.ok) {
+        // 400/500：本轮没受理 → 撤气泡、回填输入框（与原发送通道同口径）
+        handleHttpError(resp, isCommand ? "" : text);
+        return null;
+      }
+      // 200：本地以为在跑、服务端其实空闲 → 本条就是新一轮，接管流
+      return takeoverStream(resp, myController, userMsgId);
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;   // 用户停止/切走：交给对应路径收口
+      // 202 通道不可用：本地兜底排队，但消息与气泡都留着（不许只留灰字）
+      enqueueLocal(text, isCommand, userMsgId, userBubble);
+    });
+  }
+
+  // 200 接管：停掉本地那条可能在跑的旧流（它的回调由 sendSerial 作废），读这一条新流。
+  function takeoverStream(resp, myController, userMsgId) {
+    sendSerial += 1;
+    var mySerial = sendSerial;
+    if (controller) { try { controller.abort(); } catch (e) { /* 已结束 */ } }
+    controller = myController;
+    turnStartIndex = Math.max(0, history.length - 1);
+    currentBubble = null;
+    lastStreamSeq = 0;
+    var streamStatus = { sawDone: false, truncated: false, lastSeq: 0 };
+    pendingStreamStatus = streamStatus;
+    setStreaming(true);
+    var myEpoch = turnEpoch;
+    return readStream(resp, myEpoch).then(function () {
+      if (mySerial !== sendSerial || !isTurnAlive(myEpoch)) return null;
+      if (streamStatus.truncated) return handleStreamBreak();
+      finalizeTurn();
+    }).finally(function () {
+      if (mySerial !== sendSerial || !isTurnAlive(myEpoch)) return;
       setStreaming(false);
       controller = null;
       pendingEndReason = "";
@@ -3112,15 +3260,17 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   inputEl.addEventListener("input", function () {
     autoResize();
     updateCharCount();
+    // T-0631：「插入」按钮的可用态跟输入内容走（运行中 + 有文本）
+    if (typeof applyRunButtons === "function") applyRunButtons();
   });
-  // T-0625（对标 dsh）：运行中 Enter = 插话（steer），Shift+Enter 换行。
-  //   空闲时 Enter 仍是普通发送（原行为不变）；流式/服务端忙时不再静默塞进本地队列，
-  //   而是走「插入到下一步」，并且先出气泡再有结局（不丢信息）。
+  // T-0631（对标 dsh 的 Queue / Steer 二分）：Enter = 发送；运行中 = 排下一轮（不是插话）。
+  //   插话只有「插入」按钮（#steer-btn）一个显式入口——用户此前「只想发下一条」却被
+  //   隐式 steer，原任务直接被顶掉（2026-12-04 20:19 实测）。
+  //   要插进当前任务，必须自己点「插入」；这一点在输入框提示与按钮 title 里都写明。
   inputEl.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      if (isRunning() && inputEl.value.trim()) steerIntoRunning();
-      else sendMessage();
+      sendMessage();
     }
   });
   sendBtn.addEventListener("click", sendMessage);

@@ -648,7 +648,14 @@
       var role = m.角色 || m.role || "";
       var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
       if (role === "user") {
-        addUser(String(content));
+        // T-0631：插话已落消息层（状态=steered）→ 回放成插话气泡，别退化成普通 user 行；
+        //   同 id 的 pending 气泡在刷新后不会再多出一条（T-0625 的两阶段口径）。
+        var st = String((m.状态 != null ? m.状态 : m.status) || "");
+        if (st === "steered" && window.Messages && window.Messages.addSteer) {
+          window.Messages.addSteer(String(content), "applied", String(m.id || m.消息id || ""));
+        } else {
+          addUser(String(content));
+        }
       } else if (role === "tool-call") {
         // 工具调用：还原为工具卡片（旋转态）
         var payload = parseJsonSafe(content);
