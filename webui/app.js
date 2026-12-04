@@ -236,6 +236,16 @@
   var planState = { active: false, pending: false, text: "", title: "" }; // T-0420：plan 投影
   var controller = null;          // 当前请求的 AbortController
   var streaming = false;          // 是否正在流式输出
+  // T-0623：服务端是否在跑——第二个真源。SSE 只是"我在流上"，它才是"服务端在跑"。
+  //   来源：/api/sessions/:id/queue 的 忙/深度，以及 /api/task/tools 里 running/paused 的工具。
+  //   定义 isRunning = streaming || serverBusy；所有按钮/活动条都跟 isRunning 走，
+  //   看门狗不再单方面 setStreaming(false)。
+  var serverBusy = false;
+  var serverBusyWhy = "";         // queue / tools（诊断用，不直接展示）
+  var silentWarned = false;       // 本轮是否已出过"静默但可能仍在执行"的黄提示
+  var silentWarnEl = null;        // 黄提示 DOM（后续按 /queue 心跳补阶段/步号/工具）
+  var silentIdleStreak = 0;       // 静默期连续"服务端空闲"探中次数（≥3 才收口）
+  var silentProbeBusy = false;    // 静默探测是否在飞（防重入）
   var turnStartIndex = -1;        // 本轮开始前 history.length
   var currentAssistantIndex = -1; // history 中当前助手条目下标
   var currentBubble = null;       // 当前渲染中的助手消息行 DOM（一轮可能有多个）
@@ -353,6 +363,20 @@
     div.textContent = text;
     messagesEl.appendChild(div);
     return div;
+  }
+
+  // T-0623：黄色系统提示（"任务可能仍在执行"）。style.css 不在本卡改动范围，
+  //   所以这里用内联色带；类名 .sys.warn 留给行为/静态断言识别，且绝不带 .error。
+  function addWarn(text) {
+    var el = addSystem(text, false);
+    // className 与 classList 在真实浏览器里同步；这里写 className 保证两边都带 warn。
+    if (el) el.className = String(el.className || "sys").replace(/\bwarn\b/g, "").trim() + " warn";
+    if (el && el.style) {
+      el.style.color = "var(--yellow)";
+      el.style.borderColor = "rgba(210,153,34,.45)";
+      el.style.background = "rgba(210,153,34,.10)";
+    }
+    return el;
   }
 
   // 确保存在"当前"流式助手行：工具帧会把文本行收口，之后的新文本另起一行
@@ -1677,6 +1701,16 @@
           queueIdleStreak += 1;
         }
         renderQueueBar(snap);
+        // T-0623：/queue 是 serverBusy 的主信号（含切会话/刷新后仍忙的场景）。
+        if (忙 || 深度 > 0) {
+          setServerBusy(true, "queue");
+        } else if (!streaming) {
+          // 队列空闲时再用工具表兜底（后台工具在跑也算服务端忙），避免过早点亮/熄灭按钮
+          probeTaskTools(id).then(function (hasTool) {
+            if (id !== sessionId) return;
+            setServerBusy(!!hasTool, hasTool ? "tools" : "");
+          });
+        }
         if (增长 && !streaming) refreshCurrentSession(id, true);
         if (忙 || 深度 > 0) { scheduleQueuePoll(id); return; }
         // 空闲要连着两拍才算真的收口：占用是异步释放的，单拍空闲会把「刚开始的那一轮」
@@ -1740,6 +1774,9 @@
     renderStatusbar(null);
     var abortedQueue = -1;                                  // T-0422：-1 = 原本没在流式
     if (streaming) abortedQueue = abortActiveTurnForSwitch();
+    // T-0623：切会话时先清掉上一个会话的"服务端忙"（它属于旧会话）；
+    //   新会话到底忙不忙，由落地后的 /queue（+工具表）重新点亮。
+    setServerBusy(false);
     fetch("/api/sessions/" + encodeURIComponent(id), { headers: apiHeaders() })
       .then(function (resp) {
         if (!resp.ok) throw new Error("HTTP " + resp.status);
@@ -1792,6 +1829,12 @@
         //   基线 = 刚渲染的消息数，服务端比它多就说明期间落库了新东西
         stopQueuedPoll();
         startQueuedPoll(id, list.length);
+        // T-0623：刷新/切会话后即使 /queue 这一拍还没回来，也先看工具表——
+        //   服务端还在跑就必须马上把活动条/停止按钮点亮（"界面空白、以为跑完了"）。
+        probeTaskTools(id).then(function (hasTool) {
+          if (id !== sessionId) return;
+          if (hasTool) setServerBusy(true, "tools");
+        });
       })
       .catch(function (e) {
         announceStreamAborted(abortedQueue);
@@ -1915,18 +1958,21 @@ function clearPhase() {
   }
 
   function flushLocalQueue() {
-    if (streaming || !localQueue.length) return;
+    // T-0623：服务端还在跑（serverBusy）时不许 flush——否则本地队列会抢跑到 202 通道，
+    //   与正在跑的那一轮撞车。等 setServerBusy(false) 再放行。
+    if (isRunning() || !localQueue.length) return;
     var item = localQueue.shift();
     renderQueueChip();
     sendMessage(item.command ? item.text : item.text);
   }
 
   // ---------- 流程控制 ----------
-  // T-0454 需求三：streaming 自愈看门狗——setStreaming(true) 后若 30s 没有任何帧
-  //   且流未结束（服务端挂住/连接半死），前端自动收口当前气泡 → setStreaming(false)
-  //   → flush 本地队列 → 系统提示可重发。时间源用 nowMs()（测试可注入假时钟）。
-  var STREAM_WATCHDOG_MS = 30000;    // 判定"连接半死"的静默阈值
-  var STREAM_WATCHDOG_TICK_MS = 5000; // 看门狗巡检周期
+  // T-0623：原来的"streaming 自愈看门狗"升级为**流静默探测器**。30s 无帧不再等于"本轮结束"：
+  //   只出黄色提示 + 每 5s 去问一次 /queue（必要时看 /api/task/tools），服务端忙就续命、
+  //   连续 SILENCE_IDLE_PROBES 拍空闲才允许 finalizeSilentTurn 收口。时间源用 nowMs()（测试可注入假时钟）。
+  var STREAM_WATCHDOG_MS = 30000; // 静默告警阈值（T-0623 红线：只许提示，不许据此结束本轮，也不许调大）
+  var STREAM_WATCHDOG_TICK_MS = 5000; // 巡检/探测周期
+  var SILENCE_IDLE_PROBES = 3;    // 连续 3 拍服务端空闲才允许静默收口
   var streamWatchdogHandle = null;
   var lastStreamActivityAt = 0;
 
@@ -1946,25 +1992,185 @@ function clearPhase() {
     streamWatchdogHandle = setInterval(checkStreamWatchdog, STREAM_WATCHDOG_TICK_MS);
   }
 
-  function checkStreamWatchdog() {
-    if (!streaming) { stopStreamWatchdog(); return; }
-    if (nowMs() - lastStreamActivityAt < STREAM_WATCHDOG_MS) return;
+  // ---------- T-0623：流态单一真源 ----------
+  //   isRunning = streaming（我在流上） || serverBusy（服务端在跑）。
+  //   看门狗只负责"发现静默 + 去问服务端"，绝不单方面宣布本轮结束。
+  function isRunning() { return streaming || serverBusy; }
+
+  // 所有"运行中"外观的唯一出口：流态、服务端忙态、活动条、停止按钮都从 isRunning 派生。
+  function applyRunButtons() {
+    // 发送永不禁用：流式中再发进本地队列，服务端忙时再发走 202 排队/steer。
+    sendBtn.disabled = false;
+    // 停止只要还在跑就可用（含"流断了但服务端还在跑"）；文案区分谁在跑。
+    stopBtn.disabled = !isRunning();
+    stopBtn.textContent = streaming ? "停止" : (serverBusy ? "停止任务" : "停止");
+    if (interruptBtn) interruptBtn.hidden = !streaming;
+    if (runningBarEl) runningBarEl.hidden = !isRunning();
+  }
+
+  function setServerBusy(on, why) {
+    var next = !!on;
+    var changed = (next !== serverBusy);
+    serverBusy = next;
+    serverBusyWhy = next ? String(why || "") : "";
+    if (changed && !next) setTimeout(flushLocalQueue, 0);  // 服务端真闲了才放本地排队出去
+    applyRunButtons();
+  }
+
+  function queueSnapBusy(snap) {
+    if (!snap || typeof snap !== "object") return false;
+    return snap["忙"] === true || asNum(snap["深度"], 0) > 0;
+  }
+
+  // 直接问服务端"在跑吗"（/queue）。独立于排队轮询，供静默探测/断流判定复用。
+  function probeQueueSnapshot(id) {
+    if (!id) return Promise.resolve(null);
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/queue", { headers: apiHeaders() })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  // 辅助真源：/api/task/tools 里有没有 running/paused 的工具（POST，body 带 session_id）。
+  //   注意它只是辅助——"agent 在思考但没工具在跑"时它是空的，主信号仍是 /queue 忙。
+  function probeTaskTools(id) {
+    if (!id) return Promise.resolve(false);
+    return fetch("/api/task/tools", {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ session_id: id })
+    }).then(function (resp) {
+      return resp.ok ? resp.json() : null;
+    }).then(function (j) {
+      var list = (j && j["工具"] && typeof j["工具"].length === "number") ? j["工具"] : [];
+      for (var i = 0; i < list.length; i++) {
+        var st = String((list[i] && list[i]["状态"]) || "");
+        if (st === "running" || st === "paused") return true;
+      }
+      return false;
+    }).catch(function () { return false; });
+  }
+
+  function queueExecHint(snap) {
+    var 执行 = (snap && snap["执行"] && typeof snap["执行"] === "object") ? snap["执行"] : null;
+    if (!执行) return "";
+    var 片段 = [];
+    if (执行["阶段"]) 片段.push(String(执行["阶段"]));
+    var 步 = asNum(执行["步号"], 0);
+    if (步 > 0) 片段.push("第 " + Math.round(步) + " 步");
+    if (执行["工具"]) 片段.push(String(执行["工具"]));
+    var 心跳 = asNum(执行["心跳年龄秒"], -1);
+    if (心跳 >= 0) 片段.push("最近活动 " + Math.round(心跳) + "s 前");
+    return 片段.length ? ("（服务端" + 片段.join(" · ") + "）") : "";
+  }
+
+  function updateSilentWarn(hint) {
+    if (!silentWarnEl) return;
+    var base = "已经 " + Math.round(STREAM_WATCHDOG_MS / 1000) +
+      " 秒没有收到新输出，但任务可能仍在服务端执行；已保留「停止」入口，正在确认进度…";
+    silentWarnEl.textContent = base + (hint || "");
+  }
+
+  // 静默探测：连续 SILENCE_IDLE_PROBES 拍拿到"服务端也空闲"才允许收口本轮。
+  function probeSilenceOnce() {
+    if (!streaming || silentProbeBusy) return;
+    var id = sessionId;
+    // 没有会话 id 就无从核实"服务端空闲"——按红线不许收口，只保留黄提示等人工。
+    if (!id) return;
+    silentProbeBusy = true;
+    probeQueueSnapshot(id).then(function (snap) {
+      silentProbeBusy = false;
+      if (!streaming) return;
+      if (queueSnapBusy(snap)) {
+        silentIdleStreak = 0;
+        setServerBusy(true, "queue");
+        if (snap) renderQueueBar(snap);
+        updateSilentWarn(queueExecHint(snap));
+        return;
+      }
+      return probeTaskTools(id).then(function (hasTool) {
+        if (!streaming) return;
+        if (hasTool) {
+          silentIdleStreak = 0;
+          setServerBusy(true, "tools");
+          updateSilentWarn("（有工具仍在运行）");
+          return;
+        }
+        silentIdleStreak += 1;
+        if (silentIdleStreak < SILENCE_IDLE_PROBES) return;
+        finalizeSilentTurn();
+      });
+    }).catch(function () {
+      silentProbeBusy = false;   // 探测失败不下结论，继续下一拍
+    });
+  }
+
+  // 唯一允许的"静默收口"：必须已拿到连续 3 拍服务端空闲证据。
+  function finalizeSilentTurn() {
     stopStreamWatchdog();
-    // 自愈四连：收口气泡 → 放开 streaming（内部 flush 本地队列）→ 状态标 → 提示
+    silentWarned = false;
+    silentIdleStreak = 0;
     endThinking();
     finalizeTurn();
     setStatus("down");
     setStreaming(false);
+    setServerBusy(false);
     addSystem("连接可能已断开（" + Math.round(STREAM_WATCHDOG_MS / 1000) +
-      " 秒没有收到任何数据），已结束本轮；排队消息将自动发出，可重发。", true);
+      " 秒没有收到新输出，且服务端连续 " + SILENCE_IDLE_PROBES + " 次确认空闲），已结束本轮；" +
+      "排队消息将自动发出，可重发。", true);
+    silentWarnEl = null;
   }
+
+  // 断流判定（T-0623）：连接断了不等于任务结束。先问 /queue（再看工具）：
+  //   忙 → 保留 isRunning（活动条/停止按钮），只提示"仍在服务端执行"，交给静默探测器续探；
+  //   真空闲 → 才允许本次收口（保留已接收内容）。
+  function handleStreamBreak() {
+    var id = sessionId;
+    return probeQueueSnapshot(id).then(function (snap) {
+      if (queueSnapBusy(snap)) {
+        setServerBusy(true, "queue");
+        if (snap) renderQueueBar(snap);
+        startQueuedPoll(id);
+        addWarn("连接中断，任务仍在服务端执行" + queueExecHint(snap) +
+          "；已保留活动条与「停止」入口，进度会继续更新。");
+        return null;
+      }
+      return probeTaskTools(id).then(function (hasTool) {
+        if (hasTool) {
+          setServerBusy(true, "tools");
+          addWarn("连接中断，任务仍在服务端执行（有工具仍在运行）；已保留「停止」入口，进度会继续更新。");
+          return null;
+        }
+        finalizeTurn();
+        setStatus("down");
+        addSystem("连接中断：已保留已接收的内容，请重试。", true);
+        return null;
+      });
+    });
+  }
+
+  function checkStreamSilence() {
+    if (!streaming) { stopStreamWatchdog(); return; }
+    if (nowMs() - lastStreamActivityAt < STREAM_WATCHDOG_MS) return;
+    // 第一次到阈值：只出黄色提示，不改任何流态（本轮继续算在跑）。
+    if (!silentWarned) {
+      silentWarned = true;
+      silentIdleStreak = 0;
+      var el = addWarn("已经 " + Math.round(STREAM_WATCHDOG_MS / 1000) +
+        " 秒没有收到新输出，但任务可能仍在服务端执行；已保留「停止」入口，正在确认进度…");
+      silentWarnEl = el || null;
+      applyRunButtons();
+    }
+    // 之后每拍都问服务端；busy 就续命，连续 3 拍空闲才收口。
+    probeSilenceOnce();
+  }
+
+  // 旧名保留（T-0454 的静态契约/钩子仍认这个名字），语义已改为"流静默探测"。
+  var checkStreamWatchdog = checkStreamSilence;
 
   function setStreaming(on) {
     streaming = on;
-    sendBtn.disabled = on;
-    stopBtn.disabled = !on;
-    if (interruptBtn) interruptBtn.hidden = !on;
-    if (runningBarEl) runningBarEl.hidden = !on;
+    if (!on) { silentWarned = false; silentIdleStreak = 0; silentWarnEl = null; }
+    applyRunButtons();
     if (currentBubble) currentBubble.classList.toggle("streaming", on);
     if (on) {
       // T-0407 需求四：流式开始即本地计时（统计帧到达后再校正为服务端耗时）
@@ -2055,11 +2261,14 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
 
   // ---------- SSE 流式解析 ----------
   //   T-0422：带上发起这一轮的 epoch；切会话后残留帧一律丢弃，不往新会话里追加文本。
+  //   T-0623：pendingStreamStatus 记录本轮事实（sawDone/truncated），供"断流先探服务端"用。
+  var pendingStreamStatus = null;
   function readStream(resp, epoch) {
     var reader = resp.body.getReader();
     var decoder = new TextDecoder();
     var buf = "";
     var finished = false;
+    var status = pendingStreamStatus || {};
 
     function handleFrame(frame) {
       if (!isTurnAlive(epoch)) { finished = true; return; }
@@ -2069,7 +2278,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
         if (!line || line.charAt(0) === ":") continue;   // 空行/注释行
         if (line.indexOf("data:") !== 0) continue;       // 只认 data: 行
         var payload = line.slice(5).trim();
-        if (payload === "[DONE]") { finished = true; return; }
+        if (payload === "[DONE]") { finished = true; status.sawDone = true; return; }
         try {
           var json = JSON.parse(payload);
           touchStream();   // T-0454：任何成功解析的帧都算流活动（看门狗喂狗）
@@ -2153,7 +2362,11 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     function pump() {
       return reader.read().then(function (res) {
         if (!isTurnAlive(epoch)) { finished = true; return; }   // T-0422：老轮次已作废，停止消费
-        if (res.done) return;
+        if (res.done) {
+          // T-0623：流到尽头却没见到 [DONE] = 截断（代理掐连接/服务端半死），先探服务端再决定收不收口。
+          if (!finished) status.truncated = true;
+          return;
+        }
         buf += decoder.decode(res.value, { stream: true }).replace(/\r\n/g, "\n");
         var idx;
         while ((idx = buf.indexOf("\n\n")) !== -1 && !finished && isTurnAlive(epoch)) {
@@ -2283,6 +2496,9 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
 
     var headers = { "Content-Type": "application/json" };
     var started = false; // 是否已进入流式阶段（区分"连不上"和"中途断开"）
+    // T-0623：这一轮流内发生了什么——[DONE] 是否见到、是否读到 res.done 却没 [DONE]。
+    //   后者是"连接半死"的硬证据：先探 /queue，忙就保留本轮，空闲才收口。
+    var streamStatus = { sawDone: false, truncated: false };
     // T-0422：记下本轮世代号；切会话会让 turnEpoch 自增，之后的回调都先比对它。
     var myEpoch = turnEpoch;
     controller = new AbortController();
@@ -2314,20 +2530,23 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
           addSystem("服务端已排队（第 " + Math.round(位置) + " 位）：当前会话正在跑，本条结束后自动执行，" +
             "进度见输入框上方的活动条。");
           startQueuedPoll(qsid);
+          setServerBusy(true, "queue");   // T-0623：202 = 服务端在跑，停止按钮立刻可用
           return null;
         });
       }
+      pendingStreamStatus = streamStatus;   // T-0623：本轮事实随 readStream 传递（保持既有调用签名）
       return readStream(resp, myEpoch);
     }).then(function () {
-      if (started && serialAlive()) finalizeTurn();
+      if (!started || !serialAlive()) return null;
+      // T-0623：读到流结束却没见 [DONE] → 先问服务端；忙则本轮不算结束（交给静默探测器续探）。
+      if (streamStatus.truncated) return handleStreamBreak();
+      finalizeTurn();
     }).catch(function (err) {
       if (!serialAlive()) return;   // T-0490/T-0422：切会话或被新轮接管后，老请求失败不落到新会话
       if (err && err.name === "AbortError") {
         finalizeTurn();               // 用户主动停止：保留已渲染内容
       } else if (started) {
-        finalizeTurn();               // 流中途断开：保留已接收内容
-        setStatus("down");
-        addSystem("连接中断：已保留已接收的内容，请重试。", true);
+        return handleStreamBreak();   // T-0623：中途断开不再直接收口，先看服务端还在不在跑
       } else {
         setStatus("down");
         rollbackTurn(isCommand ? "" : text); // 命令失败不把 "/compact" 塞回输入框
@@ -2341,6 +2560,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       setStreaming(false);
       controller = null;
       pendingEndReason = "";
+      pendingStreamStatus = null;
     });
   }
 
@@ -2375,10 +2595,27 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   // ---------- 停止 ----------
+  // T-0623：停止 = 掐流 + 让服务端停。两条都幂等，宁可多发一次：
+  //   流断了但服务端还在跑时，用户点"停止任务"也必须真的能停。
   function stopStreaming() {
-    if (controller) controller.abort();
-    // 同步告诉服务端停止任务：杀掉正在跑的子进程（测试等），而不只是关 UI 流
-    if (sessionId) taskControl("stop");
+    var hadStream = !!controller;
+    if (controller) { try { controller.abort(); } catch (e) { /* 已结束 */ } }
+    if (!sessionId) { setServerBusy(false); return; }
+    var id = sessionId;
+    taskControl("stop").then(function () {
+      return probeQueueSnapshot(id);
+    }).then(function (snap) {
+      if (!snap || id !== sessionId) return;
+      if (queueSnapBusy(snap)) {
+        // 服务端还在收尾：保留 isRunning，并让活动条继续跟到真空闲
+        setServerBusy(true, "queue");
+        renderQueueBar(snap);
+        startQueuedPoll(id);
+      } else {
+        setServerBusy(false);
+      }
+    }).catch(function () { /* 网络失败：保留现状，用户可再点一次 */ });
+    if (!hadStream) { setStatus("down"); applyRunButtons(); }
   }
 
   // ---------- 运行中任务控制（暂停/继续/停止/插入/工具控制）----------
@@ -2808,6 +3045,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
 loadModels("");
   // T-0581：初始态 —— 段① 显「就绪」，段②③ 先吃占位 —（等第一帧统计帧回填；不许隐藏整段）
   initStatDialog();
+  applyRunButtons();   // T-0623：按钮/活动条初态一律由 isRunning 派生（不再各写一遍）
   renderPhase();
   renderStatusbar(null);
   addSystem("输入内容后发送，agent 会逐字流式回复；工具调用可在右侧「工具」面板查看时间线。");
@@ -2830,6 +3068,13 @@ loadModels("");
   if (window.__LH_TEST__) {
 window.__lhTest = {
       checkStreamWatchdog: checkStreamWatchdog,
+      checkStreamSilence: checkStreamSilence,
+      // T-0623：流态单一真源——行为测试需要直接推进"服务端忙"与静默探测
+      isRunning: isRunning,
+      setServerBusy: setServerBusy,
+      applyRunButtons: applyRunButtons,
+      probeSilenceOnce: probeSilenceOnce,
+      probeTaskTools: probeTaskTools,
       touchStream: touchStream,
       setStreaming: setStreaming,
       // T-0571：状态栏渲染入口（行为/布局探针用：直接喂统计帧，不必真起服务端）
@@ -2853,7 +3098,11 @@ window.__lhTest = {
       selectSession: selectSession,
       nowMs: nowMs,
       state: function () {
-        return { streaming: streaming, queue: localQueue.length, sessionId: sessionId };
+        return { streaming: streaming, queue: localQueue.length, sessionId: sessionId,
+          serverBusy: serverBusy, running: isRunning(), busyWhy: serverBusyWhy,
+          silentWarned: silentWarned, idleStreak: silentIdleStreak,
+          stopDisabled: stopBtn.disabled, stopText: stopBtn.textContent,
+          sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null };
       },
       setNowSource: function (fn) {
         // 测试注入假时钟：替换 nowMs 的实现（看门狗按注入时钟判定静默时长）
