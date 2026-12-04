@@ -27,6 +27,8 @@ import urllib.request
 
 import pytest
 
+from tests.webui_harness import run_case
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, '运行.py')
 SERVER_SCRIPT = os.path.join(ROOT, 'examples', '运行Web服务器.light')
@@ -384,90 +386,38 @@ def test_超时回执与后端驱动(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 前端行为：node + 手写 DOM 桩，跑真实 messages.js + app.js
+# 前端行为：node + 共用 DOM 桩（webui_harness），跑真实 messages.js + app.js
 # ---------------------------------------------------------------------------
-_HARNESS = r'''/* T-0490 前端行为 harness：手写 DOM 桩，跑真实文件。 */
-'use strict';
-const fs = require('fs');
-const path = require('path');
-const appPath = process.argv[2];
-const caseName = process.argv[3];
 
-// ---------- DOM 桩 ----------
-function classList() {
-  const s = new Set();
-  return { add(c){s.add(c);}, remove(c){s.delete(c);}, toggle(c,f){f?s.add(c):s.delete(c);}, contains(c){return s.has(c);} };
+_CASES_JS = r'''
+function sysRows() {
+  return document.getElementById('messages').children.filter(c => String(c.className).indexOf('sys') >= 0);
 }
-function makeEl(tag) {
-  const h = {}, children = [];
-  const el = {
-    tagName:(tag||'div').toUpperCase(), children, style:{}, dataset:{}, attrs:{},
-    textContent:'', innerHTML:'', value:'', hidden:false, disabled:false, className:'',
-    classList:classList(), handlers:h,
-    appendChild(c){children.push(c);return c;}, removeChild(c){const i=children.indexOf(c);if(i>=0)children.splice(i,1);return c;},
-    insertBefore(c){children.push(c);return c;}, remove(){}, addEventListener(t,f){(h[t]=h[t]||[]).push(f);},
-    removeEventListener(){}, click(){(h.click||[]).forEach(f=>f({target:el,stopPropagation(){},preventDefault(){}}));},
-    focus(){}, select(){}, setAttribute(k,v){el.attrs[k]=v;}, getAttribute(k){return el.attrs[k]!==undefined?el.attrs[k]:null;},
-    closest(){return null;},
-    querySelector(sel){const cls=String(sel||'').replace(/^\./,'');const st=this.children.slice();while(st.length){const c=st.pop();if(cls&&String(c.className).indexOf(cls)>=0)return c;for(const x of (c.children||[]))st.push(x);}return null;},
-    querySelectorAll(){return [];}, contains(){return false;},
-    scrollIntoView(){}, removeAttribute(){}
-  };
-  return el;
+function allText() { return sysRows().map(r => String(r.textContent)).join('\n'); }
+function findBtn(row, cls) {
+  const st = [row];
+  while (st.length) {
+    const c = st.pop();
+    for (const x of c.children) {
+      if (String(x.className).indexOf(cls) >= 0) return x;
+      st.push(x);
+    }
+  }
+  return null;
 }
-const cache = new Map();
-global.document = {
-  getElementById(id){if(!cache.has(id))cache.set(id,makeEl('div'));return cache.get(id);},
-  createElement(t){return makeEl(t);}, createTextNode(t){return {textContent:String(t)};},
-  addEventListener(){}, removeEventListener(){}, body:makeEl('body'), documentElement:makeEl('html'),
-  querySelector(){return null;}, querySelectorAll(){return [];}
-};
-Object.defineProperty(global,'navigator',{value:{userAgent:'t0490-stub'},configurable:true,writable:true});
-Object.defineProperty(global,'location',{value:{search:'',protocol:'http:',host:'localhost:0',pathname:'/'},configurable:true,writable:true});
-global.localStorage={_m:{},getItem(k){return this._m[k]!==undefined?this._m[k]:null;},setItem(k,v){this._m[k]=String(v);},removeItem(k){delete this._m[k];}};
-global.window=global; global.confirm=()=>true; global.alert=()=>{};
-global.requestAnimationFrame=fn=>setTimeout(fn,0);
-global.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
 
-let fetchImpl=()=>new Promise(()=>{});
-global.__lhSetFetcher=fn=>{fetchImpl=fn;};
-global.fetch=(u,o)=>fetchImpl(u,o);
-global.__lhRequests=[];
-
-function sse(obj){return 'data: '+JSON.stringify(obj)+'\n\n';}
-function makeStream(){
-  const q=[], enc=new TextEncoder(); let pending=null;
-  const deliver=()=>{if(!pending||!q.length)return;const r=pending;pending=null;r(q.shift());};
-  return {
-    push(s){q.push({done:false,value:enc.encode(s)});deliver();},
-    end(){q.push({done:true});deliver();},
-    body:{getReader(){return {read(){if(q.length)return Promise.resolve(q.shift());return new Promise(r=>{pending=r;});}};}}
-  };
-}
-global.__lhMakeStream=makeStream; global.__lhSse=sse; global.__lhDONE='data: [DONE]\n\n';
-
-global.__LH_TEST__=true;
-eval(fs.readFileSync(path.join(path.dirname(appPath),'messages.js'),'utf-8'));
-eval(fs.readFileSync(appPath,'utf-8'));
-const T=global.__lhTest;
-if(!T){console.error('缺少 __lhTest 钩子');process.exit(1);}
-function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
-function sysRows(){return document.getElementById('messages').children.filter(c=>String(c.className).indexOf('sys')>=0);}
-function allText(){return sysRows().map(r=>String(r.textContent)).join('\n');}
-function findBtn(row,cls){const st=[row];while(st.length){const c=st.pop();for(const x of c.children){if(String(x.className).indexOf(cls)>=0)return x;st.push(x);}}return null;}
-
-const CASES={
+const CASES = {
   // 判据 1：202 后轮询 /queue → 消息数变化 → 自动刷新当前会话视图
-  async queuedPollRefreshesView(){
+  async queuedPollRefreshesView() {
     // 先选一个会话（fetch 会话详情返回空历史）
-    global.__lhSetFetcher((u,o)=>{
-      if(String(u).indexOf('/api/sessions/t0490')===0 && String(u).indexOf('/queue')<0){
+    global.__lhSetFetcher((u, o) => {
+      if (String(u).indexOf('/api/sessions/t0490') === 0 && String(u).indexOf('/queue') < 0) {
         const body = global.__lhDetailCount++ > 0
           ? [{角色:'user',内容:'继续'},{角色:'assistant',内容:'继续轮输出 T0490'}]
           : [];
         return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({消息:body})});
       }
-      if(String(u).indexOf('/queue')>=0){
+      if (String(u).indexOf('/queue') >= 0) {
         return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({深度:0,消息数:global.__lhDetailCount>0?2:0,忙:false})});
       }
       return new Promise(()=>{});
@@ -491,18 +441,18 @@ const CASES={
   },
 
   // 判据 3：max-steps 统计帧后点「继续」→ 直接发新请求，不进本地队列；老 finally 不关新流
-  async maxStepsContinueDirect(){
+  async maxStepsContinueDirect() {
     let streams=[];
     global.__lhSetFetcher((u,o)=>{
       const body=o&&o.body?JSON.parse(o.body):{};
       global.__lhRequests.push(body);
-      const st=makeStream(); streams.push(st);
+      const st=global.__lhMakeStream(); streams.push(st);
       return Promise.resolve({ok:true,status:200,body:st.body});
     });
     const p=T.sendMessage('第一轮');
     await sleep(20);
     const st=streams[0];
-    st.push(sse({'种类':'统计','结束原因':'max-steps','步数上限':96}));
+    st.push(global.__lhSse({'种类':'统计','结束原因':'max-steps','步数上限':96}));
     await sleep(20);
     // 找到「继续」按钮并点击（流还没 [DONE]，服务端已空闲）
     let btn=null;
@@ -524,7 +474,7 @@ const CASES={
   },
 
   // 判据 1（真链路）：sendMessage 收到 HTTP 202 → 自动轮询并刷新当前会话
-  async queued202Direct(){
+  async queued202Direct() {
     global.__lhDetailCount=0;
     let detailCalls=0, queueCalls=0;
     global.__lhSetFetcher((u,o)=>{
@@ -547,12 +497,12 @@ const CASES={
       const url=String(u);
       if(url.indexOf('/api/sessions/')===0) return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({消息:[]})});
       global.__lhRequests.push(o&&o.body?JSON.parse(o.body):{});
-      if(!firstStream){firstStream=makeStream();return Promise.resolve({ok:true,status:200,body:firstStream.body});}
+      if(!firstStream){firstStream=global.__lhMakeStream();return Promise.resolve({ok:true,status:200,body:firstStream.body});}
       return Promise.resolve({ok:true,status:202,json:()=>Promise.resolve({状态:'排队',位置:1,会话:'t0490-direct'})});
     });
     const first=T.sendMessage('建会话');
     await sleep(20);
-    firstStream.push(sse({'种类':'会话','session_id':'t0490-direct'}));
+    firstStream.push(global.__lhSse({'种类':'会话','session_id':'t0490-direct'}));
     firstStream.push(global.__lhDONE); firstStream.end();
     await first;
     // 现在真正发「继续」→ 202
@@ -579,18 +529,18 @@ const CASES={
   },
 
   // 判据 4：切换到空会话 → 明确提示，不是空白
-  async emptySessionHint(){
+  async emptySessionHint() {
     global.__lhSetFetcher((u,o)=>Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({消息:[]})}));
     // 先建一个会话（通过钩子 state 看 sessionId 变化）
     // 直接给 sessionId 赋值不可行，走 sendMessage 首帧绑定
     let st;
     global.__lhSetFetcher((u,o)=>{
       if(String(u).indexOf('/api/sessions/')===0) return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({消息:[]})});
-      st=makeStream(); return Promise.resolve({ok:true,status:200,body:st.body});
+      st=global.__lhMakeStream(); return Promise.resolve({ok:true,status:200,body:st.body});
     });
     const p=T.sendMessage('hi');
     await sleep(20);
-    st.push(sse({'种类':'会话','session_id':'t0490-empty'}));
+    st.push(global.__lhSse({'种类':'会话','session_id':'t0490-empty'}));
     st.push(global.__lhDONE); st.end();
     await p;
     if(T.state().sessionId!=='t0490-empty') throw new Error('会话绑定失败: '+JSON.stringify(T.state()));
@@ -602,26 +552,11 @@ const CASES={
     if(allText().indexOf('该会话暂无历史消息')<0) throw new Error('空会话无提示: '+allText());
   }
 };
-
-(async function(){
-  const fn=CASES[caseName];
-  if(!fn){console.error('未知场景 '+caseName);process.exit(2);}
-  try { await fn(); console.log('CASE_OK '+caseName); process.exit(0); }
-  catch(e){ console.error('CASE_FAIL '+caseName+': '+(e&&e.message?e.message:e)); process.exit(1); }
-})();
 '''
 
 
 def _run_case(tmp_path, case, app_src=None):
-    src = app_src if app_src is not None else open(APP_JS, 'r', encoding='utf-8').read()
-    app_copy = tmp_path / 't0490_app.js'
-    app_copy.write_text(src, encoding='utf-8')
-    (tmp_path / 'messages.js').write_text(open(MESSAGES_JS, 'r', encoding='utf-8').read(), encoding='utf-8')
-    harness = tmp_path / 't0490_harness.js'
-    harness.write_text(_HARNESS, encoding='utf-8')
-    proc = subprocess.run(['node', str(harness), str(app_copy), case],
-                          capture_output=True, timeout=60)
-    return proc.returncode, proc.stdout.decode('utf-8', errors='replace'), proc.stderr.decode('utf-8', errors='replace')
+    return run_case(tmp_path, _CASES_JS, case, app_src=app_src, tag='t0490')
 
 
 def test_前端_202排队结果自动刷新(tmp_path):

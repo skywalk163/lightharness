@@ -5,7 +5,7 @@
   1. node --check webui/app.js、webui/messages.js 全绿；
   2. 静态契约：handleFrame 内存在 json.error 分支、消费 结束原因、setStreaming 挂看门狗
      （子串断言，反跑能变红）；
-  3. 行为测试（node + 手写最小 DOM 桩跑真实文件，pytest 起 node）：
+  3. 行为测试（node + 共用 DOM 桩跑真实文件，pytest 起 node）：
      a. 喂 {"error":{"message":"boom","type":"driver_error"}} → .sys.error 气泡含 boom；
         [{"error":{...}}] 数组形状同样覆盖；
      b. 喂 {"种类":"统计","结束原因":"max-steps","步数上限":96} → 提示含「步数上限」
@@ -15,14 +15,15 @@
   4. 反跑：把 json.error 分支禁掉，用例 3a 立红（src 原文件不动，shadow 注入无竞态）。
 
 实现说明（零依赖红线）：
-  - DOM/时钟/存储桩全部由本文件在运行时写入 tmp（`t0454_harness.js`），不引 jsdom；
+  - DOM 桩 / 假时钟 / fetch/SSE 桩统一由 tests/webui_harness.py 提供（T-0621 抽共用桩）；
   - 行为用例走**真链路**：stub fetch + ReadableStream 喂 SSE chunk → 真实
     sendMessage/readStream/handleFrame 消费 → 断言真实 messages.js 渲染出的气泡；
   - app.js 的测试钩子 window.__lhTest 仅在 window.__LH_TEST__ 为真时挂载（生产不挂）。
 """
 import os
 import subprocess
-import sys
+
+from tests.webui_harness import run_case
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBUI = os.path.join(ROOT, 'webui')
@@ -78,178 +79,17 @@ def test_静态契约():
 
 
 # ---------------------------------------------------------------------
-# 行为测试 harness（判据 3）：node + DOM 桩 + 真 fetch/readStream 链路
+# 行为测试场景（桩由 webui_harness 共用，此处只写场景脚本）
 # ---------------------------------------------------------------------
 
-_HARNESS_JS = r'''/* T-0454 行为测试 harness：手写最小 DOM 桩，跑真实 messages.js + app.js。 */
-'use strict';
-const fs = require('fs');
-const path = require('path');
-
-const appJsPath = process.argv[2];
-const caseName = process.argv[3];
-
-// ---------- 假时钟 ----------
-let __lhNow = 1000000;
-global.Date.now = function () { return __lhNow; };
-global.__lhAdvance = function (ms) { __lhNow += ms; };
-
-// ---------- DOM 桩 ----------
-function makeClassList(el) {
-  const set = new Set();
-  return {
-    add(c) { set.add(c); },
-    remove(c) { set.delete(c); },
-    toggle(c, force) {
-      if (force === undefined) { set.has(c) ? set.delete(c) : set.add(c); }
-      else if (force) set.add(c); else set.delete(c);
-    },
-    contains(c) { return set.has(c); },
-    _set: set
-  };
-}
-
-function makeEl(tag) {
-  const handlers = {};
-  const children = [];
-  const el = {
-    tagName: (tag || 'div').toUpperCase(),
-    children: children,
-    style: {},
-    dataset: {},
-    attrs: {},
-    textContent: '',
-    innerHTML: '',
-    value: '',
-    hidden: false,
-    disabled: false,
-    title: '',
-    type: '',
-    className: '',
-    classList: null,
-    handlers: handlers,
-    appendChild(c) { children.push(c); return c; },
-    removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
-    insertBefore(c) { children.push(c); return c; },
-    remove() {},
-    addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
-    removeEventListener() {},
-    click() { (handlers.click || []).forEach(fn => fn({ target: el, stopPropagation() {}, preventDefault() {} })); },
-    focus() {},
-    select() {},
-    setAttribute(k, v) { el.attrs[k] = v; },
-    getAttribute(k) { return el.attrs[k] !== undefined ? el.attrs[k] : null; },
-    closest() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    contains() { return false; },
-    scrollIntoView() {},
-    removeAttribute() {}
-  };
-  el.classList = makeClassList(el);
-  return el;
-}
-
-const elCache = new Map();
-global.document = {
-  getElementById(id) {
-    if (!elCache.has(id)) elCache.set(id, makeEl('div'));
-    return elCache.get(id);
-  },
-  createElement(tag) { return makeEl(tag); },
-  createTextNode(t) { return { textContent: String(t) }; },
-  addEventListener() {},
-  removeEventListener() {},
-  body: makeEl('body'),
-  documentElement: makeEl('html'),
-  querySelector() { return null; },
-  querySelectorAll() { return []; }
-};
-
-// node 21+ 的 global.navigator 是只读 getter，须用 defineProperty 注入
-Object.defineProperty(global, 'navigator', {
-  value: { userAgent: 't0454-stub' }, configurable: true, writable: true
-});
-Object.defineProperty(global, 'location', {
-  value: { search: '', protocol: 'http:', host: 'localhost:0', pathname: '/' },
-  configurable: true, writable: true
-});
-global.localStorage = {
-  _m: {},
-  getItem(k) { return this._m[k] !== undefined ? this._m[k] : null; },
-  setItem(k, v) { this._m[k] = String(v); },
-  removeItem(k) { delete this._m[k]; }
-};
-global.window = global;
-global.confirm = function () { return true; };
-global.alert = function () {};
-global.requestAnimationFrame = function (fn) { return setTimeout(fn, 0); };
-global.matchMedia = function () { return { matches: false, addEventListener() {}, removeEventListener() {} }; };
-
-// fetch 桩：默认永不 resolve（挂住加载期副作用）；测试用 __lhSetFetcher 注入场景。
-let fetchImpl = function () { return new Promise(function () {}); };
-global.__lhSetFetcher = function (fn) { fetchImpl = fn; };
-global.fetch = function (url, opts) { return fetchImpl(url, opts); };
-
-// ---------- SSE 假流 ----------
-// 语义对齐真实 ReadableStream：read() 在空队列时挂起，push/end 唤醒挂起的 read。
-function makeSseStream(chunks) {
-  const queue = chunks.slice();
-  const enc = new TextEncoder();
-  let pending = null;   // 挂起的 read 的 resolve
-  function tryDeliver() {
-    if (!pending || !queue.length) return;
-    const r = pending;
-    pending = null;
-    r(queue.shift());
-  }
-  return {
-    chunks: queue,
-    push(sse) { queue.push({ done: false, value: enc.encode(sse) }); tryDeliver(); },
-    end() { queue.push({ done: true }); tryDeliver(); },
-    body: {
-      getReader() {
-        return {
-          read() {
-            if (queue.length) return Promise.resolve(queue.shift());
-            return new Promise(function (resolve) { pending = resolve; });
-          }
-        };
-      }
-    }
-  };
-}
-
-function sseFrame(obj) {
-  return 'data: ' + JSON.stringify(obj) + '\n\n';
-}
-
-const DONE_CHUNK = 'data: [DONE]\n\n';
-global.__lhMakeSseStream = makeSseStream;
-global.__lhSseFrame = sseFrame;
-global.__lhDONE = DONE_CHUNK;
-
-global.__lhRequests = [];   // 记录 sendMessage 发出的每笔请求 body
-
-// ---------- 加载真实文件 ----------
-global.__LH_TEST__ = true;   // app.js 测试钩子开关（生产恒为 undefined）
-eval(fs.readFileSync(path.join(path.dirname(appJsPath), 'messages.js'), 'utf-8'));
-eval(fs.readFileSync(appJsPath, 'utf-8'));
-
-const T = global.__lhTest;
-if (!T) { console.error('app.js 未挂载 __lhTest 测试钩子'); process.exit(1); }
-
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
+_CASES_JS = r'''
 function sysRows() {
   const root = document.getElementById('messages');
   return root.children.filter(c => String(c.className).indexOf('sys') >= 0);
 }
-
 function errorRows() {
   return sysRows().filter(c => String(c.className).indexOf('error') >= 0);
 }
-
 function findButton(row, cls) {
   const stack = [row];
   while (stack.length) {
@@ -261,24 +101,21 @@ function findButton(row, cls) {
   }
   return null;
 }
-
 function allText() {
   return sysRows().map(r => String(r.textContent)).join('\n');
 }
-
 // 标准发送：fetcher 收到请求即返回（挂住的）SSE 流，测试用句柄控制后续帧
 function armSend() {
   let stream = null;
   global.__lhSetFetcher(function (url, opts) {
     const body = opts && opts.body ? JSON.parse(opts.body) : {};
     global.__lhRequests.push(body);
-    stream = makeSseStream([]);
+    stream = global.__lhMakeSseStream([]);
     return Promise.resolve({ ok: true, status: 200, body: stream.body });
   });
   return () => stream;
 }
 
-// ---------- 场景 ----------
 const CASES = {
   // 判据 3a：错误帧两种形状都要出可读错误气泡
   async errorFrame() {
@@ -286,14 +123,14 @@ const CASES = {
     const p = T.sendMessage('hi');
     await sleep(20);
     const st = getStream();
-    st.push(sseFrame({ error: { message: 'boom', type: 'driver_error' } }));
+    st.push(global.__lhSseFrame({ error: { message: 'boom', type: 'driver_error' } }));
     await sleep(20);
     const errs = errorRows();
     if (!errs.length || errs.map(r => String(r.textContent)).join('\n').indexOf('boom') < 0 ||
         errs.map(r => String(r.textContent)).join('\n').indexOf('驱动失败') < 0) {
       throw new Error('对象形错误帧未渲染 .sys.error 气泡（含 boom/驱动失败）: ' + allText());
     }
-    st.push(sseFrame([{ error: { message: 'boom2' } }]));
+    st.push(global.__lhSseFrame([{ error: { message: 'boom2' } }]));
     await sleep(20);
     const txt = allText();
     if (txt.indexOf('boom2') < 0) throw new Error('数组形错误帧未渲染: ' + txt);
@@ -309,7 +146,7 @@ const CASES = {
     const p = T.sendMessage('hi');
     await sleep(20);
     const st = getStream();
-    st.push(sseFrame({ '种类': '统计', '结束原因': 'max-steps', '步数上限': 96 }));
+    st.push(global.__lhSseFrame({ '种类': '统计', '结束原因': 'max-steps', '步数上限': 96 }));
     await sleep(20);
     const txt = allText();
     if (txt.indexOf('步数上限') < 0) throw new Error('统计帧未渲染结束原因提示: ' + txt);
@@ -367,7 +204,7 @@ const CASES = {
     const p = T.sendMessage('hi');
     await sleep(20);
     const st = getStream();
-    st.push(sseFrame({ '种类': '压缩', '上下文使用率': 55 }));
+    st.push(global.__lhSseFrame({ '种类': '压缩', '上下文使用率': 55 }));
     await sleep(20);
     const txt = allText();
     if (txt.indexOf('压缩') < 0) throw new Error('压缩提示未渲染: ' + txt);
@@ -379,33 +216,11 @@ const CASES = {
     if (T.state().streaming !== false) throw new Error('正常收尾后 streaming 应为 false');
   }
 };
-
-(async function () {
-  const fn = CASES[caseName];
-  if (!fn) { console.error('未知场景: ' + caseName); process.exit(2); }
-  try {
-    await fn();
-    console.log('CASE_OK ' + caseName);
-    process.exit(0);
-  } catch (e) {
-    console.error('CASE_FAIL ' + caseName + ': ' + (e && e.message ? e.message : e));
-    process.exit(1);
-  }
-})();
 '''
 
 
 def _run_case(tmp_path, case, app_src=None, tag='t0454'):
-    """写 harness + app.js（可变异）到 tmp，node 跑指定场景。"""
-    src = app_src if app_src is not None else open(APP_JS, 'r', encoding='utf-8').read()
-    app_copy = tmp_path / ('%s_%s_app.js' % (tag, case))
-    app_copy.write_text(src, encoding='utf-8')
-    # messages.js 原样复制到同目录并固定命名（harness 从 app.js 同目录按名加载）
-    (tmp_path / 'messages.js').write_text(
-        open(MESSAGES_JS, 'r', encoding='utf-8').read(), encoding='utf-8')
-    harness = tmp_path / ('%s_%s_harness.js' % (tag, case))
-    harness.write_text(_HARNESS_JS, encoding='utf-8')
-    return _run_node([str(harness), str(app_copy), case])
+    return run_case(tmp_path, _CASES_JS, case, app_src=app_src, tag=tag)
 
 
 def _assert_case_ok(rc, out, err, case):
