@@ -250,6 +250,10 @@
   var currentAssistantIndex = -1; // history 中当前助手条目下标
   var currentBubble = null;       // 当前渲染中的助手消息行 DOM（一轮可能有多个）
   var userBubble = null;          // 本轮用户消息行 DOM
+  // T-0624：DOM 里已经反映的服务端记录条数 / 已渲染过的消息 id
+  //   刷新时只把 list[renderedCount:] 追加到末尾，绝不整段清屏重放（那会抹掉流中的 user 气泡）
+  var renderedCount = 0;
+  var renderedIds = {};
   var attachments = [];           // 第6轮 D：待发送附件 [{name, type, dataUrl}]
   var pendingCwdValue = "";       // T-0396：本轮请求携带的会话目录（400 时据此标红 chip）
 
@@ -1570,6 +1574,15 @@
     return String(text == null ? "" : text).replace(QUEUE_MARK_RE, "");
   }
 
+  // T-0624：与服务端 生成用户消息id 同格式 "u-<毫秒>-<4位>"。
+  //   前端先分配 → 服务端受理即按此 id 落库 → 刷新/重连按 id 认回同一条（幂等，不重复写）。
+  function newUserMsgId() {
+    var ms = Date.now();
+    var tail = String(Math.floor(Math.random() * 10000));
+    while (tail.length < 4) tail = "0" + tail;
+    return "u-" + ms + "-" + tail;
+  }
+
   function parseJsonLoose(v) {
     if (v && typeof v === "object") return v;
     try { return JSON.parse(String(v || "")); } catch (e) { return {}; }
@@ -1587,44 +1600,82 @@
     return false;
   }
 
+  // 记录里的消息 id（T-0624：消息层对齐键；老数据没有 id → 空串）
+  function recordMsgId(m) {
+    return String((m && (m.id || m.消息id)) || "");
+  }
+
+  // 单条记录的渲染（renderSessionHistory 与「流中增量追加」共用同一批 Messages API）
+  function appendRecord(m, i) {
+    if (!m || typeof m !== "object") return null;
+    var role = recordRole(m);
+    var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
+    var row = null;
+    if (role === "system") {
+      addSystem(String(content));
+    } else if (role === "user") {
+      row = Messages.addUser(stripQueueMark(content));
+    } else if (role === "assistant") {
+      row = Messages.beginAssistant();
+      Messages.setAssistant(row, String(content));
+      Messages.endAssistant(row);
+      row.classList.add("static");
+    } else if (role === "tool-call") {
+      var payload = parseJsonLoose(content);
+      Messages.addToolCard({
+        种类: "工具调用", 工具名: payload["工具名"] || "", 参数: payload["参数"] || "",
+        调用id: payload["调用id"] || "", 轮次: payload["轮次"] || 0, 序号: i
+      });
+    } else if (role === "tool-result") {
+      var rp = parseJsonLoose(content);
+      var data = { 种类: "工具结果", 工具名: rp["工具名"] || "", 结果: rp["结果"] || "",
+        错误: rp["错误"] || "", 是否错误: rp["是否错误"] === true,
+        调用id: rp["调用id"] || "", 序号: i };
+      if (data["调用id"]) Messages.applyToolResult(data);
+      else if (rp["结果"]) addSystem("[工具结果" + (data["工具名"] ? " " + data["工具名"] : "") + "] " +
+        String(rp["结果"]).slice(0, 300));
+    }
+    if (row && row.dataset) {
+      var mid = recordMsgId(m);
+      if (mid) { row.dataset.msgId = mid; renderedIds[mid] = true; }
+    }
+    return row;
+  }
+
+  // T-0624：全量重放以「前 N 条」为准 —— DOM 条数 == 服务端记录条数，刷新才有可比的基线
+  function noteRenderedCount(list) {
+    renderedCount = (list || []).length;
+    renderedIds = {};
+    for (var k = 0; k < (list || []).length; k++) {
+      var mid = recordMsgId(list[k]);
+      if (mid) renderedIds[mid] = true;
+    }
+  }
+
   // 不含 system 记录时走 Messages.renderHistory 原路（既有行为一字不改）；
   //   含系统回执时按记录顺序逐条回放，user/assistant/tool-* 仍交给 Messages 的同一批 API。
   function renderSessionHistory(list) {
     if (!hasSystemRecord(list)) {
       Messages.renderHistory(list);
+      noteRenderedCount(list);
       return;
     }
     Messages.clear();
     for (var i = 0; i < list.length; i++) {
-      var m = list[i];
-      if (!m || typeof m !== "object") continue;
-      var role = recordRole(m);
-      var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
-      if (role === "system") {
-        addSystem(String(content));
-      } else if (role === "user") {
-        Messages.addUser(stripQueueMark(content));
-      } else if (role === "assistant") {
-        var row = Messages.beginAssistant();
-        Messages.setAssistant(row, String(content));
-        Messages.endAssistant(row);
-        row.classList.add("static");
-      } else if (role === "tool-call") {
-        var payload = parseJsonLoose(content);
-        Messages.addToolCard({
-          种类: "工具调用", 工具名: payload["工具名"] || "", 参数: payload["参数"] || "",
-          调用id: payload["调用id"] || "", 轮次: payload["轮次"] || 0, 序号: i
-        });
-      } else if (role === "tool-result") {
-        var rp = parseJsonLoose(content);
-        var data = { 种类: "工具结果", 工具名: rp["工具名"] || "", 结果: rp["结果"] || "",
-          错误: rp["错误"] || "", 是否错误: rp["是否错误"] === true,
-          调用id: rp["调用id"] || "", 序号: i };
-        if (data["调用id"]) Messages.applyToolResult(data);
-        else if (rp["结果"]) addSystem("[工具结果" + (data["工具名"] ? " " + data["工具名"] : "") + "] " +
-          String(rp["结果"]).slice(0, 300));
-      }
+      appendRecord(list[i], i);
     }
+    noteRenderedCount(list);
+  }
+
+  // T-0624：把服务端多出来的尾部记录**追加**到 DOM 末尾（不清屏、不重放已有条目）
+  function appendSessionTail(list, from) {
+    for (var i = Math.max(0, from); i < (list || []).length; i++) {
+      var m = list[i];
+      var mid = recordMsgId(m);
+      if (mid && renderedIds[mid]) continue;   // 同 id 已在 DOM 里 → 跳过（去重）
+      appendRecord(m, i);
+    }
+    noteRenderedCount(list);
   }
 
   // 发给 API 的对话历史：tool-* 与 system 都不算对话（system 会把排队回执变成助手正文）。
@@ -1654,8 +1705,16 @@
         // 二次确认：异步期间用户又切了会话，绝不能把 A 的历史刷到 B 上
         if (id !== sessionId) return false;
         var list = (data && data["消息"]) || [];
-        renderSessionHistory(list);
-        history = buildApiHistory(list);
+        // T-0624：流中**只追加尾部**，不清屏 —— 服务端此时可能还没有本轮 user 消息
+        //   （旧行为整段重放会把刚发出去的 user 气泡抹掉，用户以为消息丢了）。
+        //   非流式（本轮流已收尾）才做一次全量对齐，防止内容漂移。
+        if (streaming) {
+          if (list.length > renderedCount) appendSessionTail(list, renderedCount);
+          // 流中不覆盖 history：本地这一轮才是权威（服务端 assistant 还没写完）
+        } else {
+          renderSessionHistory(list);
+          history = buildApiHistory(list);
+        }
         if (!quiet) addSystem("已刷新排队轮次结果（" + list.length + " 条消息）。");
         return list.length > 0;
       })
@@ -2357,7 +2416,12 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     endThinking();
     history.length = turnStartIndex;
     if (currentBubble) { currentBubble.remove(); currentBubble = null; }
-    if (userBubble) { userBubble.remove(); userBubble = null; }
+    if (userBubble) {
+      userBubble.remove();
+      userBubble = null;
+      // T-0624：气泡撤了 → 基线同步减一（服务端那条也没落成 / 已被回滚）
+      if (renderedCount > 0) renderedCount -= 1;
+    }
     if (text) { inputEl.value = text; inputEl.focus(); autoResize(); updateCharCount(); }
   }
 
@@ -2503,6 +2567,16 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
             handleToolResult(json);
             continue;
           }
+          // T-0625：插话结局帧（已生效 / 未生效）——把气泡徽标改到终态。
+          //   服务端在「下一步取用」与「轮末未消费」两处各推一帧，前端据此收口，
+          //   绝不留「已插入…」之后就什么都没有的悬空态。
+          if (json && json.种类 === "插话") {
+            var steerId = json.id || json["消息id"] || "";
+            var steerState = json["状态"] || "";
+            if (steerState === "未生效") Messages.markSteerFailed(steerId, json["文本"] || "");
+            else if (steerState === "已生效") Messages.markSteerApplied(steerId);
+            continue;
+          }
           // 子任务状态帧（暂停/继续/停止）：更新工具卡片右侧控制条
           if (json && json.种类 === "工具状态") {
             if (window.ToolCard && window.ToolCard.applyToolState) {
@@ -2621,9 +2695,15 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     function serialAlive() { return mySerial === sendSerial && isTurnAlive(myEpoch); }
 
     // 追加本轮 UI 与历史（必须在组装消息体之前，否则 msgs 缺本轮用户消息）
+    // T-0624：消息 id 在前端就分配好，并随请求上送 → 服务端按 id 幂等落库
+    var userMsgId = newUserMsgId();
     turnStartIndex = history.length;
-    history.push({ role: "user", content: text });
+    history.push({ role: "user", content: text, id: userMsgId });
     userBubble = Messages.addUser(text);
+    if (userBubble && userBubble.dataset) userBubble.dataset.msgId = userMsgId;
+    // 乐观气泡 = 服务端将有的那一条记录：基线 +1，刷新时才不会把这条当成「多余」抹掉
+    renderedCount += 1;
+    renderedIds[userMsgId] = true;
     currentBubble = null; // 首个文本增量到达时再创建助手行
     if (!isCommand) {
       inputEl.value = "";
@@ -2645,6 +2725,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     }
     // 模型：空 = 跟随全局（不塞 model 字段，服务端按 .env/会话记录解析）
     var body = { messages: msgs, stream: true };
+    body["用户消息id"] = userMsgId;   // T-0624：受理即按此 id 落库（服务端仅采用 u- 前缀格式）
     if (currentModel) body.model = currentModel;
     if (sessionId) body.session_id = sessionId;       // 会话延续
     if (modeSelectEl && modeSelectEl.value) body.preset = currentCombo(); // T-0441：代理+方法 // 第5步：Agent 模式
@@ -2818,18 +2899,51 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   // 插入：把输入框里的新 prompt 送进正在运行的任务的下一步之前（steer）
+  //
+  // T-0625：不再只 addSystem 一行灰字（用户反馈「丢信息了」）。现在的时序是：
+  //   1) 先渲染插话气泡（正文立刻可见，徽标「已插话 · 等待下一步」）；
+  //   2) 再发 POST /api/task/steer（带前端生成的 u-… id，服务端按同一 id 幂等落库）；
+  //   3) 结局三选一，绝不留悬空：
+  //        · 接口回 生效=true            → 徽标保持「等待下一步」（步内生效后由帧/刷新改「已生效」）
+  //        · 接口回 生效=false（未生效）  → 徽标变红「未生效，请重发」
+  //        · 请求本身失败                → 徽标变红 + 红字说明（气泡仍留着，内容没丢）
   function steerIntoRunning() {
     var text = inputEl.value.trim();
     if (!text) { addSystem("请先输入要插入的内容。", true); return; }
-    taskControl("steer", { text: text }).then(function (j) {
-      if (j.ok) {
-        addSystem("已插入到正在运行的任务（位置 " + (j["位置"] || 1) + "）：将在下一步之前生效。");
-        inputEl.value = "";
-        autoResize();
-        updateCharCount();
+    var msgId = newUserMsgId();
+    Messages.addSteer(text, "pending", msgId);
+    inputEl.value = "";
+    autoResize();
+    updateCharCount();
+    taskControl("steer", { text: text, id: msgId }).then(function (j) {
+      if (!j || j.ok !== true) {
+        Messages.markSteerFailed(msgId, text);
+        addSystem("插话未受理：" + ((j && j["理由"]) || "会话不在运行中") + "（内容已留在上方的插话气泡里，可点「重发这条插话」）", true);
+        return;
       }
+      if (j["生效"] === false) {
+        Messages.markSteerFailed(msgId, text);
+        addSystem("插话未生效（本轮已结束）：内容已保留，可点「重发这条插话」作为新一轮发出。", true);
+        return;
+      }
+      // 已受理：徽标停在「等待下一步」，由 插话 帧或刷新到同 id 的 user 记录改「已生效」。
+    }).catch(function () {
+      Messages.markSteerFailed(msgId, text);
+      addSystem("插话请求失败（网络错误）：内容已留在上方的插话气泡里，可点「重发这条插话」。", true);
     });
   }
+
+  // T-0625：未生效插话的一键重发——回填输入框并立刻作为新一轮发出。
+  //   走的就是普通发送通道（不另造第二条路），所以重发的那条会正常落库/排队。
+  function retrySteer(text) {
+    var t = String(text == null ? "" : text);
+    if (!t.trim()) return;
+    inputEl.value = t;
+    autoResize();
+    updateCharCount();
+    sendMessage();
+  }
+  window.__retrySteer = retrySteer;
 
   // 工具卡片右侧 暂停/继续/停止：直接作用于该子任务的进程树
   function controlTool(action, callId, cardEl) {
@@ -2999,10 +3113,14 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     autoResize();
     updateCharCount();
   });
+  // T-0625（对标 dsh）：运行中 Enter = 插话（steer），Shift+Enter 换行。
+  //   空闲时 Enter 仍是普通发送（原行为不变）；流式/服务端忙时不再静默塞进本地队列，
+  //   而是走「插入到下一步」，并且先出气泡再有结局（不丢信息）。
   inputEl.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      sendMessage();
+      if (isRunning() && inputEl.value.trim()) steerIntoRunning();
+      else sendMessage();
     }
   });
   sendBtn.addEventListener("click", sendMessage);
@@ -3263,6 +3381,9 @@ window.__lhTest = {
       renderContextUsage: renderContextUsage,
       sendMessage: sendMessage,
       enqueueLocal: enqueueLocal,
+      // T-0625：插话气泡行为（node 桩直接驱动，不必等真实运行中任务）
+      steerIntoRunning: steerIntoRunning,
+      retrySteer: retrySteer,
       refreshCurrentSession: refreshCurrentSession,
       startQueuedPoll: startQueuedPoll,
       stopQueuedPoll: stopQueuedPoll,
@@ -3282,11 +3403,16 @@ window.__lhTest = {
       lastSeq: function () { return lastStreamSeq; },
       nowMs: nowMs,
       state: function () {
+        // 合入时人工黏合（T-0623 × T-0624）：两块都是测试观测面，字段取并集，
+        //   各自断言只读自己那段（T-0623 读 serverBusy/stopDisabled，T-0624 读 renderedCount）。
         return { streaming: streaming, queue: localQueue.length, sessionId: sessionId,
+          // T-0623：流态真源（服务端忙态/静默探测）
           serverBusy: serverBusy, running: isRunning(), busyWhy: serverBusyWhy,
           silentWarned: silentWarned, idleStreak: silentIdleStreak, lastSeq: lastStreamSeq,
           stopDisabled: stopBtn.disabled, stopText: stopBtn.textContent,
-          sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null };
+          sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null,
+          // T-0624：合并式刷新基线（已渲染条数，流中只追加不重放）
+          renderedCount: renderedCount };
       },
       setNowSource: function (fn) {
         // 测试注入假时钟：替换 nowMs 的实现（看门狗按注入时钟判定静默时长）
