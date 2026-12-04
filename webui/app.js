@@ -1829,6 +1829,9 @@
         //   基线 = 刚渲染的消息数，服务端比它多就说明期间落库了新东西
         stopQueuedPoll();
         startQueuedPoll(id, list.length);
+        // T-0626：服务端还在跑这一轮 → 带 since 重订阅，把正在输出的文本接上
+        //   （历史里只有已落库的轮次；本轮 assistant 文本只有服务端缓冲里有）。
+        maybeResumeStream(id);
         // T-0623：刷新/切会话后即使 /queue 这一拍还没回来，也先看工具表——
         //   服务端还在跑就必须马上把活动条/停止按钮点亮（"界面空白、以为跑完了"）。
         probeTaskTools(id).then(function (hasTool) {
@@ -2125,14 +2128,23 @@ function clearPhase() {
   //   真空闲 → 才允许本次收口（保留已接收内容）。
   function handleStreamBreak() {
     var id = sessionId;
+    var since = lastStreamSeq;
     return probeQueueSnapshot(id).then(function (snap) {
       if (queueSnapBusy(snap)) {
         setServerBusy(true, "queue");
         if (snap) renderQueueBar(snap);
-        startQueuedPoll(id);
-        addWarn("连接中断，任务仍在服务端执行" + queueExecHint(snap) +
-          "；已保留活动条与「停止」入口，进度会继续更新。");
-        return null;
+        // T-0626：不再只挂轮询等整段结果——带 since 重订阅，把正在输出的文本接上。
+        addWarn("连接中断，任务仍在服务端执行" + queueExecHint(snap) + "；正在尝试续流接上…");
+        return resumeStream(id, since, true).then(function (r) {
+          if (id !== sessionId) return null;
+          if (r === "ok" || r === "expired" || r === "gap" || r === "degraded") return null;
+          if (r === "busy") return null;   // 已有读者在跑（新消息刚接管），交给它收口
+          // 服务端不支持续流（老版本/无缓冲）：退回 T-0623 的轮询 + 常驻提示
+          startQueuedPoll(id);
+          setServerBusy(true, "queue");
+          addWarn("无法续流（服务端没有可接的流缓冲）；任务仍在服务端执行，进度会继续更新。");
+          return null;
+        });
       }
       return probeTaskTools(id).then(function (hasTool) {
         if (hasTool) {
@@ -2146,6 +2158,133 @@ function clearPhase() {
         return null;
       });
     });
+  }
+
+  // ---------- T-0626：断线续流（since 重订阅）----------
+  //   切走会话 / 刷新页面 / reader 异常后，浏览器这侧流没了，服务端按 T-0453 还在跑。
+  //   /queue 忙 → 带 ?since=<最后收到的 seq> 重订阅：服务端先重放缓冲里 seq>since 的帧，
+  //   再转实时——于是「正在逐字输出的那一轮」能接上，而不是等它跑完看整段历史。
+  //   红线：按 seq 幂等（readStream 里 id 行判重），已渲染的字符绝不追加第二遍。
+  var RESUME_BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
+  var RESUME_MAX_ATTEMPTS = 5;
+
+  function sleepMs(ms) {
+    return new Promise(function (res) { setTimeout(res, ms); });
+  }
+
+  // 返回："ok"（接上并收口）| "expired"（410）| "gap"（缺口）| "degraded"（5 次失败）
+  //       | "nostream"（服务端不支持续流）| false（已切走/被新轮接管）
+  function resumeStream(id, since, force) {
+    if (!id || id !== sessionId) return Promise.resolve(false);
+    // 当前只有一轮在跑时（自己的读者刚断在半路），force 允许接管；否则别抢同一条流
+    if (streaming && !force) return Promise.resolve("busy");
+    var mySerial = ++sendSerial;      // 接管本轮：老的 sendMessage 收尾不再关流
+    var myEpoch = turnEpoch;
+    function alive() { return mySerial === sendSerial && isTurnAlive(myEpoch); }
+    var status = {
+      sawDone: false, truncated: false, gap: false, expired: false, noStream: false,
+      resumed: true, lastSeq: (typeof since === "number" && since > 0) ? since : 0
+    };
+    pendingStreamStatus = status;
+    if (turnStartIndex < 0) turnStartIndex = history.length;
+    controller = new AbortController();
+    var attached = false;
+
+    function attempt(n) {
+      if (!alive()) return Promise.resolve(false);
+      status.truncated = false;
+      var url = "/api/sessions/" + encodeURIComponent(id) + "/stream?since=" + status.lastSeq;
+      return fetch(url, { headers: apiHeaders(), signal: controller.signal })
+        .then(function (resp) {
+          if (!alive()) return null;
+          if (resp.status === 410) { status.expired = true; return null; }
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          var ct = "";
+          try {
+            ct = (resp.headers && resp.headers.get) ? String(resp.headers.get("Content-Type") || "") : "";
+          } catch (e) { ct = ""; }
+          if (!resp.body || typeof resp.body.getReader !== "function" || ct.indexOf("event-stream") < 0) {
+            status.noStream = true;   // 老服务端/桩：没有续流能力，退回轮询
+            return null;
+          }
+          if (!attached) {
+            attached = true;
+            setStreaming(true);
+            setStatus("busy");
+            setServerBusy(true, "queue");
+            addSystem("已重新接上正在执行的任务，继续接收输出…");
+          }
+          return readStream(resp, myEpoch);
+        })
+        .then(function () {
+          if (!alive()) return false;
+          if (status.expired || status.gap || status.noStream) return false;
+          if (status.truncated) return null;          // 断在半路：退避重试
+          finalizeTurn();
+          return true;
+        })
+        .catch(function (err) {
+          if (!alive()) return false;
+          if (err && err.name === "AbortError") return false;   // 用户停止/切走
+          return null;
+        })
+        .then(function (res) {
+          if (!alive()) return false;
+          if (res === true) return true;
+          if (status.expired || status.gap || status.noStream) return false;
+          if (n + 1 >= RESUME_MAX_ATTEMPTS) return false;
+          var wait = RESUME_BACKOFF_MS[Math.min(n, RESUME_BACKOFF_MS.length - 1)];
+          return sleepMs(wait).then(function () { return alive() ? attempt(n + 1) : false; });
+        });
+    }
+
+    return attempt(0).then(function (ok) {
+      if (!alive()) return false;
+      if (status.expired) {
+        setStreaming(false);
+        controller = null;
+        addWarn("正在执行的输出已过期（服务端流缓冲已清理），已重新加载会话历史。");
+        return refreshCurrentSession(id, true).then(function () { return "expired"; });
+      }
+      if (status.gap) {
+        setStreaming(false);
+        controller = null;
+        addWarn("有片段丢失（断线期间输出太多，缓冲已挤出），已重新加载会话历史。");
+        return refreshCurrentSession(id, true).then(function () { return "gap"; });
+      }
+      if (ok) {
+        setStreaming(false);
+        controller = null;
+        return "ok";
+      }
+      if (status.noStream) {
+        setStreaming(false);
+        controller = null;
+        return "nostream";
+      }
+      // 5 次都没接上：降级为 /queue 轮询，但「任务仍在执行」必须常驻可见
+      setStreaming(false);
+      controller = null;
+      setServerBusy(true, "queue");
+      startQueuedPoll(id);
+      addWarn("续流 " + RESUME_MAX_ATTEMPTS + " 次都没接上；任务仍在服务端执行，" +
+        "已改为轮询进度（输出会在本轮结束后落库）。");
+      return "degraded";
+    }).finally(function () {
+      if (mySerial === sendSerial) pendingStreamStatus = null;
+    });
+  }
+
+  // 切回会话 / 刷新页面后：/queue 忙就按 since=0 重订阅（历史已整段重绘，缓冲只含当前轮）
+  function maybeResumeStream(id) {
+    if (!id || id !== sessionId || streaming) return Promise.resolve(false);
+    return probeQueueSnapshot(id).then(function (snap) {
+      if (id !== sessionId || streaming) return false;
+      if (!queueSnapBusy(snap)) return false;
+      setServerBusy(true, "queue");
+      if (snap) renderQueueBar(snap);
+      return resumeStream(id, 0);
+    }).catch(function () { return false; });
   }
 
   function checkStreamSilence() {
@@ -2263,25 +2402,54 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   //   T-0422：带上发起这一轮的 epoch；切会话后残留帧一律丢弃，不往新会话里追加文本。
   //   T-0623：pendingStreamStatus 记录本轮事实（sawDone/truncated），供"断流先探服务端"用。
   var pendingStreamStatus = null;
+  // T-0626：本条流最后收到的帧序号（服务端 `id: <seq>`）。切走/刷新后按它续流。
+  var lastStreamSeq = 0;
+
   function readStream(resp, epoch) {
     var reader = resp.body.getReader();
     var decoder = new TextDecoder();
     var buf = "";
     var finished = false;
-    var status = pendingStreamStatus || {};
+    var status = pendingStreamStatus;
+    if (!status || typeof status !== "object") {
+      status = {};
+      pendingStreamStatus = status;
+    }
+    if (typeof status.lastSeq !== "number") status.lastSeq = 0;
 
     function handleFrame(frame) {
       if (!isTurnAlive(epoch)) { finished = true; return; }
       var lines = frame.split("\n");
+      var dup = false;   // T-0626：本帧的 seq 已渲染过 → 整帧丢弃（续流不重复追加字符）
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i].trim();
         if (!line || line.charAt(0) === ":") continue;   // 空行/注释行
+        // T-0626：SSE 标准序号行。心跳/注释没有 id，不参与幂等判断。
+        if (line.indexOf("id:") === 0) {
+          var seqN = parseInt(line.slice(3).trim(), 10);
+          if (!isNaN(seqN)) {
+            if (seqN <= status.lastSeq) {
+              dup = true;
+            } else {
+              status.lastSeq = seqN;
+              lastStreamSeq = seqN;
+            }
+          }
+          continue;
+        }
         if (line.indexOf("data:") !== 0) continue;       // 只认 data: 行
+        if (dup) continue;                                // 重复帧：一个字符都不追加
         var payload = line.slice(5).trim();
         if (payload === "[DONE]") { finished = true; status.sawDone = true; return; }
         try {
           var json = JSON.parse(payload);
           touchStream();   // T-0454：任何成功解析的帧都算流活动（看门狗喂狗）
+          // T-0626：缺口帧——缓冲被挤掉，前后接不上。立刻停读，交给上层整段重载。
+          if (json && json.种类 === "流缺口") {
+            status.gap = true;
+            finished = true;
+            return;
+          }
           // T-0454：驱动失败帧显式可见——此前前端没有任何 json.error 分支，
           //   服务端投递 {"error":{...}} / [{"error":{...}}] 时界面上表现为
           //   「什么都没发生、流结束」（与用户报的"停止/继续无反应"同症状）。
@@ -2499,8 +2667,20 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     // T-0623：这一轮流内发生了什么——[DONE] 是否见到、是否读到 res.done 却没 [DONE]。
     //   后者是"连接半死"的硬证据：先探 /queue，忙就保留本轮，空闲才收口。
     var streamStatus = { sawDone: false, truncated: false };
+    // T-0626：新一轮从零开始计 seq（续流才带 since）
+    lastStreamSeq = 0;
+    streamStatus.lastSeq = 0;
     // T-0422：记下本轮世代号；切会话会让 turnEpoch 自增，之后的回调都先比对它。
     var myEpoch = turnEpoch;
+    // T-0626：新发一条会接管本轮——先收掉可能在跑的续流连接（否则两个 reader 抢同一条流）
+    if (controller) {
+      try { controller.abort(); } catch (e) { /* 已关闭 */ }
+      controller = null;
+    }
+    if (pendingStreamStatus && pendingStreamStatus.resumed) {
+      pendingStreamStatus = null;
+      setStreaming(false);
+    }
     controller = new AbortController();
 
     return fetch(API_PATH, {
@@ -3096,11 +3276,15 @@ window.__lhTest = {
           items: queueBarItems.length };
       },
       selectSession: selectSession,
+      // T-0626：断线续流——行为测试直接驱动重订阅与序号
+      resumeStream: resumeStream,
+      maybeResumeStream: maybeResumeStream,
+      lastSeq: function () { return lastStreamSeq; },
       nowMs: nowMs,
       state: function () {
         return { streaming: streaming, queue: localQueue.length, sessionId: sessionId,
           serverBusy: serverBusy, running: isRunning(), busyWhy: serverBusyWhy,
-          silentWarned: silentWarned, idleStreak: silentIdleStreak,
+          silentWarned: silentWarned, idleStreak: silentIdleStreak, lastSeq: lastStreamSeq,
           stopDisabled: stopBtn.disabled, stopText: stopBtn.textContent,
           sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null };
       },
