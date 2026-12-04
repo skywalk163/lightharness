@@ -10,7 +10,8 @@
         [{"error":{...}}] 数组形状同样覆盖；
      b. 喂 {"种类":"统计","结束原因":"max-steps","步数上限":96} → 提示含「步数上限」
         且出现「继续」按钮，点击即发「继续」；
-     c. streaming=true 后假时钟推进 31s 无帧 → 自动 setStreaming(false) 且本地队列被 flush；
+     c. streaming=true 后假时钟推进 31s 无帧 + /queue 仍忙 → 只出黄色「可能仍在执行」提示，
+        streaming 不回 false、本地队列不 flush、停止按钮可用（T-0623 改了语义：静默≠结束）；
      d. 喂 {"种类":"压缩"} → 出现压缩提示（含「继续」指引），streaming 状态不变；
   4. 反跑：把 json.error 分支禁掉，用例 3a 立红（src 原文件不动，shadow 注入无竞态）。
 
@@ -170,32 +171,48 @@ const CASES = {
     if (btn.disabled !== true) throw new Error('按钮点击后未防重复（disabled）');
   },
 
-  // 判据 3c：假时钟推进 31s 无帧 → 自愈：streaming=false + 队列 flush + 提示
+  // 判据 3c（T-0623 新语义）：31s 静默但服务端仍忙 → 只黄提示，不结束本轮、不 flush。
   async watchdog() {
-    const getStream = armSend();
+    let stream = null;
+    global.__lhSetFetcher(function (url, opts) {
+      const u = String(url);
+      if (u.indexOf('/queue') >= 0) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({
+          '忙': true, '深度': 0, '占用秒': 45,
+          '执行': { '阶段': '工具', '步号': 7, '工具': 'web_fetch', '心跳年龄秒': 3 }
+        }) });
+      }
+      if (u.indexOf('/api/task/tools') >= 0) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, '工具': [] }) });
+      }
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      global.__lhRequests.push(body);
+      stream = global.__lhMakeSseStream([]);
+      return Promise.resolve({ ok: true, status: 200, body: stream.body });
+    });
     const p = T.sendMessage('第一轮');
     await sleep(20);
     if (T.state().streaming !== true) throw new Error('流未进入 streaming 状态');
-    // 流式中再提交一条 → 本地排队
+    // 流式中再提交一条 → 本地排队（本轮仍在跑，不该被 flush）
     T.enqueueLocal('排队的继续');
     await sleep(5);
     if (T.state().queue !== 1) throw new Error('本地排队失败: queue=' + T.state().queue);
-    // 假时钟推进 31s（无任何帧）
+    // 假时钟推进 31s（无任何帧）→ 只允许黄色提示
     global.__lhAdvance(31000);
     T.checkStreamWatchdog();
-    // 自愈瞬间（flush 的 setTimeout(0) 尚未跑）：streaming 必须已是 false
-    if (T.state().streaming !== false) throw new Error('看门狗未自愈（streaming 仍为 true）');
-    const txt = allText();
-    if (txt.indexOf('连接可能已断开') < 0) throw new Error('看门狗未给可读提示: ' + txt);
-    // flush 重发排队消息（setStreaming(false) 内 setTimeout(flushLocalQueue, 0)），
-    //   重发会开新流 → streaming 回到 true 属正常；这里只钉住「队列清空 + 重发发生」。
     await sleep(30);
-    if (T.state().queue !== 0) throw new Error('看门狗自愈未 flush 本地队列: queue=' + T.state().queue);
-    if (global.__lhRequests.length < 2) throw new Error('flush 未重发排队消息（请求数 ' + global.__lhRequests.length + '）');
-    const last = global.__lhRequests[global.__lhRequests.length - 1];
-    const lastMsg = last && last.messages && last.messages.length
-      ? last.messages[last.messages.length - 1].content : '';
-    if (lastMsg !== '排队的继续') throw new Error('重发内容不对: ' + lastMsg);
+    if (T.state().streaming !== true) throw new Error('静默时服务端仍忙，却被单方面结束本轮（streaming=false）');
+    if (T.state().stopDisabled !== false) throw new Error('停止按钮在"服务端仍在跑"时被禁用');
+    if (T.state().queue !== 1) throw new Error('静默期把本地队列抢跑 flush 了');
+    const warns = sysRows().filter(r => String(r.className).indexOf('warn') >= 0);
+    const warnText = warns.map(r => String(r.textContent)).join('\n');
+    if (warnText.indexOf('可能仍在服务端执行') < 0) throw new Error('静默未给黄色"仍在执行"提示: ' + allText());
+    if (errorRows().length) throw new Error('静默期误报红字（服务端并未空闲）: ' + allText());
+    // 收尾：流还挂着 → 推 [DONE] 正常收口
+    stream.push(global.__lhDONE);
+    stream.end();
+    await p;
+    if (T.state().streaming !== false) throw new Error('正常收尾后 streaming 应为 false');
   },
 
   // 判据 3d：压缩帧 → 提示出现、streaming 状态不变
