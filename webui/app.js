@@ -2399,6 +2399,16 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
             handleToolResult(json);
             continue;
           }
+          // T-0625：插话结局帧（已生效 / 未生效）——把气泡徽标改到终态。
+          //   服务端在「下一步取用」与「轮末未消费」两处各推一帧，前端据此收口，
+          //   绝不留「已插入…」之后就什么都没有的悬空态。
+          if (json && json.种类 === "插话") {
+            var steerId = json.id || json["消息id"] || "";
+            var steerState = json["状态"] || "";
+            if (steerState === "未生效") Messages.markSteerFailed(steerId, json["文本"] || "");
+            else if (steerState === "已生效") Messages.markSteerApplied(steerId);
+            continue;
+          }
           // 子任务状态帧（暂停/继续/停止）：更新工具卡片右侧控制条
           if (json && json.种类 === "工具状态") {
             if (window.ToolCard && window.ToolCard.applyToolState) {
@@ -2709,18 +2719,51 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   // 插入：把输入框里的新 prompt 送进正在运行的任务的下一步之前（steer）
+  //
+  // T-0625：不再只 addSystem 一行灰字（用户反馈「丢信息了」）。现在的时序是：
+  //   1) 先渲染插话气泡（正文立刻可见，徽标「已插话 · 等待下一步」）；
+  //   2) 再发 POST /api/task/steer（带前端生成的 u-… id，服务端按同一 id 幂等落库）；
+  //   3) 结局三选一，绝不留悬空：
+  //        · 接口回 生效=true            → 徽标保持「等待下一步」（步内生效后由帧/刷新改「已生效」）
+  //        · 接口回 生效=false（未生效）  → 徽标变红「未生效，请重发」
+  //        · 请求本身失败                → 徽标变红 + 红字说明（气泡仍留着，内容没丢）
   function steerIntoRunning() {
     var text = inputEl.value.trim();
     if (!text) { addSystem("请先输入要插入的内容。", true); return; }
-    taskControl("steer", { text: text }).then(function (j) {
-      if (j.ok) {
-        addSystem("已插入到正在运行的任务（位置 " + (j["位置"] || 1) + "）：将在下一步之前生效。");
-        inputEl.value = "";
-        autoResize();
-        updateCharCount();
+    var msgId = newUserMsgId();
+    Messages.addSteer(text, "pending", msgId);
+    inputEl.value = "";
+    autoResize();
+    updateCharCount();
+    taskControl("steer", { text: text, id: msgId }).then(function (j) {
+      if (!j || j.ok !== true) {
+        Messages.markSteerFailed(msgId, text);
+        addSystem("插话未受理：" + ((j && j["理由"]) || "会话不在运行中") + "（内容已留在上方的插话气泡里，可点「重发这条插话」）", true);
+        return;
       }
+      if (j["生效"] === false) {
+        Messages.markSteerFailed(msgId, text);
+        addSystem("插话未生效（本轮已结束）：内容已保留，可点「重发这条插话」作为新一轮发出。", true);
+        return;
+      }
+      // 已受理：徽标停在「等待下一步」，由 插话 帧或刷新到同 id 的 user 记录改「已生效」。
+    }).catch(function () {
+      Messages.markSteerFailed(msgId, text);
+      addSystem("插话请求失败（网络错误）：内容已留在上方的插话气泡里，可点「重发这条插话」。", true);
     });
   }
+
+  // T-0625：未生效插话的一键重发——回填输入框并立刻作为新一轮发出。
+  //   走的就是普通发送通道（不另造第二条路），所以重发的那条会正常落库/排队。
+  function retrySteer(text) {
+    var t = String(text == null ? "" : text);
+    if (!t.trim()) return;
+    inputEl.value = t;
+    autoResize();
+    updateCharCount();
+    sendMessage();
+  }
+  window.__retrySteer = retrySteer;
 
   // 工具卡片右侧 暂停/继续/停止：直接作用于该子任务的进程树
   function controlTool(action, callId, cardEl) {
@@ -2890,10 +2933,14 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     autoResize();
     updateCharCount();
   });
+  // T-0625（对标 dsh）：运行中 Enter = 插话（steer），Shift+Enter 换行。
+  //   空闲时 Enter 仍是普通发送（原行为不变）；流式/服务端忙时不再静默塞进本地队列，
+  //   而是走「插入到下一步」，并且先出气泡再有结局（不丢信息）。
   inputEl.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      sendMessage();
+      if (isRunning() && inputEl.value.trim()) steerIntoRunning();
+      else sendMessage();
     }
   });
   sendBtn.addEventListener("click", sendMessage);
@@ -3154,6 +3201,9 @@ window.__lhTest = {
       renderContextUsage: renderContextUsage,
       sendMessage: sendMessage,
       enqueueLocal: enqueueLocal,
+      // T-0625：插话气泡行为（node 桩直接驱动，不必等真实运行中任务）
+      steerIntoRunning: steerIntoRunning,
+      retrySteer: retrySteer,
       refreshCurrentSession: refreshCurrentSession,
       startQueuedPoll: startQueuedPoll,
       stopQueuedPoll: stopQueuedPoll,

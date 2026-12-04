@@ -372,6 +372,130 @@
     return row;
   }
 
+  // 1b. T-0625：插话（steer）气泡 —— 与普通 user 气泡同源，但带徽标与「未生效可重发」。
+  //
+  //   为什么必须是气泡而不是一行灰字：用户原话「丢信息了」。此前 steerIntoRunning 只
+  //   addSystem 一行「已插入…将在下一步之前生效」，之后既没有正文落地、也没有结局，
+  //   视觉上等同消息消失。现在插入即出气泡（正文看得见），徽标承载三种结局：
+  //     · 已插话 · 等待下一步  —— 受理，等下一步生效
+  //     · 已生效               —— 模型确实在下一步拿到了它
+  //     · 未生效，请重发（红）  —— 轮末仍未消费；正文还在，可一键重发
+  //   id 是幂等键：同一条插话在会话里只有一份（前端按 id 认回同一条气泡）。
+  var STEER_BADGE = {
+    pending: "已插话 · 等待下一步",
+    applied: "已生效",
+    failed: "未生效，请重发"
+  };
+
+  function findSteerRow(msgId) {
+    if (!msgId) return null;
+    var el = root();
+    if (!el) return null;
+    // 按 className 子串判（mkRow 直接写 className，classList 与它不同步；
+    //   这里统一以 className 为准，浏览器与 node 桩同一条路径）。
+    var kids = (el.children || []);
+    for (var i = 0; i < kids.length; i++) {
+      var r = kids[i];
+      if (!r || String(r.className || "").indexOf("steer") < 0) continue;
+      if (r.dataset && r.dataset.msgId === msgId) return r;
+    }
+    return null;
+  }
+
+  // 行类名换档：去掉旧结局类、加上新的（只改 className 字符串，不依赖 classList）
+  function setSteerClass(row, st) {
+    var cls = String(row.className || "mrow user steer");
+    cls = cls.replace(/\s*steer-(pending|applied|failed)/g, "");
+    row.className = cls + " steer-" + st;
+  }
+
+  function setSteerState(row, state, retryText) {
+    if (!row) return null;
+    var st = state === "applied" ? "applied" : (state === "failed" ? "failed" : "pending");
+    setSteerClass(row, st);
+    var badge = row.querySelector(".steer-badge");
+    if (badge) {
+      badge.className = "steer-badge " + st;
+      badge.textContent = STEER_BADGE[st] || STEER_BADGE.pending;
+      badge.style.cssText = STEER_BADGE_BASE + (STEER_BADGE_COLOR[st] || STEER_BADGE_COLOR.pending);
+    }
+    var btn = row.querySelector(".steer-retry");
+    if (btn) {
+      btn.hidden = st !== "failed";
+      if (st === "failed" && retryText != null) btn.dataset.text = String(retryText);
+    }
+    return row;
+  }
+
+  // 插话气泡：text 正文（必须当场可见），state 见上，msgId 为幂等键。
+  //   同一 id 已有气泡 → 就地改状态（不新增第二行）。
+  //
+  //   样式为什么内联：本卡允许改的文件不含 webui/style.css，视觉区分必须在
+  //   messages.js 里自足（虚线边框 + 徽标胶囊），不依赖外部样式表改动。
+  var STEER_BOX_STYLE = "border:1px dashed rgba(255,255,255,0.65);";
+  var STEER_BADGE_BASE = "display:inline-block;margin-top:6px;padding:1px 8px;" +
+    "border-radius:999px;font-size:11px;line-height:18px;";
+  var STEER_BADGE_COLOR = {
+    pending: "background:rgba(255,255,255,0.22);color:#fff;",
+    applied: "background:rgba(255,255,255,0.32);color:#fff;",
+    failed: "background:#b3261e;color:#fff;font-weight:600;"
+  };
+  var STEER_RETRY_STYLE = "display:inline-block;margin-top:6px;margin-left:6px;" +
+    "padding:1px 8px;border-radius:999px;font-size:11px;line-height:18px;" +
+    "border:1px solid rgba(255,255,255,0.7);background:transparent;color:#fff;cursor:pointer;";
+
+  function addSteer(text, state, msgId) {
+    var id = msgId ? String(msgId) : "";
+    var existing = findSteerRow(id);
+    if (existing) return setSteerState(existing, state, text);
+    var row = mkRow("user steer", "你");
+    if (id && row.dataset) row.dataset.msgId = id;
+    var bubble = document.createElement("div");
+    bubble.className = "mbubble";
+    bubble.style.cssText = STEER_BOX_STYLE;
+    var body = document.createElement("div");
+    body.className = "steer-body";
+    body.style.whiteSpace = "pre-wrap";
+    body.innerHTML = inlineMarkdown(text);
+    bubble.appendChild(body);
+    var badge = document.createElement("span");
+    badge.className = "steer-badge";
+    badge.style.cssText = STEER_BADGE_BASE + STEER_BADGE_COLOR.pending;
+    bubble.appendChild(badge);
+    var retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "msg-act steer-retry";
+    retry.style.cssText = STEER_RETRY_STYLE;
+    retry.textContent = "重发这条插话";
+    retry.hidden = true;
+    if (row.dataset) retry.dataset.text = String(text == null ? "" : text);
+    retry.addEventListener("click", function () {
+      var t = (retry.dataset && retry.dataset.text) || "";
+      if (typeof window.__retrySteer === "function") { window.__retrySteer(t); return; }
+      // 兜底：没有 app.js 钩子时回填输入框（用户可手动再发）
+      var input = document.getElementById("input");
+      if (input) { input.value = t; input.focus(); }
+    });
+    bubble.appendChild(retry);
+    row.appendChild(bubble);
+    stickToBottom();
+    return setSteerState(row, state, text);
+  }
+
+  // 徽标改「已生效」：收到 {"种类":"插话","状态":"已生效"} 或刷新到同 id 的 user 记录时调。
+  function markSteerApplied(msgId) {
+    var row = findSteerRow(msgId);
+    if (!row) return null;
+    return setSteerState(row, "applied", null);
+  }
+
+  // 徽标变红「未生效，请重发」：轮末仍未消费的插话走这里（服务端已落库，状态=未生效）。
+  function markSteerFailed(msgId, text) {
+    var row = findSteerRow(msgId);
+    if (!row) return null;
+    return setSteerState(row, "failed", text);
+  }
+
   // 2. 助手消息（左侧，初始空 + 流式光标）
   function beginAssistant() {
     var row = mkRow("assistant", "L");
@@ -617,6 +741,10 @@
 
   window.Messages = {
     addUser: addUser,
+    // T-0625：插话气泡（正文 + 三种结局徽标 + 一键重发）
+    addSteer: addSteer,
+    markSteerApplied: markSteerApplied,
+    markSteerFailed: markSteerFailed,
     beginAssistant: beginAssistant,
     setAssistant: setAssistant,
     endAssistant: endAssistant,
