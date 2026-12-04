@@ -396,11 +396,20 @@ const CASES = {
     if (sysText().indexOf('连接可能已断开') >= 0) {
       throw new Error('心跳帧到达后仍出现断连提示: ' + sysText());
     }
-    // 再静默 31s（距最后一帧心跳）→ 看门狗仍应能自愈（心跳不是免死金牌）
+    // 再静默 31s（距最后一帧心跳）→ T-0623 起不再「单方面自愈」：
+    //   静默只允许出黄色提示 + 每 5s 探一次 /queue，连续 3 拍服务端空闲才收口。
+    //   这里只推进一次巡检、探测结果未回，故必须仍是 streaming，且不许出现「已结束本轮」红字。
     global.__lhAdvance(31000);
     T.checkStreamWatchdog();
-    if (T.state().streaming !== false) throw new Error('心跳后 31s 静默未自愈');
-    if (sysText().indexOf('连接可能已断开') < 0) throw new Error('自愈提示丢失');
+    if (T.state().streaming !== true) {
+      throw new Error('静默 31s 被单方面收口（T-0623 红线：无空闲证据不得结束本轮）');
+    }
+    if (sysText().indexOf('连接可能已断开') >= 0) {
+      throw new Error('未拿到服务端空闲证据就判「连接断开」: ' + sysText());
+    }
+    if (sysText().indexOf('没有收到新输出') < 0) {
+      throw new Error('静默告警提示丢失（应出「已 N 秒没有收到新输出」黄提示）');
+    }
   }
 };
 '''
