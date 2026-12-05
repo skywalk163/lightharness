@@ -466,7 +466,13 @@ def test_webui任务条与工具控制条齐全():
     assert 'function taskControl' in APP, 'app.js 缺 taskControl'
     assert '"/api/task/" + action' in APP, 'app.js 必须请求 /api/task/*'
     assert 'json.种类 === "工具状态"' in APP, 'app.js 必须处理 工具状态 帧'
-    assert 'setStreaming' in APP and 'runningBarEl.hidden = !on' in APP, \
+    # T-0647：原断言 'runningBarEl.hidden = !on'。
+    #   为什么过期：T-0623 引入「流态单一真源」isRunning()（streaming || serverBusy），
+    #     运行中任务条改由 applyRunButtons() 统一按 !isRunning() 派生
+    #     （webui/app.js:2318 定义、2328 赋值）；T-0641 未触碰该逻辑。
+    #     行为没有退化（运行中显示、空闲隐藏），只是断言写死了旧变量名 on。
+    #   由哪张卡/哪次改动导致：T-0623（流态单一真源）。
+    assert 'setStreaming' in APP and 'runningBarEl.hidden = !isRunning()' in APP, \
         'app.js 必须随流状态切换运行中任务条'
     assert 'window.ToolCard.setControlHandler(controlTool)' in APP, 'app.js 必须注入控制回调'
     assert 'taskControl("stop")' in APP, '停止按钮必须同步请求服务端杀进程'
