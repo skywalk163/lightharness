@@ -107,7 +107,7 @@
     providers: null,      // GET /api/settings/providers（D 线目录）
     providersView: {      // provider 添加表单/发现候选的前端视图状态
       baseURL: "", 显示名: "", api: "", 协议选项: [], 地址空: false, 发现中: false,
-      候选: null, 搜索: "", 选中: [], 无匹配: false,
+      候选: null, 搜索: "", 选中: [],
       // T-0638：提交中禁用防重复；提交失败逐字回显在 .settings-provider-submit-err
       提交中: false, 提交错误: "", 校验: { route: "", 消息: "" }
     },
@@ -974,9 +974,11 @@
     return h;
   }
 
-  // 渲染候选弹窗(视图) -> 发现结果弹窗（标题/说明/搜索/全选/取消全选/添加所选/无匹配/空结果逐字）
+  // 渲染候选弹窗(视图) -> 发现结果弹窗（标题/说明/搜索/全选/取消全选/添加所选/空结果逐字）
+  // 过滤候选 在本文件稍后定义（函数声明提升，可在渲染时直接调用）。
   function 渲染候选弹窗(视图) {
-    var 候选 = Array.isArray(视图["候选"]) ? 视图["候选"] : [];
+    // 视图["候选"] 是完整发现结果；渲染时按当前搜索词逐字过滤，选中态按 id 保留。
+    var 候选 = 过滤候选(视图);
     var h = '<div class="settings-fetch-overlay"><div class="settings-fetch-dialog" role="dialog" ' +
       'aria-label="选择要添加的模型">' +
       '<div class="settings-fetch-head">' +
@@ -989,9 +991,8 @@
           '<button type="button" class="settings-line-btn settings-fetch-none">取消全选</button>' +
         "</div></div>";
     if (!候选.length) {
-      h += '<div class="settings-note">该提供商没有列出任何模型，请手动添加。</div>';
-    } else if (视图["无匹配"] === true) {
-      h += '<div class="settings-note">没有匹配的模型。</div>';
+      h += '<div class="settings-note">' +
+        (视图["搜索"] ? "没有匹配的模型。" : "该提供商没有列出任何模型，请手动添加。") + "</div>";
     } else {
       h += '<div class="settings-fetch-list">';
       var 选中 = Array.isArray(视图["选中"]) ? 视图["选中"] : [];
@@ -1019,7 +1020,7 @@
 
   // 渲染提供商页(目录, 视图) -> provider 行列表 + 添加表单 + 可选候选弹窗
   //   目录 = GET /api/settings/providers 响应（§2.2 提供商行形状）
-  //   视图 = {校验, baseURL, 显示名, api, 协议选项, 地址空, 发现中, 候选, 搜索, 选中, 无匹配}
+  //   视图 = {校验, baseURL, 显示名, api, 协议选项, 地址空, 发现中, 候选, 搜索, 选中}
   function 渲染提供商页(目录, 视图) {
     if (视图 == null) 视图 = {};
     var 行集 = (目录 && Array.isArray(目录["提供商行"])) ? 目录["提供商行"] : [];
@@ -1296,7 +1297,6 @@
         ST.providersView["候选"] = (res && Array.isArray(res["候选"])) ? res["候选"] : [];
         ST.providersView["选中"] = [];
         ST.providersView["搜索"] = "";
-        ST.providersView["无匹配"] = false;
         renderContent();
       })
       .then(null, function (e) {
@@ -1363,7 +1363,6 @@
         ST.providersView["候选"] = null;
         ST.providersView["选中"] = [];
         ST.providersView["搜索"] = "";
-        ST.providersView["无匹配"] = false;
         ST.providersView["地址空"] = false;
         return api("GET", "/api/settings/providers");
       })
@@ -1383,46 +1382,64 @@
   function onFetchSearch(e) {
     var t = e.target;
     if (!t || !t.classList || !t.classList.contains("settings-fetch-search")) return;
-    var q = String(t.value || "").trim();
-    ST.providersView["搜索"] = q;
-    var 候选 = ST.providersView["候选"] || [];
-    if (!q) { ST.providersView["无匹配"] = false; renderContent(); return; }
-    var hit = 0;
-    for (var i = 0; i < 候选.length; i++) {
-      var c = 候选[i] || {};
-      var s = String(c["name"] != null ? c["name"] : c["id"]) + " " + String(c["id"] || "");
-      if (s.indexOf(q) >= 0) hit++;
-    }
-    ST.providersView["无匹配"] = (hit === 0);
+    // 视图态只记搜索词；过滤结果由 过滤候选() 统一计算，避免输入框和列表各算一套。
+    ST.providersView["搜索"] = String(t.value || "").trim();
     renderContent();
   }
 
-  function 过滤候选() {
-    var 候选 = ST.providersView["候选"] || [];
-    var q = ST.providersView["搜索"] || "";
+  // 按搜索词过滤发现候选。名称与 id 一并纳入匹配，逐字包含、大小写不敏感；
+  // 搜索词可按空白拆成多段，每段都要命中（与列表显示的名称/id 顺序无关）。
+  function 过滤候选(视图) {
+    var v = 视图 || ST.providersView || {};
+    var 候选 = Array.isArray(v["候选"]) ? v["候选"] : [];
+    var q = String(v["搜索"] || "").trim().toLowerCase();
     if (!q) return 候选;
+    var 词 = q.split(/\s+/);
     var out = [];
     for (var i = 0; i < 候选.length; i++) {
       var c = 候选[i] || {};
-      var s = String(c["name"] != null ? c["name"] : c["id"]) + " " + String(c["id"] || "");
-      if (s.indexOf(q) >= 0) out.push(c);
+      var s = (String(c["name"] != null ? c["name"] : "") + " " + String(c["id"] || "")).toLowerCase();
+      var 命中 = true;
+      for (var j = 0; j < 词.length; j++) {
+        if (s.indexOf(词[j]) < 0) { 命中 = false; break; }
+      }
+      if (命中) out.push(c);
     }
     return out;
   }
 
-  function onFetchAll() { // 全选
+  function onFetchCheck(box) {
+    var id = box.getAttribute("data-fetch-id");
+    var 选中 = (ST.providersView["选中"] || []).slice();
+    var at = 选中.indexOf(id);
+    if (box.checked && at < 0) 选中.push(id);
+    if (!box.checked && at >= 0) 选中.splice(at, 1);
+    ST.providersView["选中"] = 选中;
+  }
+
+  function onFetchAll() { // 全选：只选中当前可见（过滤后）的候选，避免把隐藏项悄悄勾上
     var 候选 = 过滤候选();
-    var 选中 = [];
-    for (var i = 0; i < 候选.length; i++) 选中.push(候选[i]["id"]);
+    var 选中 = (ST.providersView["选中"] || []).slice();
+    for (var i = 0; i < 候选.length; i++) {
+      var id = 候选[i]["id"];
+      if (选中.indexOf(id) < 0) 选中.push(id);
+    }
     ST.providersView["选中"] = 选中;
     renderContent();
   }
-  function onFetchNone() { ST.providersView["选中"] = []; renderContent(); } // 取消全选
+  function onFetchNone() { // 取消全选：只取消当前可见（过滤后）的候选，隐藏项保留原选中态
+    var 候选 = 过滤候选();
+    var 可见 = {};
+    for (var i = 0; i < 候选.length; i++) 可见[候选[i]["id"]] = true;
+    ST.providersView["选中"] = (ST.providersView["选中"] || []).filter(function (id) {
+      return !可见[id];
+    });
+    renderContent();
+  }
   function onFetchClose() {
     ST.providersView["候选"] = null;
     ST.providersView["选中"] = [];
     ST.providersView["搜索"] = "";
-    ST.providersView["无匹配"] = false;
     renderContent();
   }
   function onFetchAdopt(btn) {
@@ -1668,6 +1685,8 @@
     // R108-G：provider route 实时校验 / 候选弹窗搜索
     if (t.classList && t.classList.contains("settings-provider-route")) { onProviderRouteInput(e); return; }
     if (t.classList && t.classList.contains("settings-fetch-search")) { onFetchSearch(e); return; }
+    // 候选勾选即回写视图态：搜索/全选会重渲染，不回写就会把用户的手动勾选冲掉。
+    if (t.getAttribute && t.getAttribute("data-fetch-id")) { onFetchCheck(t); return; }
     // jet-hub：记录下拉选中，供「使用此模型」按钮读取
     if (t.id === "settings-jet-hub-model") { ST.jetHubSel = t.value; return; }
     var rowId = t.getAttribute && t.getAttribute("data-row-id");
