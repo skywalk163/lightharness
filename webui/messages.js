@@ -540,6 +540,47 @@
     }
   }
 
+  // 2a. T-0635：中断/受限轮的终态标注 —— 气泡尾部**一行弱化文字**。
+  //
+  //   为什么不是新气泡：用户主动停止不是错误，做成 error 气泡会误导（红色、像故障），
+  //   且会多出一条与消息层记录数不对齐的 DOM 条目（T-0624 的条数基线会破）。
+  //   为什么原因只读记录字段：停工事实由服务端落库（结果.种类 映射成 状态），
+  //   前端不许按「有没有收到 DONE」猜。
+  //   老会话没有 状态 字段 → 不打标注（按 completed 渲染，行为与以前完全一致）。
+  var ASSIST_TAIL_LABEL = {
+    interrupted: "已被用户停止",
+    "max-steps": "达到步数上限",
+    "max-tokens": "达到 token 上限"
+  };
+
+  function assistantTailLabel(rec) {
+    if (!rec || typeof rec !== "object") return "";
+    var st = String(rec["状态"] != null ? rec["状态"] : (rec.status != null ? rec.status : ""));
+    if (st === "interrupted") return ASSIST_TAIL_LABEL.interrupted;
+    if (st === "failed") return "";  // 失败另有错误帧/系统行，不在气泡里再贴一行
+    var reason = String(rec["结束原因"] != null ? rec["结束原因"] : (rec.stopReason || ""));
+    if (reason && ASSIST_TAIL_LABEL[reason]) return ASSIST_TAIL_LABEL[reason];
+    return "";
+  }
+
+  function setAssistantTail(row, rec) {
+    if (!row) return;
+    var label = assistantTailLabel(rec);
+    if (!label) return;
+    var bubble = row.querySelector(".mbubble");
+    if (!bubble) return;
+    var tail = bubble.querySelector(".msg-tail");
+    if (!tail) {
+      tail = document.createElement("div");
+      tail.className = "msg-tail";
+      // 弱化样式内联：style.css 不在本卡允许路径，不新增全局 CSS 依赖
+      tail.style.cssText = "margin-top:6px;font-size:12px;line-height:1.4;opacity:.55;";
+      bubble.appendChild(tail);
+    }
+    tail.textContent = "· " + label;
+    if (row.dataset) row.dataset.turnState = String(rec["状态"] || "");
+  }
+
   // 2b. 思考过程行（模型推理流）。
   //   为什么需要它：模型在真正动手前常长时间只产推理（实测单步推理 ≈1.9 万字/10 分钟，
   //   正文才 1 千字）。只转发正文的话，浏览器整段时间收不到任何字节，
@@ -679,6 +720,8 @@
       } else if (role === "assistant") {
         var row = beginAssistant();
         setAssistant(row, String(content));
+        // T-0635：被停/受限的轮在气泡尾部补一行弱化标注（不新增气泡）
+        setAssistantTail(row, m);
         endAssistant(row);
         row.classList.add("static");
       }
@@ -755,6 +798,9 @@
     beginAssistant: beginAssistant,
     setAssistant: setAssistant,
     endAssistant: endAssistant,
+    // T-0635：中断轮终态标注（气泡尾部一行弱化文字，不新增气泡）
+    assistantTailLabel: assistantTailLabel,
+    setAssistantTail: setAssistantTail,
     beginThinking: beginThinking,
     appendThinking: appendThinking,
     endThinking: endThinking,

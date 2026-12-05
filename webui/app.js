@@ -1625,6 +1625,8 @@
     } else if (role === "assistant") {
       row = Messages.beginAssistant();
       Messages.setAssistant(row, String(content));
+      // T-0635：被停/受限的轮在气泡尾部补一行弱化标注（与 renderHistory 同一口径）
+      if (Messages.setAssistantTail) Messages.setAssistantTail(row, m);
       Messages.endAssistant(row);
       row.classList.add("static");
     } else if (role === "tool-call") {
