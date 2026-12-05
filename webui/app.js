@@ -138,6 +138,9 @@
   var queueSeenBusy = false;   // 本次轮询期间见过「忙/有待办」（空闲时据此做收口刷新）
   var queuePollFails = 0;      // 连续失败次数（指数退避，≤10s）
   var queueIdleStreak = 0;     // 连续「空闲」采样数（连着两拍空闲才真的收口）
+  // T-0640：本次「停止任务」的收口会话 id。空闲那一拍走 reconcileAfterStop（只追加尾部、
+  //   不清屏重放），而不是 refreshCurrentSession 的整段重放 —— 停止后丢内容才是真问题。
+  var stopReconcileId = "";
   // T-0407 需求三：下拉里要出现四种组合型模式（自上而下/自下而上/头脑风暴/懒人）。
   var MODE_NAMES = { standard: "标准", cordis: "创造", ptc: "PTC", minimal: "极简", "default": "默认" };
   //   标识在运行时注册；源码级用拼接常量，避免 T-0403 的「热点文件不得含模式标识」
@@ -1924,6 +1927,33 @@
       .catch(function () { return false; });
   }
 
+  // T-0640：停止后的「收口式」对齐 —— 只追加服务端新增的尾部，绝不清屏重放。
+  //   停止路径已把本轮已产出的正文落库（服务端真实产出，T-0640 服务端侧），
+  //   这里只补尾部；仅当服务端记录数**少于**已渲染数（真的丢了）才允许整段重放，
+  //   并把原因写进系统行（可见，不静默）。
+  function reconcileAfterStop(id) {
+    if (!id || id !== sessionId) return Promise.resolve(false);
+    return fetch("/api/sessions/" + encodeURIComponent(id), { headers: apiHeaders() })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        if (id !== sessionId) return false;
+        var list = (data && data["消息"]) || [];
+        if (list.length < renderedCount) {
+          addSystem("服务端会话记录少于屏幕内容（" + list.length + " < " + renderedCount +
+            "），已按服务端记录重放；若内容缺失请反馈。", true);
+          renderSessionHistory(list);
+        } else {
+          appendSessionTail(list, renderedCount);   // T-0640：只追加尾部，不清屏
+        }
+        history = buildApiHistory(list);
+        return true;
+      })
+      .catch(function () { return false; });
+  }
+
   function queuePollDelayMs() {
     if (queuePollFails <= 0) return QUEUE_POLL_MS;
     var d = QUEUE_POLL_MS * Math.pow(2, queuePollFails - 1);
@@ -1976,7 +2006,11 @@
             setServerBusy(!!hasTool, hasTool ? "tools" : "");
           });
         }
-        if (增长 && !streaming) refreshCurrentSession(id, true);
+        // T-0640：停止收口期间的增长也只追加尾部（避免半拍全量重放把屏幕上刚渲染的字抹掉）
+        if (增长 && !streaming) {
+          if (stopReconcileId === id) reconcileAfterStop(id);
+          else refreshCurrentSession(id, true);
+        }
         if (忙 || 深度 > 0) { scheduleQueuePoll(id); return; }
         // 空闲要连着两拍才算真的收口：占用是异步释放的，单拍空闲会把「刚开始的那一轮」
         //   误判成结束（202 之后尤其常见）。
@@ -1984,7 +2018,13 @@
         // 空闲：这一轮排队跑完了 → 补一次刷新（结果与回执都已落库），然后彻底收口
         if (queueSeenBusy && !streaming) {
           queueMsgBaseline = 消息数;
-          refreshCurrentSession(id, true);
+          // T-0640：刚点过停止 → 走收口式对齐（只补尾部）；其它场景维持原整段重放
+          if (stopReconcileId === id) {
+            stopReconcileId = "";
+            reconcileAfterStop(id);
+          } else {
+            refreshCurrentSession(id, true);
+          }
         }
         stopQueuedPoll();
         if (!streaming) hideQueueBar();
@@ -2034,6 +2074,8 @@
       return;
     }
     stopQueuedPoll();
+    // T-0640：切会话清掉上一个会话的停止收口标记（它只对当时的会话有效）
+    stopReconcileId = "";
     // T-0572：切会话先把底栏清回占位，避免上一个会话的累计/命中率留在界面上；
     //   随后由详情里的 统计 种子（或下一帧 SSE 统计帧）覆盖。
     renderStatusbar(null);
@@ -3214,6 +3256,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     if (controller) { try { controller.abort(); } catch (e) { /* 已结束 */ } }
     if (!sessionId) { setServerBusy(false); return; }
     var id = sessionId;
+    // T-0640：从这一刻起本会话的空闲收口走「只追加尾部」，不再整段清屏重放
+    stopReconcileId = id;
     taskControl("stop").then(function () {
       return probeQueueSnapshot(id);
     }).then(function (snap) {
@@ -3225,6 +3269,11 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
         startQueuedPoll(id);
       } else {
         setServerBusy(false);
+        // 服务端已空闲：立刻收口式对齐一次（停止路径已代写完终态，这里只补尾部）
+        if (stopReconcileId === id) {
+          stopReconcileId = "";
+          reconcileAfterStop(id);
+        }
       }
     }).catch(function () { /* 网络失败：保留现状，用户可再点一次 */ });
     if (!hadStream) { setStatus("down"); applyRunButtons(); }
@@ -3739,6 +3788,9 @@ window.__lhTest = {
       steerIntoRunning: steerIntoRunning,
       retrySteer: retrySteer,
       refreshCurrentSession: refreshCurrentSession,
+      // T-0640：停止后的收口式对齐（只追加尾部、不清屏）——行为测试直接驱动
+      reconcileAfterStop: reconcileAfterStop,
+      stopStreaming: stopStreaming,
       startQueuedPoll: startQueuedPoll,
       stopQueuedPoll: stopQueuedPoll,
       // T-0555：单拍采样/活动条渲染/历史投影——行为测试直接驱动，不必等真实 2s 节拍
