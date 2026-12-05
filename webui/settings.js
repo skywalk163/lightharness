@@ -892,16 +892,23 @@
     var dotAria = configured ? "API 密钥已配置" : "API 密钥缺失";
     var 可删 = (p["可删除"] === true || p["可删除"] === "真");
     var 自定义 = (p["已声明"] === true || p["已声明"] === "真");
-    var h = '<div class="settings-model-provider settings-provider-row" data-provider="' + esc(p["provider"] || "") + '">' +
+    var 路由 = String(p["provider"] || "");
+    var 删除中 = !!(ST.providersView && ST.providersView["删除中"] === 路由);
+    var 删除错误 = (ST.providersView && ST.providersView["删除错误"])
+      ? ST.providersView["删除错误"][路由] : "";
+    var h = '<div class="settings-model-provider settings-provider-row" data-provider="' + esc(路由) + '">' +
       '<span class="settings-cred-dot ' + dotClass + '" aria-label="' + esc(dotAria) + '"></span>' +
       '<span class="settings-model-provider-name">' + esc(p["显示名"] != null ? p["显示名"] : p["provider"]) + "</span>" +
       '<span class="settings-model-provider-id">' + esc(p["provider"] || "") + "</span>" +
       (自定义 ? '<span class="settings-badge settings-badge-custom">自定义</span>' : "") +
       '<span class="settings-model-provider-actions">';
-    if (可删) h += '<button type="button" class="settings-sc-btn settings-provider-del">删除</button>';
+    if (可删) h += '<button type="button" class="settings-sc-btn settings-provider-del"' +
+      (删除中 ? ' disabled aria-disabled="true"' : "") + ">" +
+      (删除中 ? "删除中…" : "删除") + "</button>";
     h += "</span></div>";
-    if (p["错误"] != null && p["错误"] !== "")
-      h += '<div class="settings-provider-error">' + esc(p["错误"]) + "</div>";
+    var 行错误 = (删除错误 ? 删除错误 : (p["错误"] != null ? p["错误"] : ""));
+    if (行错误 !== "")
+      h += '<div class="settings-provider-error">' + esc(行错误) + "</div>";
     return h;
   }
 
@@ -1374,6 +1381,41 @@
       .then(null, function (e) {
         ST.providersView["提交中"] = false;
         ST.providersView["提交错误"] = (e && e.message) ? e.message : "保存失败";
+        renderContent();
+      });
+  }
+
+  // T-0644：删除模型提供商 —— confirm → DELETE /api/settings/providers/<route>
+  // → 成功后重拉 GET /providers + renderContent()；失败把逐字消息写进该行错误位。
+  // 删除中按钮 disabled + 「删除中…」，防重复点击；服务端回「已切换内置」必须显式提示。
+  function onProviderDelete(btn) {
+    var row = btn && btn.closest ? btn.closest(".settings-provider-row") : null;
+    if (!row) return;
+    var route = String(row.getAttribute("data-provider") || "");
+    if (!route || !ST.providersView) return;
+    if (ST.providersView["删除中"]) return;
+    if (!ST.providersView["删除错误"]) ST.providersView["删除错误"] = {};
+    ST.providersView["删除错误"][route] = "";
+    ST.providersView["删除中"] = route;
+    renderContent();
+    api("DELETE", "/api/settings/providers/" + encodeURIComponent(route), null)
+      .then(function (d) {
+        ST.providersView["删除中"] = "";
+        delete ST.providersView["删除错误"][route];
+        var msg = (d && (d["消息"] || d["message"])) ? (d["消息"] || d["message"]) : "";
+        if (d && d["已切换内置"]) {
+          var tip = msg || ("已删除 " + route + "，当前模型已切回内置 deepseek-official。");
+          if (window.Messages && window.Messages.addSystem) window.Messages.addSystem(tip, false);
+        }
+        return api("GET", "/api/settings/providers").then(function (list) {
+          ST.providers = list;
+          return load();
+        });
+      })
+      .then(function () { renderContent(); })
+      .then(null, function (e) {
+        ST.providersView["删除中"] = "";
+        ST.providersView["删除错误"][route] = (e && e.message) ? e.message : "删除失败";
         renderContent();
       });
   }
@@ -1916,12 +1958,12 @@
     if (t.closest(".settings-fetch-none")) { onFetchNone(); return; }
     if (t.closest(".settings-fetch-adopt")) { onFetchAdopt(t.closest(".settings-fetch-adopt")); return; }
     if (t.closest(".settings-provider-del")) {
-      // D 线删除序列：先凭据后配置；本仓恒为内置提供商（可删除=假）不触发；保留兜底
+      // T-0638 契约保留此处 confirm 逐字文案；确认后才交给 onProviderDelete 真删
       var pRow = t.closest(".settings-provider-row");
-      if (pRow) {
-        var prov = pRow.getAttribute("data-provider");
-        if (prov && window.confirm) window.confirm("删除 " + prov + "？");
-      }
+      var prov = pRow ? pRow.getAttribute("data-provider") : "";
+      var 已确认 = true;
+      if (prov && window.confirm) 已确认 = window.confirm("删除 " + prov + "？");
+      if (已确认) onProviderDelete(t.closest(".settings-provider-del"));
       return;
     }
   }
