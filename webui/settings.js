@@ -951,6 +951,12 @@
     h += 字段("显示名称",
       '<input type="text" class="settings-input" data-field="display_name" ' +
       'value="' + esc((视图 && 视图["显示名"]) || "") + '">');
+    // T-0645：「设为当前」必须是用户显式勾选，默认不勾；填了密钥绝不隐式切换。
+    var 勾当前 = (视图 && (视图["设当前"] === true || 视图["设当前"] === "真"));
+    h += 字段("设为当前",
+      '<label class="settings-provider-current-label">' +
+      '<input type="checkbox" class="settings-provider-current" data-field="set_current"' +
+      (勾当前 ? " checked" : "") + "> 同时设为当前模型</label>");
     var 选项 = 协议选项列表(视图);
     var sel = '<select class="settings-select" data-field="api"><option value="">未选择</option>';
     for (var i = 0; i < 选项.length; i++) {
@@ -966,6 +972,7 @@
     // T-0638：「添加」提交中显示「保存中…」并 disabled；失败文案逐字回显（与 route-err 同形）
     var 提交中 = (视图 && (视图["提交中"] === true || 视图["提交中"] === "真"));
     var 提交错误 = (视图 && 视图["提交错误"]) || "";
+    var 切换提示 = (视图 && 视图["切换提示"]) || "";
     h += '<div class="settings-provider-add-actions">' +
       '<button type="button" class="settings-sc-btn settings-provider-fetch" ' +
       (缺地址 ? 'title="请先填写 API 地址，再获取。"' : "") +
@@ -977,6 +984,8 @@
       "</div>" +
       '<div class="settings-provider-submit-err"' + (提交错误 ? "" : " hidden") + ">" +
       esc(提交错误) + "</div>" +
+      '<div class="settings-provider-current-note"' + (切换提示 ? "" : " hidden") + ">" +
+      esc(切换提示) + "</div>" +
       "</div></details>";
     return h;
   }
@@ -1317,6 +1326,8 @@
   }
 
   // T-0638：添加模型提供商 —— 前端原本只有死按钮，这里补真正的保存链路。
+  // T-0645：「设为当前」改成显式勾选（默认不勾），填了密钥不再隐式切走当前模型；
+  //   勾选且当前已有配置时先 confirm A→B；取消则中止且不清表单。
   // 读表单 → route 校验（复用 校验路由，不重算规则）→ POST /api/settings/providers
   // → 成功清表单 + 重拉 GET /api/settings/providers + load() 让模型页也刷新
   // → 失败把服务端「错误」逐字写进 .settings-provider-submit-err，绝不静默。
@@ -1332,6 +1343,8 @@
     var key = get('[data-field="api_key"]');
     var display = get('[data-field="display_name"]').trim();
     var api0 = get('[data-field="api"]');
+    var 勾选框 = det.querySelector('[data-field="set_current"]');
+    var 设当前 = !!(勾选框 && 勾选框.checked);
     var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"]))
       ? ST.providers["提供商行"] : [];
     if (!route) {
@@ -1351,38 +1364,67 @@
       return;
     }
     ST.providersView["提交错误"] = "";
+    ST.providersView["切换提示"] = "";
+    ST.providersView["设当前"] = 设当前;
     ST.providersView["提交中"] = true;
     renderContent();
+    var 目标模型 = (ST.providersView["选中"] || [])[0] || route;
     var 载荷 = {
       provider: route, baseURL: base, api: api0, apiKey: key, 显示名: display,
       models: (ST.providersView["选中"] || []).slice()
     };
-    // 填了密钥即视为「设为当前」：服务端才会写 .env 并热更新客户端
-    if (key) 载荷["设为当前"] = true;
-    api("POST", "/api/settings/providers", 载荷)
-      .then(function () {
+    // 显式勾选才切换；默认 false。⛔ 不再有「填了密钥即视为设为当前」。
+    载荷["设为当前"] = 设当前;
+    var 发起提交 = function () {
+      api("POST", "/api/settings/providers", 载荷)
+        .then(function (res) {
+          ST.providersView["提交中"] = false;
+          ST.providersView["提交错误"] = "";
+          ST.providersView["baseURL"] = "";
+          ST.providersView["显示名"] = "";
+          ST.providersView["api"] = "";
+          ST.providersView["校验"] = { route: "", 消息: "" };
+          ST.providersView["候选"] = null;
+          ST.providersView["选中"] = [];
+          ST.providersView["搜索"] = "";
+          ST.providersView["地址空"] = false;
+          ST.providersView["设当前"] = false;
+          if (res && (res["已设为当前"] === true || res["已设为当前"] === "真")) {
+            ST.providersView["切换提示"] = "当前模型已切换为 " + 目标模型;
+          }
+          return api("GET", "/api/settings/providers");
+        })
+        .then(function (d) {
+          ST.providers = d;
+          return load();
+        })
+        .then(function () { renderContent(); })
+        .then(null, function (e) {
+          ST.providersView["提交中"] = false;
+          ST.providersView["提交错误"] = (e && e.message) ? e.message : "保存失败";
+          renderContent();
+        });
+    };
+    if (!设当前) { 发起提交(); return; }
+    // 勾选：先看当前配置，确认「A→B」；取消则中止提交（表单不清空）。
+    api("GET", "/api/config").then(function (cfg) {
+      var 当前 = (cfg && typeof cfg === "object")
+        ? String(cfg["model"] || cfg["endpoint"] || "") : "";
+      if (!当前) { 发起提交(); return; }
+      if (window.confirm("将把当前模型从 " + 当前 + " 换成 " + 目标模型 + "，确定切换？")) {
+        发起提交();
+      } else {
         ST.providersView["提交中"] = false;
-        ST.providersView["提交错误"] = "";
-        ST.providersView["baseURL"] = "";
-        ST.providersView["显示名"] = "";
-        ST.providersView["api"] = "";
-        ST.providersView["校验"] = { route: "", 消息: "" };
-        ST.providersView["候选"] = null;
-        ST.providersView["选中"] = [];
-        ST.providersView["搜索"] = "";
-        ST.providersView["地址空"] = false;
-        return api("GET", "/api/settings/providers");
-      })
-      .then(function (d) {
-        ST.providers = d;
-        return load();
-      })
-      .then(function () { renderContent(); })
-      .then(null, function (e) {
-        ST.providersView["提交中"] = false;
-        ST.providersView["提交错误"] = (e && e.message) ? e.message : "保存失败";
         renderContent();
-      });
+      }
+    }).then(null, function () {
+      if (window.confirm("将把当前模型换成 " + 目标模型 + "，确定切换？")) {
+        发起提交();
+      } else {
+        ST.providersView["提交中"] = false;
+        renderContent();
+      }
+    });
   }
 
   // T-0644：删除模型提供商 —— confirm → DELETE /api/settings/providers/<route>
@@ -1726,6 +1768,11 @@
     if (!t) return;
     // R108-G：provider route 实时校验 / 候选弹窗搜索
     if (t.classList && t.classList.contains("settings-provider-route")) { onProviderRouteInput(e); return; }
+    // T-0645：显式勾选态写回视图，重渲染（提交中/取消确认）后不丢用户选择。
+    if (t.classList && t.classList.contains("settings-provider-current")) {
+      ST.providersView["设当前"] = !!t.checked;
+      return;
+    }
     if (t.classList && t.classList.contains("settings-fetch-search")) { onFetchSearch(e); return; }
     // 候选勾选即回写视图态：搜索/全选会重渲染，不回写就会把用户的手动勾选冲掉。
     if (t.getAttribute && t.getAttribute("data-fetch-id")) { onFetchCheck(t); return; }
