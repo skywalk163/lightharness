@@ -61,7 +61,14 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     assert 'st === "steered"' in app, 'app.js 回放必须识别 状态=steered 的 user 记录'
     assert 'st === "steered"' in msg, 'messages.js renderHistory 必须识别 状态=steered'
     # 5) 提示文案把两个手势说清（用户得知道「插入」才是插话）
-    assert 'Enter/发送 = 排队为下一轮' in html or 'Enter 发送（运行中=排下一轮）' in html
+    #    T-0641：运行中任务条的 .rb-label 已删除，语义说明只留输入框 placeholder 这一处；
+    #    「插入」的作用改由按钮 title 承载（title 断言见下一条）。
+    assert '运行中 = 排队下一轮' in html, '输入框 placeholder 必须写明「运行中 = 排队下一轮」'
+    assert '插进当前任务请点「插入」' in html, 'placeholder 必须写明插话走「插入」按钮'
+    assert '任务运行中：Enter/发送' not in html, \
+        '运行中任务条的重复说明行（.rb-label）必须已删除，不许换处再写一遍'
+    assert 'title="插入：在当前任务的下一步之前生效（不会另起一轮）"' in html, \
+        '「插入」按钮 title 必须仍然说明它是插进当前任务'
 
     # 6) 服务端：包装只进上下文 + 消息层落原文 + 回落不覆盖
     assert '段落 包装插话文本(原文)' in light

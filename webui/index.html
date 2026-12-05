@@ -124,9 +124,8 @@
                DOM 只在这里建一次，轮询只改内容，绝不累积节点。 -->
           <ul id="dock-list" class="dock-list"></ul>
         </div>
-        <!-- 运行中任务条：Enter/发送 = 排下一轮；「插入」才是把补充指令送进当前任务（下一步之前生效） -->
+        <!-- 运行中任务条：停止 / 插入 的唯一入口（手势说明由输入框 placeholder 与按钮 title 承载） -->
         <div id="running-bar" class="running-bar" hidden>
-          <span class="rb-label">任务运行中：Enter/发送 = 排队为下一轮；想插进当前任务，点「插入」</span>
           <button type="button" id="steer-btn" class="steer-btn" title="插入：在当前任务的下一步之前生效（不会另起一轮）">插入</button>
           <button type="button" id="task-stop-btn" class="task-stop-btn" title="停止当前任务并杀掉子进程">停止任务</button>
         </div>
@@ -169,7 +168,7 @@
                   title="排队中的消息：同一会话串行执行，会在此轮结束后依次跑">排队中 0</span>
             <button type="button" id="interrupt-btn" class="interrupt-btn" hidden
                     title="立即插话：在本轮结束后、下一轮开始前注入">立即插话</button>
-            <span class="shortcut-hint">Enter 发送（运行中=排下一轮）· Shift+Enter 换行 · 「插入」= 插进当前任务</span>
+            <span class="shortcut-hint">Enter 发送（运行中=排下一轮）· Shift+Enter 换行</span>
             <span class="input-count" id="input-count"></span>
           </span>
         </div>
