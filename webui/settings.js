@@ -107,7 +107,9 @@
     providers: null,      // GET /api/settings/providers（D 线目录）
     providersView: {      // provider 添加表单/发现候选的前端视图状态
       baseURL: "", 显示名: "", api: "", 协议选项: [], 地址空: false, 发现中: false,
-      候选: null, 搜索: "", 选中: [], 无匹配: false
+      候选: null, 搜索: "", 选中: [], 无匹配: false,
+      // T-0638：提交中禁用防重复；提交失败逐字回显在 .settings-provider-submit-err
+      提交中: false, 提交错误: "", 校验: { route: "", 消息: "" }
     },
     // jet-hub（本地提供商枢纽）：GET /api/settings/providers/jet-hub 的探测结果 + 交互态
     jetHub: null,          // {可用, 地址, 地址来源, 有密钥, 密钥来源, 模型, 推荐, 错误}
@@ -954,13 +956,21 @@
     h += 字段("API 协议", sel);
     var 缺地址 = (视图 && (视图["地址空"] === true || 视图["地址空"] === "真"));
     var busy = (视图 && (视图["发现中"] === true || 视图["发现中"] === "真"));
+    // T-0638：「添加」提交中显示「保存中…」并 disabled；失败文案逐字回显（与 route-err 同形）
+    var 提交中 = (视图 && (视图["提交中"] === true || 视图["提交中"] === "真"));
+    var 提交错误 = (视图 && 视图["提交错误"]) || "";
     h += '<div class="settings-provider-add-actions">' +
       '<button type="button" class="settings-sc-btn settings-provider-fetch" ' +
       (缺地址 ? 'title="请先填写 API 地址，再获取。"' : "") +
       (busy ? ' disabled aria-busy="true"' : "") + ">" +
       esc(busy ? "正在询问提供商…" : "获取可用模型") + "</button>" +
-      '<button type="button" class="settings-confirm-go settings-provider-submit">添加</button>' +
-      "</div></div></details>";
+      '<button type="button" class="settings-confirm-go settings-provider-submit"' +
+      (提交中 ? ' disabled aria-busy="true"' : "") + ">" +
+      esc(提交中 ? "保存中…" : "添加") + "</button>" +
+      "</div>" +
+      '<div class="settings-provider-submit-err"' + (提交错误 ? "" : " hidden") + ">" +
+      esc(提交错误) + "</div>" +
+      "</div></details>";
     return h;
   }
 
@@ -1248,6 +1258,7 @@
     var route = String(t.value || "");
     var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"])) ? ST.providers["提供商行"] : [];
     var r = 校验路由(route, 行集);
+    ST.providersView["提交错误"] = ""; // 用户重新输入即清掉上次提交失败文案
     var err = t.parentNode ? t.parentNode.querySelector(".settings-provider-route-err") : null;
     if (r["消息"]) {
       if (err) { err.textContent = r["消息"]; err.hidden = false; }
@@ -1294,6 +1305,76 @@
         ST.providersView["选中"] = [];
         // 端点 400 逐字回显（缺地址 / 其它）
         ST.providersView["fetchErr"] = (e && e.message) ? e.message : "获取失败";
+        renderContent();
+      });
+  }
+
+  // T-0638：添加模型提供商 —— 前端原本只有死按钮，这里补真正的保存链路。
+  // 读表单 → route 校验（复用 校验路由，不重算规则）→ POST /api/settings/providers
+  // → 成功清表单 + 重拉 GET /api/settings/providers + load() 让模型页也刷新
+  // → 失败把服务端「错误」逐字写进 .settings-provider-submit-err，绝不静默。
+  function onProviderSubmit(btn) {
+    var det = btn && btn.closest ? btn.closest(".settings-provider-add") : null;
+    if (!det || ST.providersView["提交中"]) return;
+    var get = function (sel) {
+      var n = det.querySelector(sel);
+      return n ? String(n.value == null ? "" : n.value) : "";
+    };
+    var route = get('[data-field="route"]').trim();
+    var base = get('[data-field="base_url"]').trim();
+    var key = get('[data-field="api_key"]');
+    var display = get('[data-field="display_name"]').trim();
+    var api0 = get('[data-field="api"]');
+    var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"]))
+      ? ST.providers["提供商行"] : [];
+    if (!route) {
+      ST.providersView["提交错误"] = "请输入有效的包名或地址";
+      renderContent();
+      return;
+    }
+    var r = 校验路由(route, 行集);
+    if (r["消息"]) {
+      ST.providersView["提交错误"] = r["消息"];
+      renderContent();
+      return;
+    }
+    if (!base) {
+      ST.providersView["提交错误"] = "请先填写 API 地址，再添加。";
+      renderContent();
+      return;
+    }
+    ST.providersView["提交错误"] = "";
+    ST.providersView["提交中"] = true;
+    renderContent();
+    var 载荷 = {
+      provider: route, baseURL: base, api: api0, apiKey: key, 显示名: display,
+      models: (ST.providersView["选中"] || []).slice()
+    };
+    // 填了密钥即视为「设为当前」：服务端才会写 .env 并热更新客户端
+    if (key) 载荷["设为当前"] = true;
+    api("POST", "/api/settings/providers", 载荷)
+      .then(function () {
+        ST.providersView["提交中"] = false;
+        ST.providersView["提交错误"] = "";
+        ST.providersView["baseURL"] = "";
+        ST.providersView["显示名"] = "";
+        ST.providersView["api"] = "";
+        ST.providersView["校验"] = { route: "", 消息: "" };
+        ST.providersView["候选"] = null;
+        ST.providersView["选中"] = [];
+        ST.providersView["搜索"] = "";
+        ST.providersView["无匹配"] = false;
+        ST.providersView["地址空"] = false;
+        return api("GET", "/api/settings/providers");
+      })
+      .then(function (d) {
+        ST.providers = d;
+        return load();
+      })
+      .then(function () { renderContent(); })
+      .then(null, function (e) {
+        ST.providersView["提交中"] = false;
+        ST.providersView["提交错误"] = (e && e.message) ? e.message : "保存失败";
         renderContent();
       });
   }
@@ -1808,6 +1889,8 @@
     if (t.closest(".settings-onboarding-main")) { onOnboardingSave(t.closest(".settings-onboarding-main")); return; }
     if (t.closest(".settings-onboarding-skip")) { onOnboardingSkip(t.closest(".settings-onboarding-skip")); return; }
     // R108-G：provider 表单 / 候选弹窗
+    // T-0638：submit 分支与 fetch 分支并列；删除分支保持现状（只弹 confirm，不真删）
+    if (t.closest(".settings-provider-submit")) { onProviderSubmit(t.closest(".settings-provider-submit")); return; }
     if (t.closest(".settings-provider-fetch")) { onProviderFetch(t.closest(".settings-provider-fetch")); return; }
     if (t.closest(".settings-fetch-close")) { onFetchClose(); return; }
     if (t.closest(".settings-fetch-all")) { onFetchAll(); return; }
