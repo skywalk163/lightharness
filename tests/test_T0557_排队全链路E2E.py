@@ -9,18 +9,20 @@
   1. 断流重连：首轮流式请求发出后客户端直接断开（模拟刷新）→ GET /queue 仍 忙=true；
      轮次结束后 GET /api/sessions/:id 有完整 user/assistant。
      （服务端断流语义：src/web服务器.light:3559-3561「流发送失败只跳出写帧，后台线程跑完落盘」）
-     卡面还要求「执行项心跳在走」——实测首轮直跑时 执行=null（执行项只在 队出队 时登记），
-     这条缺口单独用 xfail 记录，见 test_断流后执行项与心跳应可见。
+     卡面还要求「执行项心跳在走」——执行项原先只在 队出队 时登记，直跑轮次 执行=null；
+     T-0633 已改成「开跑即登记」，见 test_断流后执行项与心跳应可见。
   2. 刷新后排队不重复：断流后发第二条 → 202 位置 1；前端行为用例（node + DOM 桩）
      断言气泡保留、输入框为空、活动条出现「排队 1 条」。
   3. 回执顺序：长轮次结束后排队项被执行，消息顺序 user → assistant → [完成]，
      [完成] 位置在 assistant 之后（记完成时间 也在入队之后：src/会话存储.light:344）。
   4. 孤儿兜底：首轮 stream:false 占用会话 → 第二条 202 → 10 秒内执行落库。
-     实测该路径不可达（同步轮次堵死事件循环，第二条拿到 200 而非 202），已按红线写成
-     xfail + 理由（test_孤儿兜底_非流式占用时第二条应排队落库）。
+     T-0633：非流式整轮已挪进工作线程，事件循环不再被堵（见
+     test_孤儿兜底_非流式占用时第二条应排队落库）。
   5. 卡死可中止：排队轮次执行中停止 → 10 秒内 忙=false / 深度=0，随后新消息不再排队；
      失败路径必须有 [失败] 回执（src/web服务器.light:3422-3429 / 3259-3263）。
-     注：mock 真正「永不返回」的两条期望当前不成立，同样 xfail + 理由，由后续卡 **T-0633** 承接（原写 T-0558，该号段已被 LightPrism 占用）。
+     T-0633 清账（原 xfail 理由指向一个从未存在的卡号，该号段已被 LightPrism 占用）：
+     /queue 派生「无响应」+ 真卡死可强制释放会话占用，两条期望见
+     test_卡死时队列状态应为无响应 / test_永不返回时可停止并释放。
   6. node --check webui/app.js webui/messages.js 通过。
 
 实现约定（照 T-0490/T-0556 的做法）：
@@ -87,9 +89,9 @@ def _env(extra=None):
 # mock LLM：按「最后一条 user 文本」选时序
 #   断流首轮  —— 0.8s 先推一帧（证明真流式），再挂 4.2s 才收尾（客户端在中间断开）
 #   排队第二条 —— 0.3s（被排队后立刻跑完）
-#   停止首轮   —— 5s；停止排队 —— 5s（留出「出队执行中再点停止」的窗口）
+#   停止首轮   —— 5s；停止排队 —— 1.5s（T-0633：留出「执行中再点停止」且能轮末收口的窗口）
 #   孤儿首轮   —— 5s（stream:false 占住会话）；孤儿排队 —— 0.3s
-#   HANG      —— 永不返回（只用于 xfail 用例记录现状）
+#   HANG      —— 永不返回（T-0633：卡死/无响应/强制释放三条判据用）
 # ---------------------------------------------------------------------------
 _MOCK = r'''
 import json
@@ -153,7 +155,10 @@ class 处理器(BaseHTTPRequestHandler):
             return
 
         if "停止排队" in user:
-            time.sleep(5.0)
+            # T-0633：1.5s——本用例要停的是「跑得动、能在轮末收口」的轮次，
+            #   给宽限（LH_STOP_GRACE_SEC 默认 5s）留足余量走正常停止路径（已产出内容要保住）；
+            #   「真卡死强制释放」由 HANG 那条用例覆盖。
+            time.sleep(1.5)
             text = "排队轮输出 停止"
         elif "停止首轮" in user:
             time.sleep(5.0)
@@ -219,6 +224,9 @@ class _Server:
             'HARNESS_WEB_LIFETIME': '900', 'HARNESS_WEB_MOCK': '0',
             'HARNESS_ENDPOINT': llm.endpoint, 'HARNESS_API_KEY': 'mock-key',
             'HARNESS_MODEL': 'mock',
+            # T-0633：把「无响应」派生窗口压到秒级（生产默认 120s，见 取队列停滞秒）。
+            #   判据本身不变：心跳静默 ≥ 阈值 → /queue 执行项状态派生为「无响应」。
+            'LH_QUEUE_STALL_SEC': '2',
         })
         self._log = open(self.log_path, 'w', encoding='utf-8')
         self.proc = subprocess.Popen([sys.executable, RUNNER, SERVER_SCRIPT],
@@ -449,11 +457,17 @@ def test_断流重连_刷新后排队_回执顺序(srv):
     assert i_done_evt > i_assist_queue, '[完成] 必须在 assistant 之后（回执提前是 T-0554 的根因）：%s' % texts[-12:]
 
     # [完成] 的时间戳也要晚于入队时刻（记完成时间 在跑完那一轮之后写）
-    st, cur = srv.get('/api/sessions/current?session=%s' % sid)
-    assert st == 200, cur[:300]
-    meta = json.loads(cur)
+    # T-0633：回执 [完成] 先落、完成时间 后落（同一线程里两次写），这里必须轮询，
+    #   不能刚看到 [完成] 就断言元数据（否则是测试自己在抢跑）。
+    def _meta_有完成时间():
+        st, cur = srv.get('/api/sessions/current?session=%s' % sid)
+        if st != 200:
+            return None
+        m = json.loads(cur)
+        return m if str(m.get('完成时间') or '') else None
+    meta = _wait_until(_meta_有完成时间, timeout=10) or {}
+    assert meta, '会话元数据缺 完成时间：%s' % srv.get('/api/sessions/current?session=%s' % sid)[1][:300]
     ft = str(meta.get('完成时间') or '')
-    assert ft, '会话元数据缺 完成时间：%s' % meta
     assert ft >= enqueue_ts, '完成时间 %s 不应早于入队时刻 %s' % (ft, enqueue_ts)
 
     # 收口：占用释放、队列清空（可继续对话）
@@ -463,14 +477,10 @@ def test_断流重连_刷新后排队_回执顺序(srv):
 
 
 # ---------------------------------------------------------------------------
-# 判据 4 现状记录：stream:false 占住会话时，第二条应 202 且 10s 内落库
-#   ——实测整轮把事件循环堵死，第二条连 202 都拿不到（红线上限 = xfail + 理由）
+# 判据 4：stream:false 占住会话时，第二条应 202 且 10s 内落库
+#   T-0633 清账：非流式整轮已挪进工作线程，事件循环不再被堵（此条原为 xfail）
 # ---------------------------------------------------------------------------
 @pytest.mark.timeout(300)
-@pytest.mark.xfail(strict=False, reason=(
-    'T-0633 待开卡：stream:false 轮次在 asyncio 事件循环里同步跑（src/web服务器.light:1240-1480，'
-    '跑一轮 全程无 await），整轮期间 /health、/queue、/api/task/* 与第二条消息全部堵在连接里；'
-    '实测首轮 5s 时 /health 也要等 4.8s，第二条拿到的是 200 而不是 202 → 「孤儿兜底」在这条路径上不可达'))
 def test_孤儿兜底_非流式占用时第二条应排队落库(srv):
     sid = 't0557-orphan'
     box = {}
@@ -496,6 +506,8 @@ def test_孤儿兜底_非流式占用时第二条应排队落库(srv):
     st2, body2 = srv.chat(sid, '孤儿排队 T0557', stream=False)
     print('首轮进行中第二条 → %s（耗时 %.2fs）%s' % (st2, time.time() - t1, body2[:200]))
     assert st2 == 202, '占用中第二条应 202 排队（实际 %s，耗时 %.2fs）' % (st2, time.time() - t1)
+    # T-0633：202 必须在首轮还没跑完时就回来（事件循环不被整轮堵死）
+    assert time.time() - t1 < 5, '第二条排队判定被首轮堵住了：耗时 %.2fs' % (time.time() - t1)
 
     rows = _wait_until(lambda: (lambda r: r if any('排队轮输出 孤儿' in str(x.get('内容', '')) for x in r)
                                 and any(str(x.get('内容', '')).startswith('[完成]') for x in r) else None)(_rows(srv, sid)),
@@ -531,6 +543,10 @@ def test_排队轮次执行中可停止且失败回执可见(srv):
     ok = _wait_until(lambda: any(t.startswith('[开始]') and queued_text in t for t in _texts(_rows(srv, sid))),
                      timeout=15)
     assert ok, '排队项应被取出执行（短窗口内应能看到 [开始]）：%s' % _texts(_rows(srv, sid))[-10:]
+    # T-0633：光看到 [开始] 还不够——「出队 → 下一圈开头」之间有一个安全边界，此时打停止
+    #   会让本轮根本不执行（没有已产出内容可保）。等执行项步号 ≥ 1（模型步已开跑）再停。
+    assert _wait_until(lambda: ((_queue(srv, sid).get('执行') or {}).get('步号') or 0) >= 1, timeout=8), \
+        '排队轮应真的开跑（执行项步号 ≥ 1）：%s' % _queue(srv, sid)
 
     q = _queue(srv, sid)
     assert q.get('忙') is True, '执行中应 忙=true：%s' % q
@@ -541,9 +557,11 @@ def test_排队轮次执行中可停止且失败回执可见(srv):
     st, sb = srv.post('/api/task/stop', {'session_id': sid})
     assert st == 200 and json.loads(sb).get('ok') is True, (st, sb[:300])
 
-    q2 = _wait_until(lambda: (lambda x: x if x.get('忙') is False and int(x.get('深度') or 0) == 0 else None)(_queue(srv, sid)),
+    q2 = _wait_until(lambda: (lambda x: x if (x.get('忙') is False and int(x.get('深度') or 0) == 0) else None)(_queue(srv, sid)),
                      timeout=10)
     elapsed = time.time() - t0
+    # 排障锚点：停止到释放的耗时 / 停止回包 / 行尾 12 条（一眼看出是「轮末收口」还是「强制释放」）
+    print('释放耗时 %.2fs 回包 %s；行尾=%s' % (elapsed, sb[:160], _texts(_rows(srv, sid))[-12:]))
     assert q2, '停止后 10s 内应 忙=false/深度=0（实测 %.1fs）：%s' % (elapsed, _queue(srv, sid))
     assert elapsed < 10, '停止释放耗时 %.1fs 应 < 10s' % elapsed
 
@@ -560,13 +578,9 @@ def test_排队轮次执行中可停止且失败回执可见(srv):
 
 
 # ---------------------------------------------------------------------------
-# 判据 1 现状记录：首轮「直跑」时没有执行项/心跳（红线上限 = xfail + 理由）
+# 判据 1：首轮「直跑」也必须有执行项/心跳（T-0633 清账，此条原为 xfail）
 # ---------------------------------------------------------------------------
 @pytest.mark.timeout(300)
-@pytest.mark.xfail(strict=False, reason=(
-    'T-0633 待开卡：执行项只在 队出队 时登记（src/会话队列.light:276-289），'
-    '直接开跑的轮次（含刷新后仍在跑的那一轮）在 /queue 里只有 忙=true、执行=null、'
-    '心跳无落点 → 前端活动条看不见这一轮，也就没有「停止本轮」入口'))
 def test_断流后执行项与心跳应可见(srv):
     sid = 't0557-drop2'
     srv.stream_and_hangup(sid, '断流首轮 E2E T0557')
@@ -580,12 +594,9 @@ def test_断流后执行项与心跳应可见(srv):
 
 
 # ---------------------------------------------------------------------------
-# 判据 5 现状记录：真「永不返回」时的两条期望（红线上限 = xfail + 理由）
+# 判据 5：真「永不返回」时，/queue 必须派生「无响应」（T-0633 清账，原为 xfail）
 # ---------------------------------------------------------------------------
 @pytest.mark.timeout(300)
-@pytest.mark.xfail(strict=False, reason=(
-    'T-0633 待开卡：/queue 执行项状态恒为「执行中」，服务端没有「无响应」口径'
-    '（src/会话队列.light:368-376 原样回执行项状态；webui/app.js:1089/1135 只在前端按心跳 45s 判停滞）'))
 def test_卡死时队列状态应为无响应(srv):
     sid = 't0557-hang1'
 
@@ -597,17 +608,19 @@ def test_卡死时队列状态应为无响应(srv):
 
     threading.Thread(target=hang, daemon=True).start()
     assert _wait_until(lambda: _queue(srv, sid).get('忙') is True, timeout=8), '卡死时 忙 应为 true'
-    qj = _queue(srv, sid)
+    # T-0633：心跳静默 ≥ 阈值（本文件把 LH_QUEUE_STALL_SEC 压到 2s）→ 状态派生 无响应
+    qj = _wait_until(lambda: (lambda x: x if ((x.get('执行') or {}).get('状态') == '无响应') else None)(_queue(srv, sid)),
+                     timeout=10) or {}
+    print('实际 /queue=%s' % json.dumps(_queue(srv, sid), ensure_ascii=False))
     exe = qj.get('执行') or {}
-    print('实际 /queue=%s' % json.dumps(qj, ensure_ascii=False))
     assert exe.get('状态') == '无响应', '卡死时执行项状态应为「无响应」（实际 %r，执行项=%r）' % (
         exe.get('状态'), exe)
+    assert qj.get('停滞') is True, '/queue 顶层应带 停滞=true：%r' % qj
+    # 只增字段：既有 忙/深度/待办 形状不动
+    assert qj.get('忙') is True and isinstance(qj.get('待办'), list)
 
 
 @pytest.mark.timeout(300)
-@pytest.mark.xfail(strict=False, reason=(
-    'T-0633 待开卡：停止只置标志 + 代理.终止 只置中止标志（src/代理.light:395-397），'
-    '进行中的模型 HTTP 请求（客户端 60s 超时）无法中断 → 忙 长期为 true，10s 内不可能释放'))
 def test_永不返回时可停止并释放(srv):
     sid = 't0557-hang2'
 
@@ -624,8 +637,13 @@ def test_永不返回时可停止并释放(srv):
     st, sb = srv.post('/api/task/stop', {'session_id': sid})
     assert st == 200 and json.loads(sb).get('ok') is True, (st, sb[:300])
 
-    q = _wait_until(lambda: (lambda x: x if x.get('忙') is False else None)(_queue(srv, sid)), timeout=10)
+    q = _wait_until(lambda: (lambda x: x if (x.get('忙') is False and int(x.get('深度') or 0) == 0) else None)(_queue(srv, sid)),
+                    timeout=10)
     assert q, '停止后 10s 内应释放占用（现状：卡在模型请求里）：%s' % _queue(srv, sid)
+    # T-0633：释放的是**会话占用**（不硬杀线程，线程自己收尾），中止回执必须可见
+    texts = _texts(_rows(srv, sid))
+    assert any(t.startswith('[失败]') and 'HANG 永不返回' in t for t in texts), \
+        '强制释放路径必须有可见中止回执：%s' % texts[-10:]
 
 
 # ---------------------------------------------------------------------------
