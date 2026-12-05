@@ -44,6 +44,19 @@ def _fn_body(src, header, stop_headers):
     return src[start:end]
 
 
+def _fn_header(src, name):
+    """按函数名取**真实**签名头（含参数表），不写死参数。
+
+    为什么（T-0636）：本文件原先两处写死 'function sendMessage(overrideText)'，
+    而 T-0631 给 sendMessage 加了 `opts`（运行中 Enter=插队）→ `_fn_body` 的
+    `src.index(header)` 直接抛 ValueError，两条用例静默变红，还把 T-0635 的提交闸门
+    卡成 failed。现在只认函数名，参数表随实现漂；真找不到函数才报错。
+    """
+    m = re.search(r'function\s+' + re.escape(name) + r'\s*\([^)]*\)', src)
+    assert m, '找不到函数 %s（被改名/拆掉了？）' % name
+    return m.group(0)
+
+
 # --------------------------------------------------------------------------- #
 # 1. selectSession 不再「提示 + return」拦人
 # --------------------------------------------------------------------------- #
@@ -109,7 +122,7 @@ def test_abort竞态有世代号校验():
                       ['// 切换后给一句中文交代'])
     assert 'turnEpoch += 1' in helper, '切走时没有作废老轮次'
 
-    send = _fn_body(app, 'function sendMessage(overrideText)', ['function handleHttpError('])
+    send = _fn_body(app, _fn_header(app, 'sendMessage'), ['function handleHttpError('])
     assert 'var myEpoch = turnEpoch;' in send, '本轮没有快照 epoch'
     # 响应/收尾/异常/收口四条路径都要先比对轮次存活。
     # T-0490 把裸 isTurnAlive(myEpoch) 收敛成 serialAlive()（= mySerial === sendSerial &&
@@ -195,7 +208,12 @@ def test_停止按钮与红线():
     assert 'Messages.clear' not in stop and 'rollbackTurn' not in stop, '停止按钮被改成回滚语义'
 
     # 用户主动中止仍走 AbortError → finalizeTurn（与「发送失败回滚」区分开）
-    send = _fn_body(app, 'function sendMessage(overrideText)', ['function handleHttpError('])
+    send = _fn_body(app, _fn_header(app, 'sendMessage'), ['function handleHttpError('])
+    # T-0636 防漂移：①签名里必须有 opts（T-0631「运行中 Enter=插队」依赖它）；
+    #   ②函数体必须真截到（含 .catch），否则下面按字符串切分会在别处静默错位。
+    assert 'opts' in _fn_header(app, 'sendMessage'), \
+        'sendMessage 的 opts 参数被拆掉了（T-0631 的运行中插队依赖它）'
+    assert '.catch(function (err)' in send, 'sendMessage 函数体没截全（签名/边界又漂了）'
     catch = send[send.index('.catch(function (err)'):]
     abort_seg = catch[:catch.index('} else if (started)')]
     assert 'err.name === "AbortError"' in abort_seg, 'AbortError 分支被拆掉'
