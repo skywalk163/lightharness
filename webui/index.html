@@ -119,6 +119,10 @@
           </div>
           <div id="queue-bar-head" class="qb-head" hidden></div>
           <ul id="queue-bar-list" class="qb-list"></ul>
+          <!-- T-0634：QueueDock —— 队列项的目标（下一步/下一轮）与状态（等待中/转移中/已执行/未生效）。
+               状态全部由服务端 GET /api/sessions/:id/dock 驱动；「转移这一条」把 next-turn 改投 next-step。
+               DOM 只在这里建一次，轮询只改内容，绝不累积节点。 -->
+          <ul id="dock-list" class="dock-list"></ul>
         </div>
         <!-- 运行中任务条：Enter/发送 = 排下一轮；「插入」才是把补充指令送进当前任务（下一步之前生效） -->
         <div id="running-bar" class="running-bar" hidden>

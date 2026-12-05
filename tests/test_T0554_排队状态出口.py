@@ -14,6 +14,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,13 @@ import urllib.error
 import urllib.request
 
 import pytest
+
+# T-0636：本文件每条用例要么起一次真服务（setup 实测 37~40s），要么跑一整只 Light 运行时
+#   （_run_light 实测 38~41s），而仓库默认 addopts 只给每个用例 60s 预算 —— 冷启动/机器有负载时
+#   会在 t.join(...) 处被 pytest-timeout 直接打断，看起来像「产品卡死」，其实是预算不够
+#   （T-0635 的提交闸门就撞过这条）。这里给整文件 300s 预算；
+#   **join(timeout=120) 与所有等待上限保持原值**，不是靠放宽超时掩盖卡死。
+pytestmark = pytest.mark.timeout(300)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, '运行.py')
@@ -595,13 +603,16 @@ _ORPHAN_DRIVER = '''
 def test_孤儿兜底非流式占用后202入队(tmp_path):
     rc, out, err = _run_light(_ORPHAN_DRIVER, tmp_path, timeout=60)
     assert rc == 0, '驱动失败 rc=%d\n%s\n%s' % (rc, out, err[-2000:])
-    kv = {}
-    for line in out.splitlines():
-        if '=' in line:
-            k, v = line.split('=', 1)
-            kv.setdefault(k.strip(), v.strip())
-    assert kv.get('拉起') == 'True', '队列有待办且空闲时应能拉起消费：\n' + out
-    assert kv.get('深') == '0', '排队项未被消费：\n' + out
-    assert kv.get('忙') == 'False', '消费完成后占用未释放：\n' + out
+
+    # T-0636：消费线程的 打印 与驱动主线程的 打印 可能拼到同一行
+    #   （实测 "排队待办消费失败：'NoneType' …拉起=True"），按行切 key=value 会漏键。
+    #   改成按「键=」取首个值，顺带容忍前后粘连的文字。
+    def _kv(name):
+        m = re.search(r'(?:^|\s)' + re.escape(name) + r'=([^\s]+)', out)
+        return m.group(1) if m else None
+
+    assert _kv('拉起') == 'True', '队列有待办且空闲时应能拉起消费：\n' + out
+    assert _kv('深') == '0', '排队项未被消费：\n' + out
+    assert _kv('忙') == 'False', '消费完成后占用未释放：\n' + out
     assert any('[失败]' in x or '[完成]' in x for x in out.splitlines()), \
         '排队项应有可见完成/失败回执：\n' + out
