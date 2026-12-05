@@ -2064,11 +2064,18 @@
   function 降级提示(生效参数) {
     var items = (生效参数 && Array.isArray(生效参数["降级项"])) ? 生效参数["降级项"] : [];
     var parts = [];
+    // T-0639：降级项不是「功能没做完」，而是「设置已保存、界面不按它显示」。
+    //   每条都给出用户看得见的影响；不再用「暂未落地」造成整个模块未完工的误判。
+    var 界面影响 = {
+      "工作步骤展示": "工具调用细节的展示暂无效果",
+      "性能与用量": "性能与用量的展示详细程度暂无效果"
+    };
     for (var i = 0; i < items.length; i++) {
       var it = String(items[i]);
       if (it === "语言") parts.push("英文文案未接入（降级项）");
       else if (it === "权限") parts.push("权限预设为自定义档，按默认档位回落（降级项）");
-      else parts.push(it + " 暂未落地（降级项）");
+      else if (界面影响[it]) parts.push(it + "：该项设置已保存，界面" + 界面影响[it] + "（降级项）");
+      else parts.push(it + "：该项设置已保存，但界面暂无效果（降级项）");
     }
     return parts.join("；");
   }
