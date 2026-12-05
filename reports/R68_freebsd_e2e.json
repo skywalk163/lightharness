@@ -1,15 +1,15 @@
 {
   "round": "R68",
   "title": "FreeBSD 远程机 e2e 验证 + 交叉回归",
-  "timestamp": "2026-09-19T08:38:19Z",
+  "timestamp": "2026-12-05T07:05:36Z",
   "environment": {
     "os": "FreeBSD",
-    "kernel": "15.1-STABLE",
+    "kernel": "15.1-RELEASE-p1",
     "arch": "amd64",
-    "cpu": "8",
-    "memory_mb": 16339,
-    "python": "3.12.14",
-    "clang": "version 21.1.8 (https://github.com/llvm/llvm-project.git llvmorg-21.1.8-0-g2078da43e25a)"
+    "cpu": "12",
+    "memory_mb": 65416,
+    "python": "3.12.13",
+    "clang": "version 19.1.7 (https://github.com/llvm/llvm-project.git llvmorg-19.1.7-0-gcd708029e0b2)"
   },
   "jail_binary": {
     "path": "/usr/local/sbin/dsh-jail-run",
@@ -86,59 +86,75 @@
     {
       "name": "jail_readonly_basic",
       "rc": 0,
-      "elapsed_sec": 1,
+      "elapsed_sec": 8,
       "passed": true,
-      "output_tail": ""
+      "output_tail": "dsh-jail-net: mode=controlled-nat jail=dsh1796441915 ip=10.0.10.238/24 subnet=10.0.10.0/24 gateway=10.0.10.1 bridge=bridge0 allow=host-pf-default"
     },
     {
       "name": "jail_readonly_deny_write",
       "rc": 0,
-      "elapsed_sec": 0,
+      "elapsed_sec": 5,
       "passed": true,
       "output_tail": ""
     },
     {
       "name": "jail_readonly_bin_readable",
       "rc": 0,
-      "elapsed_sec": 0,
+      "elapsed_sec": 9,
       "passed": true,
-      "output_tail": ""
+      "output_tail": "dsh-jail-net: mode=controlled-nat jail=dsh1796440977 ip=10.0.10.237/24 subnet=10.0.10.0/24 gateway=10.0.10.1 bridge=bridge0 allow=host-pf-default"
     },
     {
       "name": "jail_workspace_write",
       "rc": 0,
-      "elapsed_sec": 0,
+      "elapsed_sec": 7,
       "passed": true,
-      "output_tail": "hello"
+      "output_tail": "dsh-jail-net: mode=controlled-nat jail=dsh1796440639 ip=10.0.10.211/24 subnet=10.0.10.0/24 gateway=10.0.10.1 bridge=bridge0 allow=host-pf-default hello"
     },
     {
       "name": "jail_workspace_deny_etc",
       "rc": 0,
-      "elapsed_sec": 0,
+      "elapsed_sec": 8,
       "passed": true,
       "output_tail": ""
+    },
+    {
+      "name": "jail_network_default_reachable",
+      "rc": 0,
+      "elapsed_sec": 8,
+      "passed": true,
+      "output_tail": "dsh-jail-net: mode=controlled-nat jail=dsh1796443964 ip=10.0.10.200/24 subnet=10.0.10.0/24 gateway=10.0.10.1 bridge=bridge0 allow=host-pf-default"
+    },
+    {
+      "name": "jail_network_optout_blocked",
+      "rc": 0,
+      "elapsed_sec": 4,
+      "passed": true,
+      "output_tail": ""
+    },
+    {
+      "name": "jail_network_controlled_identity",
+      "rc": 0,
+      "elapsed_sec": 9,
+      "passed": true,
+      "output_tail": "dsh-jail-net: mode=controlled-nat jail=dsh1796443748 ip=10.0.10.212/24 subnet=10.0.10.0/24 gateway=10.0.10.1 bridge=bridge0 allow=host-pf-default"
     }
   ],
   "summary": {
-    "total": 13,
-    "passed": 10,
-    "failed": 3,
-    "skipped": 0,
-    "jail_e2e_passed": 5,
-    "jail_e2e_total": 5,
-    "cross_passed": 5,
-    "cross_total": 8,
-    "platform_differences_found": 2
+    "total": 8,
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0
   },
   "blockers": [],
   "notes": [
     "R66/R67 产物已就位：套接字、事件循环、沙箱_freebsd、沙箱策略、沙箱升级、dsh-jail-run.c",
     "PTY 伪终端在 FreeBSD 上通过（openpty + sh 外壳适配）",
     "进程树 POSIX 分支（setsid/killpg）在 FreeBSD 上实测通过",
-    "dsh-jail-run 使用 ip4=disable/ip6=disable 现代语法，兼容 FreeBSD 15.1",
+    "T-0637：jail 默认联网走受控 NAT（vnet + epair + 宿主 pf nat 10.0.10.0/24）；显式 --no-network / DSH_JAIL_NETWORK=0 断网；pf 未启用或缺 nat 规则时运行器 fail-closed，绝不退回 ip4=inherit",
+    "T-0637：目标白名单由宿主 pf 提供（运行环境前置条件，本仓不改 pf.conf）；本脚本断言白名单内 192.168.1.5:3000 默认可达、断网不可达、jail 具备独立 10.0.10.x 身份；非白名单拒绝因测试环境白名单不可配而未单列",
     "jail e2e 需 sudo 权限（nullfs 加载、jail 创建、setuid 二进制安装）",
-    "Jail e2e 全部 5 项通过：read-only 基本执行、read-only 拒绝写、read-only /bin 可读、workspace-write 允许写、workspace-write 拒绝写 /etc",
-    "发现 2 项 FreeBSD socket 平台差异：SO_REUSEADDR getsockopt 返回 4（非布尔）、socketpair(AF_INET) 不支持（仅 AF_UNIX）"
+    "本轮 2026-12-05 仅复跑 jail e2e（--jail-only），cross_validation 保留 2026-09-19 历史结果，未在本轮重跑。"
   ],
   "platform_differences": [
     {

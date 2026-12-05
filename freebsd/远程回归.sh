@@ -205,34 +205,52 @@ if [ "$CROSS_ONLY" = "0" ] && [ "$SKIP_JAIL" = "0" ]; then
     WS="/tmp/r68_jail_ws_$$"
     mkdir -p "$WS"
 
-    # 测试1: confine 选择 jail bin，full enforcement
-    echo "  [1/5] read-only 基本执行..."
+    # 测试1: confine 选择 jail bin，full enforcement（T-0637 起默认联网：受控 NAT）
+    echo "  [1/8] read-only 基本执行..."
     R=$(run_cmd_test "jail_readonly_basic" \
       "sudo $JAIL_BIN --workspace $WS --mode read-only -- true" 30)
     JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
 
     # 测试2: read-only 拒绝写 workspace（期望非0退出，! 取反使测试通过）
-    echo "  [2/5] read-only 拒绝写..."
+    echo "  [2/8] read-only 拒绝写..."
     R=$(run_cmd_test "jail_readonly_deny_write" \
       "! sudo $JAIL_BIN --workspace $WS --mode read-only -- /bin/sh -c 'echo x > /workspace/denied.txt' >/dev/null 2>&1" 30)
     JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
 
     # 测试3: read-only /bin 可读可执行
-    echo "  [3/5] read-only /bin 可读..."
+    echo "  [3/8] read-only /bin 可读..."
     R=$(run_cmd_test "jail_readonly_bin_readable" \
       "sudo $JAIL_BIN --workspace $WS --mode read-only -- /bin/ls /bin >/dev/null" 30)
     JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
 
     # 测试4: workspace-write 允许写 workspace，落到宿主路径
-    echo "  [4/5] workspace-write 允许写..."
+    echo "  [4/8] workspace-write 允许写..."
     R=$(run_cmd_test "jail_workspace_write" \
       "sudo $JAIL_BIN --workspace $WS --mode workspace-write -- /bin/sh -c 'echo hello > /workspace/r68_test.txt && cat /workspace/r68_test.txt'" 30)
     JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
 
     # 测试5: workspace-write 拒绝写 /etc（期望非0退出，! 取反使测试通过）
-    echo "  [5/5] workspace-write 拒绝写 /etc..."
+    echo "  [5/8] workspace-write 拒绝写 /etc..."
     R=$(run_cmd_test "jail_workspace_deny_etc" \
       "! sudo $JAIL_BIN --workspace $WS --mode workspace-write -- /bin/sh -c 'echo x > /etc/denied.txt' >/dev/null 2>&1" 30)
+    JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
+
+    # 测试6（T-0637）: 默认联网经受控 NAT 可达白名单地址（Gitea 192.168.1.5:3000）
+    echo "  [6/8] 默认联网可达白名单..."
+    R=$(run_cmd_test "jail_network_default_reachable" \
+      "sudo $JAIL_BIN --workspace $WS --mode read-only -- /bin/sh -c \"curl -sS -m 5 -o /dev/null -w '%{http_code}' http://192.168.1.5:3000/ | grep -q 200\"" 30)
+    JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
+
+    # 测试7（T-0637）: 显式 --no-network 断网，白名单地址不可达
+    echo "  [7/8] 显式断网不可达..."
+    R=$(run_cmd_test "jail_network_optout_blocked" \
+      "! sudo $JAIL_BIN --workspace $WS --mode read-only --no-network -- /bin/sh -c 'curl -sS -m 3 http://192.168.1.5:3000/ >/dev/null 2>&1'" 30)
+    JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
+
+    # 测试8（T-0637）: 受控 NAT 身份——jail 内是独立 10.0.10.x（vnet+epair），不是 ip4=inherit
+    echo "  [8/8] 受控 NAT 身份（vnet 地址）..."
+    R=$(run_cmd_test "jail_network_controlled_identity" \
+      "sudo $JAIL_BIN --workspace $WS --mode read-only -- /sbin/ifconfig eth0 | grep -q 'inet 10.0.10.'" 30)
     JAIL_RESULTS="${JAIL_RESULTS}${JAIL_RESULTS:+,}$R"
 
     rm -rf "$WS"
@@ -284,7 +302,8 @@ cat > "$OUTPUT" <<JSONEOF
     "R66/R67 产物已就位：套接字、事件循环、沙箱_freebsd、沙箱策略、沙箱升级、dsh-jail-run.c",
     "PTY 伪终端在 FreeBSD 上通过（openpty + sh 外壳适配）",
     "进程树 POSIX 分支（setsid/killpg）在 FreeBSD 上实测通过",
-    "dsh-jail-run 使用 ip4=disable/ip6=disable 现代语法，兼容 FreeBSD 15.1",
+    "T-0637：jail 默认联网走受控 NAT（vnet + epair + 宿主 pf nat 10.0.10.0/24）；显式 --no-network / DSH_JAIL_NETWORK=0 断网；pf 未启用或缺 nat 规则时运行器 fail-closed，绝不退回 ip4=inherit",
+    "T-0637：目标白名单由宿主 pf 提供（运行环境前置条件，本仓不改 pf.conf）；本脚本断言白名单内 192.168.1.5:3000 默认可达、断网不可达、jail 具备独立 10.0.10.x 身份；非白名单拒绝因测试环境白名单不可配而未单列",
     "jail e2e 需 sudo 权限（nullfs 加载、jail 创建、setuid 二进制安装）"
   ]
 }

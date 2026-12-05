@@ -57,10 +57,28 @@ async function main() {
   const cwdr = spawnSync(cwd.argv[0], cwd.argv.slice(1), { encoding: 'utf8' })
   ck('cwd is /workspace', cwdr.stdout.trim() === '/workspace', JSON.stringify(cwdr.stdout))
 
-  // 5. no network inside the jail.
-  const net = await sandbox.confine(['bash', '-c', 'getent hosts github.com || true'], { mode: 'read-only', workspaceRoot: work })
+  // 5. T-0637: default networking is ON, but only via controlled NAT.
+  //    (a) the jail has its own 10.0.10.x identity (vnet + epair, NOT ip4=inherit);
+  //    (b) a whitelisted host is reachable by default;
+  //    (c) --no-network is still an explicit opt-out (egress blocked).
+  const netTarget = process.env.DSH_JAIL_VERIFY_NET_TARGET ?? 'http://192.168.1.5:3000/'
+  const idr = await sandbox.confine(
+    ['bash', '-c', '/sbin/ifconfig eth0 | grep "inet 10.0.10."'],
+    { mode: 'read-only', workspaceRoot: work })
+  const idrRun = spawnSync(idr.argv[0], idr.argv.slice(1), { encoding: 'utf8' })
+  ck('default jail has controlled-NAT identity', idrRun.status === 0, `${idrRun.stdout}${idrRun.stderr}`)
+
+  const net = await sandbox.confine(
+    ['bash', '-c', `curl -sS -m 5 -o /dev/null -w '%{http_code}' ${netTarget}`],
+    { mode: 'read-only', workspaceRoot: work })
   const netr = spawnSync(net.argv[0], net.argv.slice(1), { encoding: 'utf8' })
-  ck('no network resolution', !/github\.com/m.test(netr.stdout), netr.stdout)
+  ck('default network reaches whitelist target', netr.status === 0 && /^2\d\d$/.test(netr.stdout.trim()),
+     `status=${netr.status} out=${netr.stdout.trim()} err=${netr.stderr.trim()}`)
+
+  const offArgv = [bin, '--workspace', work, '--mode', 'read-only', '--no-network', '--',
+                   'bash', '-c', `curl -sS -m 3 -o /dev/null ${netTarget}`]
+  const offRun = spawnSync(offArgv[0], offArgv.slice(1), { encoding: 'utf8' })
+  ck('explicit --no-network blocks egress', offRun.status !== 0, `status=${offRun.status}`)
 
   rmSync(work, { recursive: true, force: true })
   await ctx.fiber.dispose()

@@ -223,6 +223,8 @@ python 运行.py examples/运行Web服务器.light
 | `HARNESS_SANDBOX_MODE` | `read-only` | 命令沙箱三档：`read-only` / `workspace-write` / `danger-full-access`。**默认 `read-only`**，见下文「[沙箱（命令约束）](#沙箱命令约束)」。优先链：会话级下拉（顶栏）> 本变量 > 默认 `read-only` |
 | `HARNESS_SANDBOX_REQUIRE_FULL` | — | 置 `1`/`true`/`yes` 时，full 候选被冒烟淘汰后不允许降级到 partial，直接 fail-closed 抛错（不影响 `danger-full-access`） |
 | `DSH_BWRAP_BIN` / `DSH_JAIL_RUN_BIN` / `DSH_SANDBOX_EXEC_BIN` | 平台默认路径 | 覆盖各后端的沙箱运行器二进制路径；它们同时参与探测缓存键（换了就要 `清探测缓存()` 或重启） |
+| `DSH_JAIL_NETWORK` | `1` | FreeBSD jail 出网开关：默认联网（受控 NAT）；置 `0`/`false`/`no`/`off` 显式断网（等价 CLI `--no-network`），见下文「[FreeBSD jail 出网](#freebsd-jail-出网默认联网受控-nat显式断网)」 |
+| `DSH_JAIL_NET_SUBNET` / `DSH_JAIL_NET_GATEWAY` / `DSH_JAIL_NET_BRIDGE` | `10.0.10.0/24` / `10.0.10.1` / `bridge0` | 非默认 NAT 拓扑时覆盖；运行器会校验 pf nat 规则确实覆盖该子网，否则 fail-closed |
 
 示例：用真实模型启动且不自动开浏览器
 
@@ -262,10 +264,29 @@ fail-safe 默认。要写文件，二选一放宽：
 | Linux | `landlock` / `rlimits` | partial | 资源限制档，**不切文件系统**，不拦文件写 |
 | macOS | `seatbelt`（sandbox-exec） | full | 系统自带；`sandbox-exec -p '(version 1)(allow default)' true` 弱冒烟 |
 | Windows | `windows-acl` | partial | 用 ACL 临时收紧工作区权限；工作区外（如用户可写的 `%TEMP%`）不在拦截范围。**不冒烟**（理由见下） |
-| FreeBSD | `freebsd-jail` | full | 需 jail 能力；`dsh-jail-run` 无免副作用自检参数 → 弱探测（存在 + 可执行位 + 非空） |
+| FreeBSD | `freebsd-jail` | full | 需 jail 能力；`dsh-jail-run` 无免副作用自检参数 → 弱探测（存在 + 可执行位 + 非空）。默认联网走受控 NAT，见下文 |
 
 强度 **partial** 表示"尽力而为"：能挡住主要写入面，但不保证覆盖整个文件系统。
 需要硬隔离请选 full 强度的后端（Linux `bwrap` / macOS `seatbelt` / FreeBSD `freebsd-jail`）。
+
+### FreeBSD jail 出网：默认联网（受控 NAT），显式断网
+
+`freebsd-jail` 的网络口径是多平台里唯一「默认开」的后端，但**不是共享宿主栈全通**：
+
+- **默认联网**：`dsh-jail-run` 为每次运行创建独立 `vnet` + `epair`，jail 内拿到
+  `10.0.10.x/24`，经宿主 `pf` 的 `nat on <ext_if> from 10.0.10.0/24` 出网。jail 有独立
+  源地址，便于按 IP/表做白名单与审计；**不使用 `ip4=inherit`**。
+- **fail-closed 前置检查**：联网启动前实查 `pfctl -s info`（必须 Enabled）与
+  `pfctl -s nat`（必须存在覆盖 jail 子网的 nat 规则）。任一缺失 → 运行器以 125 失败，
+  绝不静默退回共享栈或直跑。
+- **显式断网（opt-out）**：CLI `--no-network`，或环境变量 `DSH_JAIL_NETWORK=0`
+  （`false/no/off` 同义）→ `ip4=disable` / `ip6=disable`。旧 `--network` /
+  `DSH_JAIL_NETWORK=1` 语义兼容。
+- **白名单/审计边界**：目标/端口白名单由**宿主 pf 规则**决定（运行环境前置条件，本仓
+  不改 `pf.conf`）；运行器只保证「每个联网 jail 有独立可审计身份」，并在 stderr 打
+  `dsh-jail-net: mode=controlled-nat jail=... ip=... subnet=... allow=...`。
+- 变更只影响**新启动**的 jail，不影响会话中已运行的沙箱实例。
+
 
 ### 探测 = 冒烟：二进制「存在」≠「能跑」
 

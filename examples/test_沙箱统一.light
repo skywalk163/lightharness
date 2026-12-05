@@ -123,6 +123,13 @@
     断言真(长度(约束1["argv"]) > 0, "FreeBSD 上约束 argv 非空")
     # argv 首项应为 dsh-jail-run 二进制路径
     断言包含(约束1["argv"][0], "dsh-jail-run", "argv 首项含 dsh-jail-run")
+    # T-0637：jail 默认联网（受控 NAT），显式断网为 opt-out 且经统一入口透传
+    断言相等(约束1["无网络"], 假, "jail 默认联网（受控 NAT）")
+    断言包含(转字符串(约束1["argv"]), "--network", "jail 默认 argv 带 --network")
+    设 策略断网3 为 ["模式": "read-only", "工作区根": "/tmp/test-sandbox", "网络": "off"]
+    设 约束断网3 为 约束(["true"], 策略断网3)
+    断言相等(约束断网3["无网络"], 真, "统一入口透传显式断网")
+    断言包含(转字符串(约束断网3["argv"]), "--no-network", "显式断网 argv 带 --no-network")
     打印("FreeBSD 约束 argv[0]: " + 约束1["argv"][0])
 
   # ============================================================
