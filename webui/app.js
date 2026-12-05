@@ -879,7 +879,9 @@
     } else if (reason === "aborted") {
       addSystem("本轮已中止。", false);
     } else if (reason === "error") {
-      addSystem("本轮异常结束，详情见上方错误提示。", true);
+      // T-0642：「本轮异常结束」对用户是黑话，读起来像「整个对话废了」。
+      // 明确说清：只是这一次模型调用的一轮结束，对话没断，重发/继续即可。
+      addSystem("本轮因模型调用失败而结束；对话未中断，可直接重发或发送「继续」。", true);
     }
     // completed：正常完成，无需提示
   }
@@ -1895,6 +1897,9 @@
       var apiRole = role === "user" ? "user" : (role === "assistant" ? "assistant" : "");
       if (!apiRole) continue;
       var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
+      // T-0642：丢掉内容为空的 assistant 记录——空串发给下一个 provider 容易触发 400
+      // （上下文断裂的常见诱因）。只过滤空串，非空半截内容必须保留（那是用户要的上下文）。
+      if (apiRole === "assistant" && String(content).trim() === "") continue;
       out.push({ role: apiRole, content: apiRole === "user" ? stripQueueMark(content) : String(content) });
     }
     return out;
