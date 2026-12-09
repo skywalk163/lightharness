@@ -111,9 +111,9 @@
   var queueBarRunTextEl = document.getElementById("queue-bar-run-text");
   var queueBarStopBtn = document.getElementById("queue-bar-stop");
   var queueBarHeadEl = document.getElementById("queue-bar-head");
-  var queueBarListEl = document.getElementById("queue-bar-list");
-  var queueBarItems = [];       // 待办行的节点池（复用，不重建）
-  var queueSnapshot = null;     // 最近一次 /queue 快照（活动条唯一数据源）
+  var queueSnapshot = null;     // 最近一次 /queue 快照（运行段 + 待办兜底源）
+  // T-0740：唯一列表的节点池在下面 dockItems；≥2 条时默认收起，点计数头展开。
+  var dockExpanded = false;
   // T-0634：QueueDock —— 队列项的「目标 + 三态」视图。
   //   数据只来自服务端 GET /api/sessions/:id/dock（单一真源），前端**不许自造状态机**：
   //   行上的「下一步/下一轮」「等待中/转移中/已执行/未生效」全部照抄服务端字段。
@@ -1510,23 +1510,81 @@
 
   function hideQueueBar() {
     queueSnapshot = null;
+    dockSnapshot = null;
     if (queueBarEl) queueBarEl.hidden = true;
     if (queueBarRunEl) queueBarRunEl.hidden = true;
     if (queueBarRunTextEl) queueBarRunTextEl.textContent = "";
-    if (queueBarHeadEl) queueBarHeadEl.hidden = true;
+    if (queueBarHeadEl) {
+      queueBarHeadEl.hidden = true;
+      queueBarHeadEl.setAttribute("aria-expanded", "false");
+    }
+    var 列表 = dockListEl();
+    if (列表) 列表.hidden = true;
   }
 
-  // 活动条渲染：运行段（已跑秒/步号/工具/心跳，停滞转红 + 停止本轮）+ 队列段（待办列表）。
-  //   节点只增到「当前待办条数」并复用、多退少补，反复轮询不会累积 DOM。
+  // T-0740：唯一队列渲染面。数据源优先级 = /dock 的三态视图 > /queue 的待办兜底；
+  //   后者补上「已等/剩余」，所以原来 qb-list 里的信息一条都不丢。
+  //   节点池复用 dockItems：3 条待办 = 3 个 li，绝不出现第二份 DOM。
+  function queueRows() {
+    var rows = [];
+    var dockList = (dockSnapshot && Object.prototype.toString.call(dockSnapshot["项"]) === "[object Array]")
+      ? dockSnapshot["项"] : [];
+    var queueList = (queueSnapshot && Object.prototype.toString.call(queueSnapshot["待办"]) === "[object Array]")
+      ? queueSnapshot["待办"] : [];
+    var 源 = dockList.length ? dockList : queueList;
+    var 超时秒 = queueSnapshot ? asNum(queueSnapshot["超时秒"], 0) : 0;
+    for (var i = 0; i < 源.length; i++) {
+      var 原 = (源[i] && typeof 源[i] === "object") ? 源[i] : {};
+      var 行 = {};
+      for (var k in 原) if (Object.prototype.hasOwnProperty.call(原, k)) 行[k] = 原[k];
+      // 编号对齐补等待信息（dock 视图没有倒计时；/queue 有）
+      for (var j = 0; j < queueList.length; j++) {
+        var q = queueList[j] || {};
+        if (String(q["编号"] || "") !== String(行["编号"] || "")) continue;
+        if (行["已等秒"] == null) 行["已等秒"] = q["已等秒"];
+        break;
+      }
+      行["_超时秒"] = 超时秒;
+      rows.push(行);
+    }
+    return rows;
+  }
+
+  function renderQueueList() {
+    var 列表 = dockListEl();
+    if (!列表) return [];
+    var rows = queueRows();
+    while (dockItems.length < rows.length) {
+      var li = document.createElement("li");
+      列表.appendChild(li);
+      dockItems.push(li);
+    }
+    while (dockItems.length > rows.length) {
+      列表.removeChild(dockItems.pop());
+    }
+    for (var i = 0; i < rows.length; i++) renderDockItem(dockItems[i], rows[i], i);
+    var 条数 = rows.length;
+    if (queueBarHeadEl) {
+      // 1 条不画头；≥2 条才显示「排队 N 条 ▾」并默认收起
+      queueBarHeadEl.hidden = 条数 < 2;
+      queueBarHeadEl.textContent = 条数 >= 2
+        ? ("排队 " + 条数 + " 条 " + (dockExpanded ? "▴" : "▾")) : "";
+      queueBarHeadEl.setAttribute("aria-expanded", dockExpanded ? "true" : "false");
+    }
+    列表.hidden = 条数 >= 2 && !dockExpanded;
+    return rows;
+  }
+
+  // 活动条渲染：运行段（已跑秒/步号/工具/心跳，停滞转红 + 停止本轮）保持一行；
+  //   队列段交给唯一列表 #dock-list（renderQueueList），不再有第二份 qb-list。
   function renderQueueBar(snap) {
     if (!queueBarEl) return;
     queueSnapshot = snap || null;
     var 忙 = !!(snap && snap["忙"] === true);
     var 执行 = (snap && snap["执行"] && typeof snap["执行"] === "object") ? snap["执行"] : null;
-    var 待办 = (snap && Object.prototype.toString.call(snap["待办"]) === "[object Array]") ? snap["待办"] : [];
     var 运行中 = 忙 && !!执行;
-    if (!运行中 && !待办.length) { hideQueueBar(); return; }
-
+    var rows = renderQueueList();
+    if (!运行中 && !rows.length) { hideQueueBar(); return; }
     queueBarEl.hidden = false;
 
     if (queueBarRunEl) queueBarRunEl.hidden = !运行中;
@@ -1550,35 +1608,6 @@
     } else {
       if (queueBarRunTextEl) queueBarRunTextEl.textContent = "";
       if (queueBarStopBtn) queueBarStopBtn.hidden = true;
-    }
-
-    if (queueBarHeadEl) {
-      queueBarHeadEl.hidden = !待办.length;
-      queueBarHeadEl.textContent = 待办.length ? ("排队 " + 待办.length + " 条") : "";
-    }
-    if (queueBarListEl) {
-      while (queueBarItems.length < 待办.length) {
-        var li = document.createElement("li");
-        li.className = "qb-item";
-        queueBarListEl.appendChild(li);
-        queueBarItems.push(li);
-      }
-      while (queueBarItems.length > 待办.length) {
-        var tail = queueBarItems.pop();
-        queueBarListEl.removeChild(tail);
-      }
-      var 超时秒 = asNum(snap && snap["超时秒"], 0);
-      for (var i = 0; i < 待办.length; i++) {
-        var 项 = (待办[i] && typeof 待办[i] === "object") ? 待办[i] : {};
-        var 已等 = Math.max(0, asNum(项["已等秒"], 0));
-        var 行 = (i + 1) + ". " + clipText(项["文本"], 40) + " · 已等 " + Math.round(已等) + "s";
-        if (超时秒 > 0) {
-          var 剩余 = 超时秒 - 已等;
-          行 += 剩余 > 0 ? (" · 剩余 " + Math.round(剩余) + "s") : " · 已超时";
-        }
-        queueBarItems[i].textContent = 行;
-        queueBarItems[i].title = String(项["文本"] == null ? "" : 项["文本"]);
-      }
     }
   }
 
@@ -1630,7 +1659,18 @@
     li.appendChild(头);
     var 正文 = document.createElement("div");
     正文.className = "dock-text";
-    正文.textContent = (序号 + 1) + ". " + clipText(项["文本"], 60);
+    var 文案 = (序号 + 1) + ". " + clipText(项["文本"], 60);
+    // T-0740：原来 qb-list 独有的「已等/剩余」并入这一行，收起不丢信息
+    var 已等 = asNum(项["已等秒"], -1);
+    if (已等 >= 0) {
+      文案 += " · 已等 " + Math.round(已等) + "s";
+      var 超时秒 = asNum(项["_超时秒"], 0);
+      if (超时秒 > 0) {
+        var 剩余 = 超时秒 - 已等;
+        文案 += 剩余 > 0 ? (" · 剩余 " + Math.round(剩余) + "s") : " · 已超时";
+      }
+    }
+    正文.textContent = 文案;
     正文.title = String(项["文本"] == null ? "" : 项["文本"]);
     li.appendChild(正文);
     // 转移按钮：只在服务端说「可转移」时出现（next-turn 且仍等待中）。
@@ -1653,28 +1693,18 @@
     return li;
   }
 
-  // 渲染整个 dock：项数变化才增删节点，其余只改内容（不累积 DOM）。
+  // 渲染整个 dock：只更新快照并交给唯一列表渲染；目标/状态仍照抄服务端字段。
   function renderDock(snap) {
-    var 列表 = dockListEl();
-    if (!列表) return;
+    if (!dockListEl()) return;
     dockSnapshot = (snap && typeof snap === "object") ? snap : null;
-    var 项表 = (dockSnapshot && Object.prototype.toString.call(dockSnapshot["项"]) === "[object Array]")
-      ? dockSnapshot["项"] : [];
-    while (dockItems.length < 项表.length) {
-      var li = document.createElement("li");
-      li.className = "dock-item";
-      列表.appendChild(li);
-      dockItems.push(li);
-    }
-    while (dockItems.length > 项表.length) {
-      var 尾 = dockItems.pop();
-      列表.removeChild(尾);
-    }
-    for (var i = 0; i < 项表.length; i++) {
-      renderDockItem(dockItems[i], 项表[i] || {}, i);
-    }
+    var rows = renderQueueList();
     var bar = document.getElementById("queue-bar");
-    if (bar) bar.hidden = !(项表.length > 0) && !(queueSnapshot && queueSnapshot["忙"] === true);
+    var 忙 = (queueSnapshot && queueSnapshot["忙"] === true) ||
+      (dockSnapshot && dockSnapshot["忙"] === true);
+    if (bar) {
+      if (!rows.length && !忙) hideQueueBar();
+      else bar.hidden = false;
+    }
   }
 
   // 拉一次 dock 视图（单一真源）。失败静默——由 /queue 的轮询节奏兜底重试。
@@ -3602,6 +3632,11 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       if (j && j.ok) addSystem("已请求停止本轮。");
     });
   });
+  // T-0740：计数头是真正的 button（键盘可达），点一下展开/收起唯一列表
+  if (queueBarHeadEl) queueBarHeadEl.addEventListener("click", function () {
+    dockExpanded = !dockExpanded;
+    renderQueueList();
+  });
   // 工具卡片右侧控制按钮的回调注入
   if (window.ToolCard && window.ToolCard.setControlHandler) {
     window.ToolCard.setControlHandler(controlTool);
@@ -3873,7 +3908,7 @@ window.__lhTest = {
       buildApiHistory: buildApiHistory,
       pollState: function () {
         return { id: queuePollId, timer: !!queuedPoll, baseline: queueMsgBaseline,
-          items: queueBarItems.length };
+          items: dockItems.length };
       },
       selectSession: selectSession,
       // T-0626：断线续流——行为测试直接驱动重订阅与序号

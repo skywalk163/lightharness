@@ -715,7 +715,7 @@ function textOf(el) {
   return s;
 }
 function barText() {
-  return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'queue-bar-list']
+  return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'dock-list']
     .map(id => textOf(document.getElementById(id))).join(' ').replace(/\s+/g, ' ');
 }
 function rowsByClass(cls) {
@@ -780,7 +780,13 @@ const CASES = {
     if (chatWithText[0].session_id !== 't0557-refresh') throw new Error('排队请求丢了 session_id');
 
     const bt2 = barText();
-    if (bt2.indexOf('排队 1 条') < 0) throw new Error('活动条没有「排队 1 条」: ' + bt2);
+    // T-0740：1 条时直接显示那一行，不画计数头（≥2 条才有「排队 N 条」）
+    if (document.getElementById('queue-bar-head').hidden !== true) {
+      throw new Error('1 条排队时不该出现计数头: ' + bt2);
+    }
+    if (document.getElementById('dock-list').children.length !== 1) {
+      throw new Error('1 条排队时唯一列表应有 1 个 li');
+    }
     if (bt2.indexOf('排队第二条 E2E T0557') < 0) throw new Error('活动条没有待办文本: ' + bt2);
     T.stopQueuedPoll();
   }

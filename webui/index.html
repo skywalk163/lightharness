@@ -107,22 +107,20 @@
       <!-- 底部：输入区 + 按钮 -->
       <footer id="composer">
         <div id="attach-chips" class="attach-chips" hidden></div>
-        <!-- T-0555：常驻「运行 / 队列」活动条。
+        <!-- T-0555 / T-0740：常驻「运行 / 队列」活动条（唯一队列渲染面）。
              运行段 = 服务端 /queue 的执行视图（已跑秒/步号/工具/心跳），停滞时红字 + 停止本轮；
-             队列段 = 待办列表（序号 + 文本摘要 + 已等秒，有超时秒则显示倒计时）。
-             DOM 只在这里建一次，轮询只改文本，绝不累积节点。 -->
+             队列段 = 唯一列表 #dock-list：每条队列项只在这里出现一次，
+                      保留目标（下一步/下一轮）与状态（等待中/转移中/已执行/未生效）。
+             ≥2 条时默认收起，只留可点击/键盘可达的计数头；展开后限高滚动。 -->
         <div id="queue-bar" class="queue-bar" hidden>
           <div id="queue-bar-run" class="qb-run" hidden>
             <span id="queue-bar-run-text" class="qb-run-text"></span>
             <button type="button" id="queue-bar-stop" class="qb-stop"
                     title="停止本轮（走既有任务控制 stop，失败会回显理由）" hidden>停止本轮</button>
           </div>
-          <div id="queue-bar-head" class="qb-head" hidden></div>
-          <ul id="queue-bar-list" class="qb-list"></ul>
-          <!-- T-0634：QueueDock —— 队列项的目标（下一步/下一轮）与状态（等待中/转移中/已执行/未生效）。
-               状态全部由服务端 GET /api/sessions/:id/dock 驱动；「转移这一条」把 next-turn 改投 next-step。
-               DOM 只在这里建一次，轮询只改内容，绝不累积节点。 -->
-          <ul id="dock-list" class="dock-list"></ul>
+          <button type="button" id="queue-bar-head" class="qb-head" aria-controls="dock-list"
+                  aria-expanded="false" title="展开/收起排队消息" hidden></button>
+          <ul id="dock-list" class="dock-list" hidden></ul>
         </div>
         <!-- 运行中任务条：停止 / 插入 的唯一入口（手势说明由输入框 placeholder 与按钮 title 承载） -->
         <div id="running-bar" class="running-bar" hidden>
@@ -168,7 +166,6 @@
                   title="排队中的消息：同一会话串行执行，会在此轮结束后依次跑">排队中 0</span>
             <button type="button" id="interrupt-btn" class="interrupt-btn" hidden
                     title="立即插话：在本轮结束后、下一轮开始前注入">立即插话</button>
-            <span class="shortcut-hint">Enter 发送（运行中=排下一轮）· Shift+Enter 换行</span>
             <span class="input-count" id="input-count"></span>
           </span>
         </div>

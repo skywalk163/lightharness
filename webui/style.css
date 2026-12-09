@@ -2165,9 +2165,9 @@ body {
 .queue-bar {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px;
-  margin-top: 6px;
+  gap: 3px;
+  padding: 4px 10px;
+  margin-top: 4px;
   border-radius: 6px;
   background: var(--bg-hover);
   border: 1px solid var(--border);
@@ -2201,37 +2201,40 @@ body {
 }
 .qb-stop:hover { background: rgba(248,81,73,.12); }
 .qb-stop[hidden] { display: none; }
-.qb-head { color: #5aa0ff; }
+/* T-0740：计数头 = 真正可点、键盘可达的按钮（≥2 条才出现） */
+.qb-head {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #5aa0ff;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.qb-head:hover { background: rgba(31, 111, 235, 0.12); border-color: rgba(31, 111, 235, 0.35); }
 .qb-head[hidden] { display: none; }
-.qb-list {
+/* ==== T-0634：QueueDock（队列项的目标标签 + 三态 + 转移这一条）==== */
+.dock-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* T-0740：展开也只在 180px 内滚动，不再把文本输出顶掉 */
+  max-height: 180px;
+  overflow-y: auto;
 }
-.qb-item {
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* ==== T-0634：QueueDock（队列项的目标标签 + 三态 + 转移这一条）==== */
-.dock-list {
-  list-style: none;
-  margin: 2px 0 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+.dock-list[hidden] { display: none; }
 .dock-item {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.02);
@@ -2283,7 +2286,8 @@ body {
   color: #f85149;
 }
 .dock-text {
-  flex: 1 1 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -2301,9 +2305,13 @@ body {
 .dock-move:hover { background: rgba(31, 111, 235, 0.12); }
 .dock-move[hidden] { display: none; }
 .dock-reason {
-  flex: 1 1 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   color: #f85149;
   font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 202 受理徽标：挂在用户气泡下方，点开看全文 */
 .queued-badge {

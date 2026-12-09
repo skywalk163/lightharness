@@ -37,6 +37,10 @@ def test_静态契约_队列dock接线():
     # 1) DOM：dock 列表挂在活动条里（与排队条同一块常驻区域）
     assert 'id="dock-list"' in html, 'index.html 缺 QueueDock 列表容器'
     assert 'class="dock-list"' in html
+    # T-0740：dock-list 现在是唯一队列列表；计数头是 button + aria-expanded
+    assert 'id="queue-bar-list"' not in html, '第二份队列列表还在（一条项会画两遍）'
+    assert 'aria-expanded="false"' in html and 'aria-controls="dock-list"' in html, \
+        '折叠计数头不是可点、键盘可达的 button'
     # 2) 渲染入口与转移入口都在
     for token in ('function renderDock(', 'function renderDockItem(',
                   'function refreshDock(', 'function moveDockItem(',
@@ -127,6 +131,12 @@ const CASES = {
     await sleep(20);
     const rows = dockRows();
     if (rows.length !== 2) throw new Error('dock 应有 2 行，实际 ' + rows.length);
+    // T-0740：≥2 条默认收起（DOM 保留 2 行，只 hidden 列表）
+    const list = document.getElementById('dock-list');
+    if (list.hidden !== true) throw new Error('2 条 dock 项应默认收起');
+    if (document.getElementById('queue-bar-head').getAttribute('aria-expanded') !== 'false') {
+      throw new Error('默认收起时 aria-expanded 应为 false');
+    }
     const t0 = rowText(rows[0]);
     if (t0.indexOf('下一轮') < 0) throw new Error('next-turn 项应显示「下一轮」: ' + t0);
     if (t0.indexOf('等待中') < 0) throw new Error('等待中的项应显示「等待中」: ' + t0);

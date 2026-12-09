@@ -78,12 +78,14 @@ def test_静态契约():
     assert '排队中 · 第 ' in src, '缺受理徽标文案'
 
     # 活动条：DOM 在 index.html 建一次，渲染函数在 app.js
+    # T-0740：唯一列表容器改为 #dock-list，第二份 #queue-bar-list 已删
     for dom in ('queue-bar', 'queue-bar-run', 'queue-bar-run-text', 'queue-bar-stop',
-                'queue-bar-head', 'queue-bar-list'):
+                'queue-bar-head', 'dock-list'):
         assert 'id="%s"' % dom in html, 'index.html 缺 #%s' % dom
+    assert 'queue-bar-list' not in html, '第二份列表容器 #queue-bar-list 还在'
     for fn in ('renderQueueBar', 'pollQueueOnce', 'startQueuedPoll', 'hideQueueBar'):
         assert 'function %s(' % fn in src, 'app.js 缺 %s' % fn
-    for cls in ('.queue-bar', '.qb-item', '.qb-run', '.queued-badge'):
+    for cls in ('.queue-bar', '.dock-item', '.qb-run', '.queued-badge'):
         assert cls in css, 'style.css 缺 %s' % cls
 
     # 轮询不许再有 60 秒寿命，也不许再拿 addSystem 当进度条刷屏
@@ -158,7 +160,7 @@ function textOf(el) {
 function allText() { return textOf(msgsRoot()).replace(/\s+/g, ' '); }
 // 活动条在真实页面里是 #queue-bar 的子节点；桩按 id 平铺，这里按 id 拼回同一段文本
 function barText() {
-  return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'queue-bar-list']
+  return ['queue-bar-run-text', 'queue-bar-stop', 'queue-bar-head', 'dock-list']
     .map(id => textOf(document.getElementById(id))).join(' ').replace(/\s+/g, ' ');
 }
 function snapshot(obj) { return global.__lhSnapshot(obj); }
@@ -216,7 +218,7 @@ const CASES = {
     if (bt.indexOf('第一条排队消息：把 server 的队列接口补齐并回归'.slice(0, 20)) < 0) {
       throw new Error('待办只显示了位置没有文本摘要: ' + bt);
     }
-    const list = document.getElementById('queue-bar-list');
+    const list = document.getElementById('dock-list');   // T-0740：唯一列表容器
     if (list.children.length !== 2) throw new Error('待办列表条数不对: ' + list.children.length);
 
     // 同一形态再渲染两次 → 节点复用，不累积
@@ -225,8 +227,9 @@ const CASES = {
     if (list.children.length !== 2) {
       throw new Error('重复渲染累积了节点: ' + list.children.length);
     }
-    if (String(list.children[0].textContent).indexOf('已等 12s') < 0) {
-      throw new Error('复用节点没有更新文本: ' + list.children[0].textContent);
+    // T-0740：文本在 .dock-text 子节点里，桩的 textContent 不递归，用 textOf 读
+    if (textOf(list.children[0]).indexOf('已等 12s') < 0) {
+      throw new Error('复用节点没有更新文本: ' + textOf(list.children[0]));
     }
 
     // 心跳停太久 → 红字 + 停止本轮
