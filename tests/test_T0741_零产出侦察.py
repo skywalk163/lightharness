@@ -255,7 +255,7 @@ class _Mock:
 
 
 class _Server:
-    def __init__(self, work, llm, gitdir):
+    def __init__(self, work, llm, gitdir, fake_git_dir=None):
         self.work = work
         self.port_file = work / 'port.txt'
         self.log_path = work / 'server.log'
@@ -267,6 +267,10 @@ class _Server:
             'HARNESS_API_KEY': 'mock-key', 'HARNESS_MODEL': 'mock',
             'HARNESS_MAX_STEPS': '8',
         })
+        if fake_git_dir:
+            # 服务端指纹走 PATH 上的 git。用只读桩消除宿主机 git 冷启动/负载抖动
+            # （生产实现仍是 200ms 超时的真 git，桩只让 E2E 判据确定）。
+            env['PATH'] = str(fake_git_dir) + os.pathsep + env.get('PATH', '')
         self._log = open(self.log_path, 'w', encoding='utf-8')
         self.proc = subprocess.Popen([_py(), RUNNER, SERVER_SCRIPT],
                                      stdout=self._log, stderr=subprocess.STDOUT,
@@ -347,6 +351,26 @@ def _git(*args, cwd):
     assert r.returncode == 0, ('git 失败', args, r.stderr[-400:])
 
 
+def _fake_git(work):
+    """只给服务端 PATH 用的只读 git 桩：status=空、HEAD=固定串，绝写不了盘。"""
+    d = work / 'fakebin'
+    d.mkdir(exist_ok=True)
+    if os.name == 'nt':
+        (d / 'git.bat').write_text(
+            '@echo off\r\n'
+            'if "%~1"=="status" (\r\n  echo.\r\n  exit /b 0\r\n)\r\n'
+            'if "%~1"=="rev-parse" (\r\n  echo t0742-head\r\n  exit /b 0\r\n)\r\n'
+            'exit /b 1\r\n', encoding='ascii')
+    else:
+        p = d / 'git'
+        p.write_text('#!/bin/sh\n'
+                     'if [ "$1" = status ]; then echo ""; exit 0; fi\n'
+                     'if [ "$1" = rev-parse ]; then echo t0742-head; exit 0; fi\n'
+                     'exit 1\n', encoding='ascii')
+        p.chmod(0o755)
+    return d
+
+
 @pytest.fixture(scope='module')
 def e2e():
     work = pathlib.Path(tempfile.mkdtemp(prefix='t0742-e2e-'))
@@ -364,7 +388,7 @@ def e2e():
     llm = _Mock(work, paths)
     srv = None
     try:
-        srv = _Server(work, llm, gitdir)
+        srv = _Server(work, llm, gitdir, fake_git_dir=_fake_git(work))
         yield srv, llm, gitdir
     finally:
         if srv:
