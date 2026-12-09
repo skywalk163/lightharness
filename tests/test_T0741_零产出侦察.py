@@ -151,7 +151,6 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REQLOG = sys.argv[1]
-PROBES = PROBE_LIST
 COUNT = {}
 
 
@@ -194,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
             tc = [{
                 "index": 0, "id": "call_t0741_%d" % step, "type": "function",
                 "function": {"name": "read_file",
-                             "arguments": json.dumps({"路径": PROBES[step - 1]},
+                             "arguments": json.dumps({"路径": "probe%d.txt" % step},
                                                      ensure_ascii=False)}
             }]
             raw = pack([
@@ -222,7 +221,7 @@ class _Mock:
     def __init__(self, work, paths):
         self.reqlog = work / 'reqlog.jsonl'
         self.script = work / 'mockllm.py'
-        self.script.write_text(_MOCK.replace('PROBE_LIST', repr(paths)), encoding='utf-8')
+        self.script.write_text(_MOCK, encoding='utf-8')
         self.proc = subprocess.Popen([_py(), '-u', str(self.script), str(self.reqlog)],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, encoding='utf-8', cwd=str(work))
