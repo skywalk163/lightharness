@@ -163,3 +163,9 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 - ≥2 条时只显示 `排队 N 条 ▾` 计数头（真正的 `<button>` + `aria-expanded` + `aria-controls`，键盘可达），默认收起；1 条时直接显示该行、不画头。收起只切 `hidden`，DOM 节点仍在；展开后 `max-height: 180px; overflow-y: auto`，每行单行省略。
 - 目标（下一步/下一轮）与三态（等待中/转移中/已执行/未生效）全部照抄服务端 `/dock` 字段，"转移这一条"协议与运行段一行形态不变；`/queue` 独有的"已等/剩余"并入同一行，收起不丢信息。
 - 判据：`tests/test_T0739_队列区折叠.py`（含两条反跑：删 hidden 逻辑、把节点池翻倍）；既有 T-0555/T-0557/T-0634 断言同步改为新结构，未删测试。
+
+## T-0742 · 对标 dsh `repeat-tool-reminder` + 零产出侦察守卫（2026-12-09）
+
+- dsh 的 `@deepseek-ai/dsh-repeat-tool-reminder` 抓的是 **exact-repeat**（同工具同参数 3/5/8 次），第 3/5/8 次以 `user/message` 注入模型上下文；此前 lightharness 虽有 `src/重复提醒.light` 的 1:1 实现，但**从未接线**，且它抓不到现场那句"每轮读的区域不一样、又没落手写"。
+- 本卡做两件事：①把既有 `重复提醒器` 真正接进 `代理.记录结果事件`（并补导出，语义零改）；②新增 `src/侦察预算.light`，判据改为 **连续只读步数 × 工作区零改动**，阈值 4/8/12 三档 advisory，指纹取 `git status --porcelain` + HEAD（200ms 超时，失败降级为"未知"、不误报）。详见 `docs/侦察预算.md`。
+- 两者都只注入 `user/message`（`source.kind = repeat-tool-reminder`），不否决、不改写工具调用——合法的长侦察确实存在；提醒同时落消息层（`状态=advisory`）供用户查看。
