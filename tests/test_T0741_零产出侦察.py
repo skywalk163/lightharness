@@ -139,6 +139,7 @@ def test_c_只读真源与导出():
     assert '校验阈值' in recon, '阈值口径未复用'
     assert 'subprocess.run' in _read(ENTRY) and 'timeout = 0.2' in _read(ENTRY), \
         '工作区指纹未设 200ms 超时'
+    assert 'HARNESS_RECON_FINGERPRINT' in _read(ENTRY), '宿主固定指纹注入点缺失'
     assert '设提醒落库器' in _read(WEB), '提醒未落消息层'
 
 
@@ -265,6 +266,9 @@ class _Server:
             'HARNESS_WEB_MOCK': '0', 'HARNESS_ENDPOINT': llm.endpoint,
             'HARNESS_API_KEY': 'mock-key', 'HARNESS_MODEL': 'mock',
             'HARNESS_MAX_STEPS': '8',
+            # 宿主显式注入固定指纹：E2E 只验证「连续只读 × 零改动」的判据链路，
+            # 不把宿主机 git 的冷启动/PATHEXT 差异变成判据的一部分。
+            'HARNESS_RECON_FINGERPRINT': 't0742-head|clean',
         })
         if fake_git_dir:
             # 服务端指纹走 PATH 上的 git。用只读桩消除宿主机 git 冷启动/负载抖动
