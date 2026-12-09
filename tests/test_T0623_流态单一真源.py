@@ -36,8 +36,10 @@ def test_静态契约_单一真源与停止恒可用():
                   'SILENCE_IDLE_PROBES', 'probeSilenceOnce', 'probeTaskTools',
                   '任务仍在服务端执行', '已结束本轮', '停止任务'):
         assert token in src, ('缺少流态真源要素', token)
-    # 停止按钮只能由 isRunning 决定可用性（不是 !streaming）
-    assert 'stopBtn.disabled = !isRunning();' in src, '停止按钮未跟随 isRunning'
+    # T-0741 订正：停止可用性 = isRunning ∪ 本轮在途证据（controller/sessionId/临时键/停止在飞）。
+    #   旧口径 stopBtn.disabled = !isRunning() 会让「刚发出去、/queue 还没回来」的 2 秒点不动。
+    assert 'stopBtn.disabled = !(isRunning() || !!controller || !!sessionId || !!pendingTurnKey || stopping);' in src, \
+        '停止按钮没有覆盖本轮在途证据（T-0741 新口径）'
     # 发送按钮不许因流态/忙态禁用
     assert 'sendBtn.disabled = false;' in src, '发送按钮仍会被禁用'
     # 红线：静默阈值不许调大（30s 且只提示）
@@ -266,7 +268,8 @@ const CASES = {
     const st = T.state();
     if (st.streaming !== false) throw new Error('空闲断流后未收口');
     if (st.running !== false) throw new Error('空闲断流后 isRunning 仍为 true');
-    if (st.stopDisabled !== true) throw new Error('真空闲后停止按钮仍可用');
+    // T-0741：本轮已发出（pendingTurnKey 在途）→ 停止仍可点，不再要求「真空闲即灰」
+    if (st.stopDisabled !== false) throw new Error('本轮在途证据仍在，停止按钮却被禁用');
     if (allText().indexOf('连接中断') < 0) throw new Error('空闲断流未给可读提示');
   }
 };

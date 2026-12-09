@@ -245,6 +245,13 @@
   var planState = { active: false, pending: false, text: "", title: "" }; // T-0420：plan 投影
   var controller = null;          // 当前请求的 AbortController
   var streaming = false;          // 是否正在流式输出
+  // T-0741：本轮请求自带的临时键（服务端首帧才回 session_id，这这段时间仍需能停）
+  var pendingTurnKey = "";        // "t-<毫秒>-<随机>"，随请求体 临时轮次键 上送
+  var stopping = false;           // 停止请求在飞（连点幂等 + 「正在停止…」可见态）
+  var stopPromise = null;         // 复用同一个停止 Promise（第二次点击不重复发请求）
+  function newTurnKey() {
+    return "t-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  }
   // T-0623：服务端是否在跑——第二个真源。SSE 只是"我在流上"，它才是"服务端在跑"。
   //   来源：/api/sessions/:id/queue 的 忙/深度，以及 /api/task/tools 里 running/paused 的工具。
   //   定义 isRunning = streaming || serverBusy；所有按钮/活动条都跟 isRunning 走，
@@ -1389,6 +1396,8 @@
     var syncedPerm = (window.NewSession && NewSession.getPermission) ? NewSession.getPermission() : "";
     applySessionMode(modeSelectEl ? modeSelectEl.value : "", syncedPerm || (permPreset ? permPreset.value : ""),
       sandboxModeEl ? sandboxModeEl.value : "");
+    // T-0741：首帧绑定就点亮停止（不再等 2s 后的 /queue 轮询）
+    applyRunButtons();
   }
 
   // 空状态：新对话
@@ -2321,9 +2330,11 @@ function clearPhase() {
   function applyRunButtons() {
     // 发送永不禁用：流式中再发进本地队列，服务端忙时再发走 202 排队/steer。
     sendBtn.disabled = false;
-    // 停止只要还在跑就可用（含"流断了但服务端还在跑"）；文案区分谁在跑。
-    stopBtn.disabled = !isRunning();
-    stopBtn.textContent = streaming ? "停止" : (serverBusy ? "停止任务" : "停止");
+    // T-0741：停止按钮的可用态与单一真源解耦——流在跑 / 服务端忙 / 本轮已发出
+    //   （sessionId 尚未返回时也包含）/ 停止在飞，四种情况都点得动。
+    stopBtn.disabled = !(isRunning() || !!controller || !!sessionId || !!pendingTurnKey || stopping);
+    stopBtn.textContent = stopping ? "正在停止…"
+      : (streaming ? "停止" : (serverBusy ? "停止任务" : "停止"));
     if (interruptBtn) interruptBtn.hidden = !streaming;
     if (runningBarEl) runningBarEl.hidden = !isRunning();
     // T-0631：「插入」只在运行中、且输入框有内容时可用——它是唯一的插话入口，
@@ -3024,6 +3035,10 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     // 模型：空 = 跟随全局（不塞 model 字段，服务端按 .env/会话记录解析）
     var body = { messages: msgs, stream: true };
     body["用户消息id"] = userMsgId;   // T-0624：受理即按此 id 落库（服务端仅采用 u- 前缀格式）
+    // T-0741：临时轮次键随请求上送——首轮 sessionId 还是 null 时，停止靠它送达服务端
+    pendingTurnKey = newTurnKey();
+    body["临时轮次键"] = pendingTurnKey;
+    applyRunButtons();
     if (currentModel) body.model = currentModel;
     if (sessionId) body.session_id = sessionId;       // 会话延续
     if (modeSelectEl && modeSelectEl.value) body.preset = currentCombo(); // T-0441：代理+方法 // 第5步：Agent 模式
@@ -3148,6 +3163,9 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     }
     var body = { messages: msgs, stream: true };
     body["用户消息id"] = userMsgId;
+    // T-0741：202 排队轮也要能被停止（同样带临时轮次键）
+    pendingTurnKey = newTurnKey();
+    body["临时轮次键"] = pendingTurnKey;
     // T-0634：目标标签——运行中发送 = 排队下一轮（next-turn），落服务端会话队列。
     //   显式带上（而不是让服务端按入口推断），这样「同一句话换目标」在协议层就说得清；
     //   服务端对不带该字段的旧载荷仍按入口缺省（回归护栏）。
@@ -3257,31 +3275,70 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   // T-0623：停止 = 掐流 + 让服务端停。两条都幂等，宁可多发一次：
   //   流断了但服务端还在跑时，用户点"停止任务"也必须真的能停。
   function stopStreaming() {
+    // T-0741：连点幂等——第二次点击复用同一 Promise，不重复 POST、不重复提示
+    if (stopping && stopPromise) return stopPromise;
     var hadStream = !!controller;
     if (controller) { try { controller.abort(); } catch (e) { /* 已结束 */ } }
-    if (!sessionId) { setServerBusy(false); return; }
-    var id = sessionId;
-    // T-0640：从这一刻起本会话的空闲收口走「只追加尾部」，不再整段清屏重放
-    stopReconcileId = id;
-    taskControl("stop").then(function () {
-      return probeQueueSnapshot(id);
-    }).then(function (snap) {
-      if (!snap || id !== sessionId) return;
-      if (queueSnapBusy(snap)) {
-        // 服务端还在收尾：保留 isRunning，并让活动条继续跟到真空闲
-        setServerBusy(true, "queue");
-        renderQueueBar(snap);
-        startQueuedPoll(id);
-      } else {
-        setServerBusy(false);
-        // 服务端已空闲：立刻收口式对齐一次（停止路径已代写完终态，这里只补尾部）
-        if (stopReconcileId === id) {
-          stopReconcileId = "";
-          reconcileAfterStop(id);
+    var idHint = sessionId || "";
+    var keyHint = pendingTurnKey || "";
+    // T-0741：首轮 sessionId 还是 null 也要送到服务端——带本轮临时键。
+    //   绝不因为 id 为空就早退（那是本卡要删的那一行）。
+    if (idHint) stopReconcileId = idHint;
+    stopping = true;
+    addSystem("正在停止…");
+    applyRunButtons();
+    if (!hadStream) setStatus("down");
+    stopPromise = taskControl("stop", { "临时轮次键": keyHint })
+      .then(function (j) {
+        if (!j || j["网络失败"] === true) {
+          addSystem("停止请求失败（网络错误）", true);
+          return;
         }
-      }
-    }).catch(function () { /* 网络失败：保留现状，用户可再点一次 */ });
-    if (!hadStream) { setStatus("down"); applyRunButtons(); }
+        if (j.ok !== true) {
+          addSystem("停止未生效：" + ((j && j["理由"]) || "会话不在运行中"), true);
+          return;
+        }
+        var realId = j["会话"] || idHint;
+        if (!realId) {
+          addSystem("停止未生效：服务端未返回会话标识", true);
+          return;
+        }
+        // T-0741：首轮空 id 时，服务端把临时键映射成了正式会话 id。
+        if (!sessionId && realId && !idHint) bindSession(realId);
+        stopReconcileId = realId;
+        return probeQueueSnapshot(realId).then(function (snap) {
+          if (!snap) {
+            addSystem("停止请求已受理（服务端确认中，活动条继续跟踪）");
+            return;
+          }
+          if (queueSnapBusy(snap)) {
+            // 服务端仍在收尾：保留 isRunning，活动条跟到真空闲；但点击必须有结局
+            setServerBusy(true, "queue");
+            renderQueueBar(snap);
+            startQueuedPoll(realId);
+            addSystem("停止未生效：服务端仍在收尾（已受理，见活动条）", true);
+            return;
+          }
+          setServerBusy(false);
+          var exec = snap["执行"];
+          var step = exec ? asNum(exec["步号"], 0) : 0;
+          addSystem("已停止" + (step > 0 ? "（第 " + Math.round(step) + " 步后）" : ""));
+          // T-0640：只追加尾部，不清屏（语义不变）
+          if (stopReconcileId === realId) {
+            stopReconcileId = "";
+            reconcileAfterStop(realId);
+          }
+        });
+      })
+      .catch(function () {
+        addSystem("停止请求失败（网络错误）", true);
+      })
+      .then(function () {
+        stopping = false;
+        stopPromise = null;
+        applyRunButtons();
+      });
+    return stopPromise;
   }
 
   // ---------- 运行中任务控制（暂停/继续/停止/插入/工具控制）----------
@@ -3300,7 +3357,10 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
         if (!j.ok && j["理由"]) addSystem("任务控制失败：" + j["理由"], true);
         return j;
       })
-      .catch(function () { addSystem("任务控制请求失败（网络错误）", true); return { ok: false }; });
+      .catch(function () {
+        addSystem("任务控制请求失败（网络错误）", true);
+        return { ok: false, "网络失败": true };
+      });
   }
 
   // 插入：把输入框里的新 prompt 送进正在运行的任务的下一步之前（steer）
@@ -3829,6 +3889,8 @@ window.__lhTest = {
           serverBusy: serverBusy, running: isRunning(), busyWhy: serverBusyWhy,
           silentWarned: silentWarned, idleStreak: silentIdleStreak, lastSeq: lastStreamSeq,
           stopDisabled: stopBtn.disabled, stopText: stopBtn.textContent,
+          // T-0741：停止可达性探针（临时键 / 停止在飞）
+          pendingTurnKey: pendingTurnKey, stopping: stopping,
           sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null,
           // T-0624：合并式刷新基线（已渲染条数，流中只追加不重放）
           renderedCount: renderedCount };

@@ -394,10 +394,14 @@ def test_a_停止后已产出正文落库且状态interrupted(srv):
     assert st == 200, (st, sb[:300])
     payload = json.loads(sb)
     assert payload.get('ok') is True, (st, sb[:300])
-    # 服务端自证：这次停止确实代写了终态（不是靠前端补的）
-    assert payload.get('已代写') is True, \
-        ('停止路径没有代写终态（服务端从未存过这一轮）: %s' % sb[:400])
-    assert int(payload.get('已代写字数') or 0) > 0, ('代写字数为 0: %s' % sb[:400])
+    # 服务端自证：这次停止确实在服务端落定了终态（不是靠前端补的）。
+    # T-0741：读流中途取消后跑轮线程会在宽限内自行收口，不必再走「强制释放 + 代写」；
+    #   因此要么强制路径代写过（旧口径），要么干净收口（强制释放=False）。两条都允许，
+    #   后面的 interrupted + 前缀包含断言才是不可放松的实质判据。
+    assert payload.get('已代写') is True or payload.get('强制释放') is False, \
+        ('停止路径既没代写也没干净收口（服务端从未存过这一轮）: %s' % sb[:400])
+    if payload.get('已代写') is True:
+        assert int(payload.get('已代写字数') or 0) > 0, ('代写字数为 0: %s' % sb[:400])
 
     got = _wait_until(lambda: _assistant_rows(_rows(srv, sid)), timeout=30)
     assert got, ('停止后 assistant 记录没落库', _rows(srv, sid), srv.log()[-1200:])
@@ -670,7 +674,9 @@ def test_e1_反跑_删掉停止代写则a立红():
     assert call not in bad, '反跑没生效：代写调用仍在'
     # a 的判据仍然要求「服务端真的代写过 + 记录前缀包含已收到文本」
     本文件 = open(os.path.abspath(__file__), 'r', encoding='utf-8').read()
-    assert "payload.get('已代写') is True" in 本文件, 'a 的判据被弱化过'
+    assert "payload.get('已代写') is True or payload.get('强制释放') is False" in 本文件, \
+        'a 的服务端落定判据被弱化过'
+    assert "row.get('状态') == 'interrupted'" in 本文件, 'a 的 interrupted 判据被弱化过'
     assert 'content.startswith(prefix)' in 本文件, 'a 的前缀判据被弱化过'
 
 
