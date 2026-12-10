@@ -114,6 +114,13 @@
   var queueSnapshot = null;     // 最近一次 /queue 快照（运行段 + 待办兜底源）
   // T-0740：唯一列表的节点池在下面 dockItems；≥2 条时默认收起，点计数头展开。
   var dockExpanded = false;
+  // T-0746：终态（已完成/未生效）的插入任务默认折叠成一行「已完成 N 条」，点开才逐条显示，
+  //   避免多条已完成的任务把对话输出区挤没（用户反馈：插入多个任务后占用空间很多、没有收起）。
+  var dockDoneExpanded = false;
+  var dockDoneHeadEl = null;    // 「已完成 N 条」折叠头（复用，不重复建）
+  // T-0746：终态（已完成/未生效）的插入任务默认折叠成一行「已完成 N 条」，点开才逐条显示，
+  //   避免多条完成的任务把对话区挤没（用户反馈「占用空间很多，且没有收起按钮」）。
+  var dockDoneExpanded = false;
   // T-0634：QueueDock —— 队列项的「目标 + 三态」视图。
   //   数据只来自服务端 GET /api/sessions/:id/dock（单一真源），前端**不许自造状态机**：
   //   行上的「下一步/下一轮」「等待中/转移中/已执行/未生效」全部照抄服务端字段。
@@ -248,6 +255,12 @@
   // T-0741：本轮请求自带的临时键（服务端首帧才回 session_id，这这段时间仍需能停）
   var pendingTurnKey = "";        // "t-<毫秒>-<随机>"，随请求体 临时轮次键 上送
   var stopping = false;           // 停止请求在飞（连点幂等 + 「正在停止…」可见态）
+  // T-0745：显式「本轮进行中」标志。sendMessage/sendWhileRunning 发起时置 true，
+  //   所有终态（finalizeTurn / rollbackTurn / newChatState / 切会话）统一置 false。
+  //   它是停止按钮可用判据的唯一「turn 在飞」依据——替代长期绑定态 sessionId
+  //   （bindSession 后永不清零）与 pendingTurnKey（只赋值从不清零），二者都会让
+  //   停止按钮在正常结束一轮后仍永久可点。pendingTurnKey 本身保留（停止路径仍用作临时键）。
+  var turnActive = false;
   var stopPromise = null;         // 复用同一个停止 Promise（第二次点击不重复发请求）
   function newTurnKey() {
     return "t-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
@@ -1405,6 +1418,8 @@
   //   这里**不清空** attachments（只有首条消息发送成功、或切到别的会话才清）。
   function newChatState() {
     sessionId = null;
+    turnActive = false; // T-0745：切/新建会话 → 停止按钮回到禁用
+    pendingTurnKey = ""; // T-0745：旧轮临时键不再作为按钮可用依据
     history = [];
     currentAssistantIndex = -1;
     currentBubble = null;
@@ -1553,7 +1568,21 @@
   function renderQueueList() {
     var 列表 = dockListEl();
     if (!列表) return [];
-    var rows = queueRows();
+    var all = queueRows();
+    // T-0746：把终态（已完成/未生效）的插入任务从待办中分离。待办行照旧渲染；
+    //   多条终态时折叠成一行「已完成 N 条 ▾」（默认收起，点开才逐条显示），
+    //   避免完成的任务堆积把对话输出区挤没。单条终态仍原地显示（不额外占一行头）。
+    //   注意：rows 仍是全量行（节点池按 rows.length 分配，终态行只是折叠隐藏，不删节点）。
+    // T-0746：rows 重新表示全量行（待办 + 终态）。节点池按 rows.length 分配，终态行复用池里
+    //   后面的节点，折叠时只 hidden、不删节点——展开不用重建，也绝不取到 undefined 节点。
+    var 待办 = [];
+    var 已完成 = [];
+    for (var k = 0; k < all.length; k++) {
+      var st = String((all[k] && all[k]["状态"]) || "");
+      if (st === "已执行" || st === "未生效" || st === "完成" || st === "失败") 已完成.push(all[k]);
+      else 待办.push(all[k]);
+    }
+    var rows = all;
     while (dockItems.length < rows.length) {
       var li = document.createElement("li");
       列表.appendChild(li);
@@ -1562,16 +1591,46 @@
     while (dockItems.length > rows.length) {
       列表.removeChild(dockItems.pop());
     }
-    for (var i = 0; i < rows.length; i++) renderDockItem(dockItems[i], rows[i], i);
-    var 条数 = rows.length;
+    // 前 待办.length 个节点给待办行，其余留给终态行（折叠时隐藏但保留节点，展开不用重建）
+    for (var i = 0; i < 待办.length; i++) renderDockItem(dockItems[i], 待办[i], i);
+    var 条数 = 待办.length;
+    var 多条终态 = 已完成.length >= 2;
+    for (var d = 0; d < 已完成.length; d++) {
+      var 节点 = dockItems[待办.length + d];
+      renderDockItem(节点, 已完成[d], 待办.length + d);
+      // 折叠（多条终态且未展开）时隐藏终态行；单条终态或已展开则显示
+      节点.hidden = 多条终态 && !dockDoneExpanded;
+    }
     if (queueBarHeadEl) {
-      // 1 条不画头；≥2 条才显示「排队 N 条 ▾」并默认收起
+      // 1 条不画头；≥2 条才显示「排队 N 条 ▾」并默认收起（仅按待办条数，不含已完成）
       queueBarHeadEl.hidden = 条数 < 2;
       queueBarHeadEl.textContent = 条数 >= 2
         ? ("排队 " + 条数 + " 条 " + (dockExpanded ? "▴" : "▾")) : "";
       queueBarHeadEl.setAttribute("aria-expanded", dockExpanded ? "true" : "false");
     }
     列表.hidden = 条数 >= 2 && !dockExpanded;
+    // 「已完成 N 条」折叠头：只在 ≥2 条终态时出现（复用同一节点，绝不重复建）
+    if (多条终态) {
+      if (!dockDoneHeadEl) {
+        dockDoneHeadEl = document.createElement("button");
+        dockDoneHeadEl.type = "button";
+        dockDoneHeadEl.className = "qb-head dock-done-head";
+        dockDoneHeadEl.addEventListener("click", function () {
+          dockDoneExpanded = !dockDoneExpanded;
+          renderQueueList();
+        });
+      }
+      dockDoneHeadEl.hidden = false;
+      dockDoneHeadEl.textContent = "已完成 " + 已完成.length + " 条 " + (dockDoneExpanded ? "▴" : "▾");
+      dockDoneHeadEl.setAttribute("aria-expanded", dockDoneExpanded ? "true" : "false");
+      // 折叠头放在唯一列表 #dock-list 之前（列表的父节点里）。node 桩没有 parentNode，
+      //   这里守卫一下——桩上折叠状态仍可通过 dockDoneHeadEl.hidden 与终态行 hidden 断言。
+      if (列表.parentNode && typeof 列表.parentNode.insertBefore === "function") {
+        列表.parentNode.insertBefore(dockDoneHeadEl, 列表);
+      }
+    } else if (dockDoneHeadEl) {
+      dockDoneHeadEl.hidden = true;
+    }
     return rows;
   }
 
@@ -1661,7 +1720,21 @@
     正文.className = "dock-text";
     var 文案 = (序号 + 1) + ". " + clipText(项["文本"], 60);
     // T-0740：原来 qb-list 独有的「已等/剩余」并入这一行，收起不丢信息
+    // T-0746：终态（已执行/未生效）的行不再累加「已等」——用户反馈「已经完成了，已等就不要
+    //   再时间累加」。首次渲染到终态时把当时的 已等秒 冻结在 li.dataset 上，此后即便服务端
+    //   /queue 快照仍回更大的 已等秒，也只显示冻结值；等待中/转移中仍照常实时累加。
+    var 终态 = 状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败";
     var 已等 = asNum(项["已等秒"], -1);
+    if (终态) {
+      var 冻结 = li.dataset.已等冻结秒;
+      if (冻结 == null || 冻结 === "") {
+        冻结 = 已等 >= 0 ? String(Math.round(已等)) : "";
+        try { li.dataset.已等冻结秒 = 冻结; } catch (e) { /* 桩不支持 dataset 赋值则不冻结 */ }
+      } else {
+        冻结 = String(冻结);
+      }
+      已等 = 冻结 === "" ? -1 : asNum(冻结, -1);
+    }
     if (已等 >= 0) {
       文案 += " · 已等 " + Math.round(已等) + "s";
       var 超时秒 = asNum(项["_超时秒"], 0);
@@ -2360,9 +2433,14 @@ function clearPhase() {
   function applyRunButtons() {
     // 发送永不禁用：流式中再发进本地队列，服务端忙时再发走 202 排队/steer。
     sendBtn.disabled = false;
-    // T-0741：停止按钮的可用态与单一真源解耦——流在跑 / 服务端忙 / 本轮已发出
+    // T-0741：停止按钮的可用态与单一真源解耦——流在跑 / 服务端忙 / 本轮 turn 在飞
     //   （sessionId 尚未返回时也包含）/ 停止在飞，四种情况都点得动。
-    stopBtn.disabled = !(isRunning() || !!controller || !!sessionId || !!pendingTurnKey || stopping);
+    // T-0745：判据不再用 !!sessionId（bindSession 后永不清零 → 正常结束一轮后仍可点）
+    //   与 !!pendingTurnKey（发过一次消息后永不清零 → 同样永久可点）。改用显式
+    //   turnActive 表示「本轮在飞」，它在所有终态统一清零，故正常结束/失败/被停/切会话
+    //   后按钮必然回到禁用；而首次发送后（sessionId 未回、controller 已建）turnActive=true，
+    //   按钮仍可点，保住 T-0741 要的「停止可达」。
+    stopBtn.disabled = !(isRunning() || !!controller || turnActive || stopping);
     stopBtn.textContent = stopping ? "正在停止…"
       : (streaming ? "停止" : (serverBusy ? "停止任务" : "停止"));
     if (interruptBtn) interruptBtn.hidden = !streaming;
@@ -2707,6 +2785,15 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   function finalizeTurn() {
     // 思考块收口（用户点停止 / 流中途断开时也要收，否则一直显示「思考中」）
     endThinking();
+    // T-0745：本轮终态 → turnActive 清零，停止按钮回到禁用（不再靠 sessionId/pendingTurnKey 残留）
+    turnActive = false;
+    // T-0745：临时轮次键在轮次终态后清零。它此前「只赋值从不清零」，被 stopBtn 判据当成
+    //   「本轮在途证据」→ 正常结束一轮后仍永久可点。停止路径（stopStreaming）是**同步**读
+    //   keyHint，清零不影响 T-0741「首轮停止送达」；下一轮 sendMessage/sendWhileRunning 会重新生成。
+    pendingTurnKey = "";
+    // T-0745：清零后重算按钮——finalizeTurn 可能晚于 setStreaming(false) 跑（流 [DONE] 收尾），
+    //   若不在这里重算，停止按钮会停在「可点」直到下一次 applyRunButtons 被别处触发。
+    applyRunButtons();
     if (currentBubble) {
       Messages.endAssistant(currentBubble);
       currentBubble = null;
@@ -2722,6 +2809,9 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   // 请求失败：撤掉本轮的 user/assistant 气泡与历史，恢复输入框
   function rollbackTurn(text) {
     endThinking();
+    turnActive = false; // T-0745：失败回滚也是终态，停止按钮回到禁用
+    pendingTurnKey = ""; // T-0745：临时键随终态清零
+    applyRunButtons(); // T-0745：清零后重算按钮
     history.length = turnStartIndex;
     if (currentBubble) { currentBubble.remove(); currentBubble = null; }
     if (userBubble) {
@@ -3067,6 +3157,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     body["用户消息id"] = userMsgId;   // T-0624：受理即按此 id 落库（服务端仅采用 u- 前缀格式）
     // T-0741：临时轮次键随请求上送——首轮 sessionId 还是 null 时，停止靠它送达服务端
     pendingTurnKey = newTurnKey();
+    // T-0745：本轮正式在飞 → 停止按钮据此可点（不依赖 sessionId/pendingTurnKey 的残留）
+    turnActive = true;
     body["临时轮次键"] = pendingTurnKey;
     applyRunButtons();
     if (currentModel) body.model = currentModel;
@@ -3165,6 +3257,19 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       controller = null;
       pendingEndReason = "";
       pendingStreamStatus = null;
+      // T-0745：这里是 sendMessage **所有**路径的必经收口（正常 [DONE] / truncated 断流 /
+      //   202 排队）。turnActive 与临时轮次键在此清零——finalizeTurn 只覆盖走到它的路径，
+      //   truncated/断流路径不经过它，若不清会让停止按钮靠残留判据永久可点。
+      //   但只在**服务端确实空闲**时才清：断流而服务端仍在跑（serverBusy=true）时本轮在途
+      //   证据必须保留，停止按钮继续可点（T-0623 truncatedIdleFinalizes 红线）。
+      if (!serverBusy) {
+        turnActive = false;
+        pendingTurnKey = "";
+      }
+      // T-0745：controller 置空后再重算一次按钮。上面 setStreaming(false) 触发的那次
+      //   applyRunButtons 看到的还是未清的 controller（ctl=true），会让停止按钮停在「可点」；
+      //   这里 controller 已清、且空闲路径 turnActive/pendingTurnKey 也已清，重算才让按钮回灰。
+      applyRunButtons();
     });
   }
 
@@ -3195,6 +3300,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     body["用户消息id"] = userMsgId;
     // T-0741：202 排队轮也要能被停止（同样带临时轮次键）
     pendingTurnKey = newTurnKey();
+    // T-0745：排队轮同样算「本轮在飞」，停止按钮可点
+    turnActive = true;
     body["临时轮次键"] = pendingTurnKey;
     // T-0634：目标标签——运行中发送 = 排队下一轮（next-turn），落服务端会话队列。
     //   显式带上（而不是让服务端按入口推断），这样「同一句话换目标」在协议层就说得清；
@@ -3268,6 +3375,11 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       controller = null;
       pendingEndReason = "";
       pendingStreamStatus = null;
+      // T-0745：与 sendMessage 对称——排队轮所有路径的必经收口，统一清零 + 重算按钮，
+      //   避免 turnActive/pendingTurnKey 残留让停止按钮在排队轮结束后仍可点。
+      turnActive = false;
+      pendingTurnKey = "";
+      applyRunButtons();
     });
   }
 
@@ -3605,6 +3717,44 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   // ---------- 事件绑定 ----------
+  // T-0746（插入问题1）：「插入」「停止任务」原本独占一行（#running-bar），浪费竖向空间。
+  //   用户反馈要学 deepseek-harness / 豆包：把这两个按钮放到 prompt 输入行的右边。
+  //   本卡执行契约只允许改 webui/app.js（不含 index.html/style.css），故在启动时做运行时搬移：
+  //   把两个按钮移进 .composer-row（#stop-btn 前），注入一小段样式让它们与输入行同排右对齐，
+  //   再隐藏空掉的 #running-bar。事件绑定按 id 查找（#steer-btn/#task-stop-btn），搬移不受影响。
+  function inlineRunningControls() {
+    var row = document.getElementById("composer-row");
+    var bar = document.getElementById("running-bar");
+    if (!row || !bar) return;
+    var steer = document.getElementById("steer-btn");
+    var tstop = document.getElementById("task-stop-btn");
+    var anchor = document.getElementById("stop-btn");
+    var moved = false;
+    // 逐个把按钮插到输入行「停止」按钮之前（insertBefore 在桩上是 append，真浏览器是精确插入）
+    [steer, tstop].forEach(function (btn) {
+      if (!btn) return;
+      try {
+        row.insertBefore(btn, anchor && anchor.parentNode === row ? anchor : null);
+        moved = true;
+      } catch (e) { /* 桩不支持则跳过，不影响其余逻辑 */ }
+    });
+    // 注入样式：让搬进来的按钮在输入行右侧紧凑同排（避免再占一整行）
+    try {
+      var css = document.createElement("style");
+      css.textContent =
+        "#composer-row .steer-btn,#composer-row .task-stop-btn{" +
+        "font-size:12px;padding:4px 10px;border-radius:4px;border:1px solid var(--blue);" +
+        "background:transparent;color:var(--blue);cursor:pointer;white-space:nowrap;}" +
+        "#composer-row .task-stop-btn{border-color:#f85149;color:#f85149;}" +
+        "#composer-row .steer-btn:hover{background:rgba(31,111,235,.12);}" +
+        "#composer-row .task-stop-btn:hover{background:rgba(248,81,73,.12);}" +
+        "#running-bar{display:none!important;}";  // 空壳彻底隐藏，不再占位
+      (document.head || document.documentElement).appendChild(css);
+    } catch (e) { /* 样式注入失败不致命：按钮仍可用 */ }
+    if (moved) bar.hidden = true;
+  }
+  inlineRunningControls();
+
   inputEl.addEventListener("input", function () {
     autoResize();
     updateCharCount();
@@ -3900,6 +4050,8 @@ window.__lhTest = {
       renderDock: renderDock,
       refreshDock: refreshDock,
       moveDockItem: moveDockItem,
+      // T-0746：多条已完成折叠头（真实 DOM 插在 #dock-list 之前，桩上不可点 → 暴露切换钩子）
+      toggleDockDone: function () { dockDoneExpanded = !dockDoneExpanded; renderQueueList(); },
       dockState: function () {
         return { items: dockItems.length,
           snapshot: dockSnapshot ? dockSnapshot["项"] : null };
@@ -3926,6 +4078,12 @@ window.__lhTest = {
           stopDisabled: stopBtn.disabled, stopText: stopBtn.textContent,
           // T-0741：停止可达性探针（临时键 / 停止在飞）
           pendingTurnKey: pendingTurnKey, stopping: stopping,
+          // T-0745：本轮在飞标志（停止按钮判据的唯一 turn 依据，终态统一清零）
+          turnActive: turnActive,
+          // T-0746：多条已完成折叠头探针（真实 DOM 里它插在 #dock-list 之前，桩上不在列表内）
+          dockDoneHeadText: dockDoneHeadEl ? dockDoneHeadEl.textContent : "",
+          dockDoneHeadExpanded: dockDoneHeadEl ? dockDoneHeadEl.getAttribute("aria-expanded") : null,
+          dockDoneHeadHidden: dockDoneHeadEl ? dockDoneHeadEl.hidden : true,
           sendDisabled: sendBtn.disabled, runningBarHidden: runningBarEl ? runningBarEl.hidden : null,
           // T-0624：合并式刷新基线（已渲染条数，流中只追加不重放）
           renderedCount: renderedCount };
