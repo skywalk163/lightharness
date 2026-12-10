@@ -2216,6 +2216,9 @@ body {
 }
 .qb-head:hover { background: rgba(31, 111, 235, 0.12); border-color: rgba(31, 111, 235, 0.35); }
 .qb-head[hidden] { display: none; }
+/* T-0746：已完成（终态）行折叠头——与待办计数头同款，弱化配色区分「已完成」。 */
+.dock-done-head { color: var(--text-dim); margin-top: 2px; }
+.dock-done-head[hidden] { display: none; }
 /* ==== T-0634：QueueDock（队列项的目标标签 + 三态 + 转移这一条）==== */
 .dock-list {
   list-style: none;
@@ -2347,6 +2350,18 @@ body {
 }
 .running-bar[hidden] { display: none; }
 .running-bar .rb-label { color: var(--text-dim); flex: 1; }
+/* T-0746：#running-bar 已从「独占一行」搬进 .composer-row（prompt 同一行右侧）。
+   去掉盒子的边框/背景/内边距/上边距，改成随行的内联组，不再竖向占空间。 */
+.composer-row .running-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  margin-top: 0;
+  border: none;
+  background: none;
+}
+.composer-row .running-bar[hidden] { display: none; }
 .steer-btn, .task-stop-btn {
   font-size: 12px;
   padding: 3px 10px;
