@@ -114,6 +114,10 @@
   var queueSnapshot = null;     // 最近一次 /queue 快照（运行段 + 待办兜底源）
   // T-0740：唯一列表的节点池在下面 dockItems；≥2 条时默认收起，点计数头展开。
   var dockExpanded = false;
+  // T-0746：已完成（终态）行独立折叠。待办计数头（dockExpanded）管待办；
+  //   终态行多了默认收起，点「已完成」头展开/再收起，不挤占工作输出。
+  var dockDoneExpanded = false;
+  var dockDoneHeadEl = document.getElementById("dock-done-head");
   // T-0634：QueueDock —— 队列项的「目标 + 三态」视图。
   //   数据只来自服务端 GET /api/sessions/:id/dock（单一真源），前端**不许自造状态机**：
   //   行上的「下一步/下一轮」「等待中/转移中/已执行/未生效」全部照抄服务端字段。
@@ -1518,6 +1522,11 @@
       queueBarHeadEl.hidden = true;
       queueBarHeadEl.setAttribute("aria-expanded", "false");
     }
+    // T-0746：整条队列收起时，终态折叠头一并隐藏
+    if (dockDoneHeadEl) {
+      dockDoneHeadEl.hidden = true;
+      dockDoneHeadEl.setAttribute("aria-expanded", "false");
+    }
     var 列表 = dockListEl();
     if (列表) 列表.hidden = true;
   }
@@ -1563,6 +1572,26 @@
       列表.removeChild(dockItems.pop());
     }
     for (var i = 0; i < rows.length; i++) renderDockItem(dockItems[i], rows[i], i);
+    // T-0746：已完成（终态）行独立折叠。待办行始终显示；终态行在「多条终态且未展开」时
+    //   收起（节点仍在池里，展开不重建），并画一个「已完成 N 条」计数头（1 条不画，直接显示）。
+    //   先统计终态总数，再统一应用折叠（不能用循环中的累计值，否则第一条终态永远不折叠）。
+    var 终态数 = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var s = String(rows[i]["状态"] || "");
+      if (s === "已执行" || s === "未生效" || s === "完成" || s === "失败") 终态数++;
+    }
+    var 收终态 = 终态数 >= 2 && !dockDoneExpanded;
+    for (var i = 0; i < rows.length; i++) {
+      var s = String(rows[i]["状态"] || "");
+      var 终态 = (s === "已执行" || s === "未生效" || s === "完成" || s === "失败");
+      dockItems[i].hidden = 终态 && 收终态;
+    }
+    if (dockDoneHeadEl) {
+      dockDoneHeadEl.hidden = 终态数 < 2;
+      dockDoneHeadEl.textContent = 终态数 >= 2
+        ? ("已完成 " + 终态数 + " 条 " + (dockDoneExpanded ? "▴" : "▾")) : "";
+      dockDoneHeadEl.setAttribute("aria-expanded", dockDoneExpanded ? "true" : "false");
+    }
     var 条数 = rows.length;
     if (queueBarHeadEl) {
       // 1 条不画头；≥2 条才显示「排队 N 条 ▾」并默认收起
@@ -1663,6 +1692,16 @@
     // T-0740：原来 qb-list 独有的「已等/剩余」并入这一行，收起不丢信息
     var 已等 = asNum(项["已等秒"], -1);
     if (已等 >= 0) {
+      // T-0746：终态行（已执行/未生效/完成/失败）「已等」不再累加——第一次渲染到终态时
+      //   把当时的已等秒冻结进 li.dataset，之后一律显示冻结值。等待中的行照常实时刷新。
+      //   dockItems 是复用节点池，dataset 会跨渲染残留，故非终态行要显式清掉冻结值。
+      var 终态 = (状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败");
+      if (终态) {
+        if (li.dataset.已等冻结秒 == null) li.dataset.已等冻结秒 = String(Math.round(已等));
+        已等 = asNum(li.dataset.已等冻结秒, 已等);
+      } else if (li.dataset.已等冻结秒 != null) {
+        delete li.dataset.已等冻结秒;
+      }
       文案 += " · 已等 " + Math.round(已等) + "s";
       var 超时秒 = asNum(项["_超时秒"], 0);
       if (超时秒 > 0) {
@@ -3637,6 +3676,11 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     dockExpanded = !dockExpanded;
     renderQueueList();
   });
+  // T-0746：已完成（终态）行折叠头——点一下展开/再收起终态行。
+  if (dockDoneHeadEl) dockDoneHeadEl.addEventListener("click", function () {
+    dockDoneExpanded = !dockDoneExpanded;
+    renderQueueList();
+  });
   // 工具卡片右侧控制按钮的回调注入
   if (window.ToolCard && window.ToolCard.setControlHandler) {
     window.ToolCard.setControlHandler(controlTool);
@@ -3902,8 +3946,14 @@ window.__lhTest = {
       moveDockItem: moveDockItem,
       dockState: function () {
         return { items: dockItems.length,
-          snapshot: dockSnapshot ? dockSnapshot["项"] : null };
+          snapshot: dockSnapshot ? dockSnapshot["项"] : null,
+          // T-0746：终态折叠头探针
+          dockDoneHeadText: dockDoneHeadEl ? dockDoneHeadEl.textContent : null,
+          dockDoneHeadHidden: dockDoneHeadEl ? !!dockDoneHeadEl.hidden : null,
+          dockDoneHeadExpanded: dockDoneHeadEl ? dockDoneHeadEl.getAttribute("aria-expanded") : null };
       },
+      // T-0746：终态行折叠开关（行为测试驱动展开/收起，不必真点 DOM）
+      toggleDockDone: function () { dockDoneExpanded = !dockDoneExpanded; renderQueueList(); },
       renderSessionHistory: renderSessionHistory,
       buildApiHistory: buildApiHistory,
       pollState: function () {
