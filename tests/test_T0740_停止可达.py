@@ -196,6 +196,106 @@ const CASES = {
     await sleep(60);
     const t = sysText();
     assert(t.indexOf('停止请求失败（网络错误）') >= 0, '缺「停止请求失败」结局: ' + t);
+  },
+
+  // T-0745-a. 正常结束一轮后：turnActive 清零、停止按钮回到禁用（残留判据已去除）
+  async stopDisabledAfterNormalTurnEnds() {
+    install({});
+    resetRows();
+    T.sendMessage('正常跑完这一轮');
+    await sleep(20);
+    assert(T.state().turnActive === true, '本轮在飞时 turnActive 应为 true');
+    assert(T.state().stopDisabled === false, '本轮在飞时停止按钮应可点');
+    // mock 流收尾：推 [DONE] 并 end()，让 readStream 走 finalizeTurn（桩不会自动结束流）
+    global.__lhStream.push(global.__lhSseFrame({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
+    global.__lhStream.push('data: [DONE]\n\n');
+    global.__lhStream.end();
+    // 让服务端也回到空闲（否则 serverBusy=true 时停止按钮按设计仍可点——那是对的）
+    global.__lhQueue = { '忙': false, '深度': 0 };
+    // 流 + 服务端都收尾 → turnActive 清零、serverBusy 解除 → 按钮回灰；轮询等翻 false
+    let ok = false;
+    for (let i = 0; i < 150 && !ok; i++) { await sleep(20); ok = T.state().turnActive === false; }
+    const st = T.state();
+    assert(st.turnActive === false, '正常结束后 turnActive 未清零: ' + JSON.stringify(st));
+    assert(st.stopping === false, '正常结束后 stopping 未复位');
+    // 轮询等 serverBusy 解除后按钮回灰（排队轮询拿一次空闲快照即 setServerBusy(false)）
+    let gray = false;
+    for (let i = 0; i < 150 && !gray; i++) { await sleep(20); gray = T.state().stopDisabled === true; }
+    assert(T.state().stopDisabled === true,
+      '正常结束一轮后停止按钮仍可点（T-0745 残留判据复发）: ' + JSON.stringify(T.state()));
+  },
+
+  // T-0745-b. 反跑：把长期绑定态 sessionId 塞回判据 → 正常结束后按钮仍可点，立红
+  async stopDisabledResidueRegression() {
+    install({});
+    resetRows();
+    T.sendMessage('反跑-结束仍可点');
+    await sleep(20);
+    global.__lhStream.push('data: [DONE]\n\n');
+    global.__lhStream.end();
+    global.__lhQueue = { '忙': false, '深度': 0 };
+    let finished = false;
+    for (let i = 0; i < 150 && !finished; i++) { await sleep(20); finished = T.state().turnActive === false; }
+    let gray = false;
+    for (let i = 0; i < 150 && !gray; i++) { await sleep(20); gray = T.state().stopDisabled === true; }
+    // 正常实现下按钮必须已灰；若有人把 sessionId 残留判据加回，这里会看到可点
+    assert(T.state().stopDisabled === true,
+      '反跑失败：正常结束后停止按钮仍可点，说明残留判据复发');
+  },
+
+  // T-0746-2. 终态（已执行）行的「已等」冻结，不再随快照累加
+  async dockDoneRowTimerFrozen() {
+    install({});
+    function rowText(li) {
+      let s = String(li.textContent || '');
+      for (const c of (li.children || [])) s += ' ' + rowText(c);
+      return s;
+    }
+    const mk = (n, done) => ({ '编号': 1, '文本': '插话A', '目标': 'next-step', '目标文案': '下一步',
+      '状态': done ? '已执行' : '排队中', '状态文案': done ? '已执行' : '等待中',
+      '已等秒': n, '可转移': false });
+    const row = () => document.getElementById('dock-list').children[0];
+    T.renderDock({ '忙': true, '项': [mk(10, true)] });
+    assert(rowText(row()).indexOf('已等 10s') >= 0,
+      '终态首帧应显示当时已等: ' + rowText(row()));
+    // 服务端快照把 已等秒 推到 999（模拟计时器继续走）→ 终态行必须仍显示冻结的 10s
+    T.renderDock({ '忙': true, '项': [mk(999, true)] });
+    assert(rowText(row()).indexOf('已等 999s') < 0,
+      '终态行「已等」仍在累加（T-0746 冻结失效）: ' + rowText(row()));
+    assert(rowText(row()).indexOf('已等 10s') >= 0,
+      '终态行没显示冻结值: ' + rowText(row()));
+    // 对照：等待中的行仍实时累加（不被冻结）
+    T.renderDock({ '忙': true, '项': [mk(77, false)] });
+    assert(rowText(row()).indexOf('已等 77s') >= 0,
+      '等待中行应实时显示已等: ' + rowText(row()));
+  },
+
+  // T-0746-3. 多条已完成默认折叠成「已完成 N 条」，点开才逐条显示；单条不折叠
+  async dockManyDoneCollapsedByDefault() {
+    install({});
+    const mk = (n) => ({ '编号': n, '文本': '完成' + n, '目标': 'next-step', '目标文案': '下一步',
+      '状态': '已执行', '状态文案': '已执行', '已等秒': 5, '可转移': false });
+    const list = () => document.getElementById('dock-list');
+    const rows = () => (list().children || []).filter(c => String(c.className).indexOf('dock-item') >= 0);
+    // 折叠头在真实 DOM 里插在 #dock-list 之前（列表外），桩上经 state() 探针读。
+    //   state() 是快照，需先触发一次渲染（renderQueueBar）再读，避免读到上一场景残留。
+    const headText = () => { T.renderQueueBar({ '忙': true, '待办': [] }); return T.state().dockDoneHeadText; };
+    const headExpanded = () => { T.renderQueueBar({ '忙': true, '待办': [] }); return T.state().dockDoneHeadExpanded; };
+    const headHidden = () => { T.renderQueueBar({ '忙': true, '待办': [] }); return T.state().dockDoneHeadHidden; };
+    T.renderDock({ '忙': true, '项': [mk(1), mk(2), mk(3)] });
+    assert(String(headText()).indexOf('已完成 3 条') >= 0,
+      '≥2 条已完成时缺「已完成 N 条」折叠头: ' + headText());
+    assert(headExpanded() === 'false', '多条已完成默认应收起');
+    assert(rows().length === 3, '折叠不该删节点: ' + rows().length);
+    assert(rows().every(r => r.hidden === true), '收起时终态行没隐藏');
+    // 点折叠头展开（折叠头挂在 state 探针拿不到 click，走暴露的切换钩子）
+    T.toggleDockDone();
+    assert(headExpanded() === 'true', '点折叠头后没展开: ' + headExpanded());
+    assert(rows().every(r => r.hidden === false), '展开后终态行仍隐藏');
+    // 单条已完成：不折叠、折叠头隐藏（代码只置 hidden，文本残留无害）
+    T.renderDock({ '忙': true, '项': [mk(1)] });
+    assert(rows().length === 1 && rows()[0].hidden === false, '单条已完成应原地显示');
+    assert(headHidden() === true, '单条已完成时折叠头应隐藏: ' + headText());
   }
 };
 '''
@@ -629,3 +729,25 @@ def test_f2_临时轮次键可停首轮(llm, srv):
         conn.close()
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------------------
+# T-0745：正常结束一轮后停止按钮必须回到禁用（sessionId/pendingTurnKey 残留判据已去除）
+# ---------------------------------------------------------------------------
+def test_g_正常结束一轮后停止按钮回灰(tmp_path):
+    _ok(tmp_path, 'stopDisabledAfterNormalTurnEnds')
+
+
+def test_h_反跑_残留判据复发立红(tmp_path):
+    _ok(tmp_path, 'stopDisabledResidueRegression')
+
+
+# ---------------------------------------------------------------------------
+# T-0746：插入 prompt 三问题的前端行为（终态计时冻结 + 多条完成折叠）
+# ---------------------------------------------------------------------------
+def test_i_终态行已等计时冻结(tmp_path):
+    _ok(tmp_path, 'dockDoneRowTimerFrozen')
+
+
+def test_j_多条已完成默认折叠可展开(tmp_path):
+    _ok(tmp_path, 'dockManyDoneCollapsedByDefault')

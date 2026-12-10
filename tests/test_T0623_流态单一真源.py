@@ -38,8 +38,13 @@ def test_静态契约_单一真源与停止恒可用():
         assert token in src, ('缺少流态真源要素', token)
     # T-0741 订正：停止可用性 = isRunning ∪ 本轮在途证据（controller/sessionId/临时键/停止在飞）。
     #   旧口径 stopBtn.disabled = !isRunning() 会让「刚发出去、/queue 还没回来」的 2 秒点不动。
-    assert 'stopBtn.disabled = !(isRunning() || !!controller || !!sessionId || !!pendingTurnKey || stopping);' in src, \
-        '停止按钮没有覆盖本轮在途证据（T-0741 新口径）'
+    # T-0745 再订正：sessionId（bindSession 后永不清零）与 pendingTurnKey（发过一次永不清零）
+    #   是长期绑定态，会让「正常结束一轮后」停止按钮仍永久可点。改用显式 turnActive 表示
+    #   「本轮在飞」，它在所有终态统一清零——既保住 T-0741 的「停止可达」，又让按钮正常结束即灰。
+    assert 'stopBtn.disabled = !(isRunning() || !!controller || turnActive || stopping);' in src, \
+        '停止按钮没有覆盖本轮在途证据（T-0745 新口径：turnActive，不再用长期绑定态 sessionId）'
+    assert '!!sessionId ||' not in src.split('stopBtn.disabled')[1].split(';')[0], \
+        '停止按钮判据又把长期绑定态 sessionId 当成「在途证据」了（T-0745 残留复发）'
     # 发送按钮不许因流态/忙态禁用
     assert 'sendBtn.disabled = false;' in src, '发送按钮仍会被禁用'
     # 红线：静默阈值不许调大（30s 且只提示）
@@ -268,8 +273,11 @@ const CASES = {
     const st = T.state();
     if (st.streaming !== false) throw new Error('空闲断流后未收口');
     if (st.running !== false) throw new Error('空闲断流后 isRunning 仍为 true');
-    // T-0741：本轮已发出（pendingTurnKey 在途）→ 停止仍可点，不再要求「真空闲即灰」
-    if (st.stopDisabled !== false) throw new Error('本轮在途证据仍在，停止按钮却被禁用');
+    // T-0745 订正：断流且服务端空闲 = 本轮确实已无可停之物（streaming/serverBusy 均 false），
+    //   停止按钮应回到禁用。旧口径靠 pendingTurnKey 残留让按钮仍可点，正是用户抱怨的
+    //   「已结束还在可点/累加」的同源问题。T-0741 要保的「首轮停止可达」由
+    //   test_a_首轮空sessionId停止仍送达 覆盖（turnActive 在飞时按钮可点，不受影响）。
+    if (st.stopDisabled !== true) throw new Error('空闲断流收口后停止按钮仍可点（T-0745 残留）');
     if (allText().indexOf('连接中断') < 0) throw new Error('空闲断流未给可读提示');
   }
 };
