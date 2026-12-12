@@ -373,7 +373,7 @@ def test_压判断触发四种原因(tmp_path):
     rc, out, kv = _run(src, tmp_path)
     assert rc == 0, out[-2000:]
     assert kv['一触发'] == 'True' and kv['一原因'] == '阈值'
-    assert kv['一目标'] == '5242'  # 整数(32768 × 0.16) 缺省保留预算
+    assert kv['一目标'] == '6553'  # 整数(32768 × 0.20) 缺省保留预算（T-0812 由 0.16 提为 0.20）
     assert kv['二触发'] == 'False' and kv['二原因'] == '不需要'
     assert kv['三触发'] == 'True' and kv['三原因'] == '溢出'
     assert kv['四触发'] == 'True' and kv['四原因'] == '手动'
