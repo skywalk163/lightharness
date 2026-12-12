@@ -251,8 +251,8 @@ const CASES = {
     resetRows();
     const item = (n, 状态, 已等) => ({ '编号': n, '文本': '插入任务 ' + n, '目标': 'next-turn',
       '目标文案': '下一轮', '状态': 状态, '状态文案': 状态, '已等秒': 已等, '可转移': false, '理由': '' });
-    // 终态行：已完成
-    T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '完成', 803)] });
+    // 终态行：未生效（已执行的会被 T-0811 直接出队，只有未生效还留在等待区）
+    T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '未生效', 803)] });
     await sleep(20);
     let li = document.getElementById('dock-list').children[0];
     assert(String(li.dataset.已等冻结秒) === '803', '终态行首次渲染应冻结已等: ' + li.dataset.已等冻结秒);
@@ -260,7 +260,7 @@ const CASES = {
     assert(txt().indexOf('已等 803s') >= 0, '终态行应显示冻结值 803s: ' + txt());
     // 模拟服务端已等继续涨（轮询多次），终态行应停在 803
     for (let i = 0; i < 3; i++) {
-      T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '完成', 803 + (i + 1) * 30)] });
+      T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '未生效', 803 + (i + 1) * 30)] });
       await sleep(10);
     }
     assert(txt().indexOf('已等 803s') >= 0, '终态行已等仍在累加（应冻结 803）: ' + txt());
@@ -286,18 +286,18 @@ const CASES = {
       '目标文案': '下一轮', '状态': 状态, '状态文案': 状态, '已等秒': 已等, '可转移': false, '理由': '' });
     const doneHead = () => document.getElementById('dock-done-head');
     const rowText = li => { let s = String(li.textContent || ''); (li.children || []).forEach(c => { s += ' ' + String(c.textContent); }); return s; };
-    // 单条完成：不折叠，直接显示
-    T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '完成', 12)] });
+    // 单条未生效：不折叠，直接显示
+    T.renderDock({ '会话': 's-t0746', '忙': false, '项': [item(1, '未生效', 12)] });
     await sleep(20);
-    assert(doneHead().hidden === true, '单条完成不该画折叠头');
-    assert(document.getElementById('dock-list').hidden === false, '单条完成该直接显示');
-    // 3 条完成：默认折叠 + 折叠头「已完成 3 条」
+    assert(doneHead().hidden === true, '单条未生效不该画折叠头');
+    assert(document.getElementById('dock-list').hidden === false, '单条未生效该直接显示');
+    // 3 条未生效：默认折叠 + 折叠头「未生效 3 条」
     T.renderDock({ '会话': 's-t0746', '忙': false,
-      '项': [item(1, '完成', 12), item(2, '完成', 34), item(3, '未生效', 56)] });
+      '项': [item(1, '未生效', 12), item(2, '未生效', 34), item(3, '未生效', 56)] });
     await sleep(20);
     const doneState = T.dockState();
     assert(doneHead().hidden === false, '多条完成该出现折叠头');
-    assert(doneState.dockDoneHeadText.indexOf('已完成 3 条') >= 0, '折叠头没写清条数: ' + doneState.dockDoneHeadText);
+    assert(doneState.dockDoneHeadText.indexOf('未生效 3 条') >= 0, '折叠头没写清条数: ' + doneState.dockDoneHeadText);
     assert(doneState.dockDoneHeadExpanded === 'false', '默认应收起（aria-expanded=false）');
     let vis = () => Array.from(document.getElementById('dock-list').children)
       .filter(li => li.className.indexOf('dock-item') >= 0 && li.hidden === false);
@@ -311,9 +311,9 @@ const CASES = {
     T.toggleDockDone();
     await sleep(20);
     assert(vis().length === 0, '再点应收起终态行: ' + vis().length);
-    // 待办行不受终态折叠影响：1 待办 + 2 完成 → 待办始终显示
+    // 待办行不受终态折叠影响：1 待办 + 2 未生效 → 待办始终显示
     T.renderDock({ '会话': 's-t0746', '忙': true,
-      '项': [item(9, '等待中', 3), item(1, '完成', 12), item(2, '完成', 34)] });
+      '项': [item(9, '等待中', 3), item(1, '未生效', 12), item(2, '未生效', 34)] });
     await sleep(20);
     const lis = Array.from(document.getElementById('dock-list').children)
       .filter(li => li.className.indexOf('dock-item') >= 0);
@@ -781,25 +781,26 @@ def test_j_多条已完成默认折叠可展开(tmp_path):
     _ok(tmp_path, 'dockManyDoneCollapsedByDefault')
 
 
-def test_k_静态_停止插入按钮进prompt行_终态折叠头存在():
-    """① 停止/插入入口搬进 prompt 同一行（.composer-row 内），不再独占一行；
-       ② 终态折叠头 #dock-done-head 存在且可键盘可达。"""
+def test_k_静态_停止入口进prompt行_终态折叠头存在():
+    """① #running-bar 仍在 prompt 同一行（.composer-row 内），T-0811 起为空锚点；
+       ② 终态折叠头 #dock-done-head 存在且可键盘可达（只剩未生效项）。"""
     html = open(INDEX_HTML, 'r', encoding='utf-8').read()
     app = open(APP_JS, 'r', encoding='utf-8').read()
     css = open(STYLE_CSS, 'r', encoding='utf-8').read()
-    # composer-row 块内包含 running-bar（按钮进 prompt 同一行）
+    # composer-row 块内包含 running-bar（锚点留在 prompt 同一行）
     row_start = html.index('class="composer-row"')
     row_block = html[row_start:row_start + 900]
-    assert 'id="running-bar"' in row_block, '停止/插入入口没搬进 prompt 同一行（.composer-row 内）'
-    assert 'id="steer-btn"' in row_block and 'id="task-stop-btn"' in row_block, \
-        '插入/停止任务按钮不在 prompt 行内'
+    assert 'id="running-bar"' in row_block, '运行中任务条锚点没留在 prompt 同一行（.composer-row 内）'
+    assert 'id="steer-btn"' not in row_block and 'id="task-stop-btn"' not in row_block, \
+        'T-0811 起 prompt 行不许再有「插入」「停止任务」按钮'
     # 终态折叠头：静态存在 + aria 可达 + JS 驱动
     assert 'id="dock-done-head"' in html, '缺终态折叠头 #dock-done-head'
     assert 'aria-expanded="false"' in html, '折叠头缺 aria-expanded（键盘可达）'
-    assert 'dockDoneExpanded' in app and '已完成 ' in app, 'JS 缺终态折叠逻辑'
+    assert 'dockDoneExpanded' in app and '未生效 ' in app, 'JS 缺终态折叠逻辑'
     assert 'toggleDockDone' in app, 'JS 缺折叠开关测试钩子'
     # 终态计时冻结逻辑
     assert '已等冻结秒' in app, 'JS 缺终态行「已等」冻结'
     # running-bar 在 composer-row 内联：去盒子样式
     assert '.composer-row .running-bar' in css, 'CSS 缺 running-bar 内联到 prompt 行的样式'
+
 

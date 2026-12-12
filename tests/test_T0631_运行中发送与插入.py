@@ -43,13 +43,14 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     html = open(INDEX_HTML, 'r', encoding='utf-8').read()
     light = open(WEB_LIGHT, 'r', encoding='utf-8').read()
 
-    # 1) Enter 只许 sendMessage；steer 只能由按钮显式触发
+    # 1) Enter 只许 sendMessage；T-0811 起 composer 不再有「插入」按钮
     enter_block = app[app.index('inputEl.addEventListener("keydown"'):]
     enter_block = enter_block[:enter_block.index('});') + 3]
     assert 'sendMessage()' in enter_block, '运行中 Enter 必须走发送（排队），不许隐式插话'
     assert 'steerIntoRunning' not in enter_block, 'keydown 里不许再直接调 steerIntoRunning'
-    assert 'steerBtn.addEventListener("click", steerIntoRunning)' in app, \
-        '插话必须保留且只保留「插入」按钮这一个显式入口'
+    assert 'steerBtn.addEventListener' not in app, \
+        'T-0811 起不许再给 composer「插入」按钮绑点击（唯一入口改为等待区「转移这一条」）'
+    assert '转移这一条' in app, '插话唯一入口（等待区「转移这一条」）丢失'
     # 2) 运行中发送走 202 通道，且保留「排队中」气泡（已有断言沿用）
     assert 'function sendWhileRunning' in app
     assert 'resp.status === 202' in app
@@ -57,18 +58,19 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     # 3) 兜底队列也必须画气泡
     assert 'function markUserBubbleWaiting' in app
     assert '等待中 · 上一轮结束后发送' in app
-    # 4) 插话记录的 状态=steered 在回放时渲染成插话气泡（同 id 不新增第二条）
+    # 4) 插话成功的记录回放成普通 user 消息（T-0811），同 id 不新增第二条
     assert 'st === "steered"' in app, 'app.js 回放必须识别 状态=steered 的 user 记录'
     assert 'st === "steered"' in msg, 'messages.js renderHistory 必须识别 状态=steered'
-    # 5) 提示文案把两个手势说清（用户得知道「插入」才是插话）
-    #    T-0641：运行中任务条的 .rb-label 已删除，语义说明只留输入框 placeholder 这一处；
-    #    「插入」的作用改由按钮 title 承载（title 断言见下一条）。
+    assert 'addSteerAsUser' in app and 'addSteerAsUser' in msg, \
+        '已成功的插话必须回放成普通 user 消息（addSteerAsUser）'
+    # 5) 提示文案说清两个手势（T-0811：插话不再有 composer 按钮）
     assert '运行中 = 排队下一轮' in html, '输入框 placeholder 必须写明「运行中 = 排队下一轮」'
-    assert '插进当前任务请点「插入」' in html, 'placeholder 必须写明插话走「插入」按钮'
+    assert '插进当前任务请点「插入」' not in html, 'T-0811 起 placeholder 不许再让用户点「插入」'
+    assert '先在等待区点「转移这一条」' in html, 'placeholder 必须写明插话走等待区「转移这一条」'
     assert '任务运行中：Enter/发送' not in html, \
         '运行中任务条的重复说明行（.rb-label）必须已删除，不许换处再写一遍'
-    assert 'title="插入：在当前任务的下一步之前生效（不会另起一轮）"' in html, \
-        '「插入」按钮 title 必须仍然说明它是插进当前任务'
+    assert 'id="steer-btn"' not in html and 'id="task-stop-btn"' not in html, \
+        'T-0811 起 index.html 不许再有「插入」「停止任务」两个按钮'
 
     # 6) 服务端：包装只进上下文 + 消息层落原文 + 回落不覆盖
     assert '段落 包装插话文本(原文)' in light
@@ -230,22 +232,19 @@ const CASES = {
       { '角色': 'user', '内容': '顺便看看奶茶大战', 'id': 'u-1-0002', '状态': 'steered' },
       { '角色': 'assistant', '内容': '好' }
     ]);
-    const steers = rows('steer');
-    if (steers.length !== 1) throw new Error('steered 记录应回放成 1 条插话气泡，实际 ' + steers.length);
-    if (rows('user').filter(r => String(r.className).indexOf('steer') < 0).length !== 1) {
-      throw new Error('插话不该再退化成普通 user 行');
-    }
-    if (String(steers[0].dataset.msgId) !== 'u-1-0002') throw new Error('插话气泡必须带同 id');
-    const badge = steers[0].querySelector('.steer-badge');
-    if (!badge || String(badge.textContent) !== '已生效') {
-      throw new Error('已落库的插话应显示「已生效」，实际「' + (badge && badge.textContent) + '」');
-    }
+    // T-0811：已成功的插话按普通 user 消息回放（不挂徽标、不再占等待区）
+    if (rows('steer').length !== 0) throw new Error('steered 记录不该再回放成插话气泡');
+    const users = rows('user');
+    if (users.length !== 2) throw new Error('应回放成 2 条普通 user 行，实际 ' + users.length);
+    const steeredRow = users.filter(r => String(r.dataset.msgId) === 'u-1-0002')[0];
+    if (!steeredRow) throw new Error('回放必须保留原插话 id（幂等键）');
+    if (steeredRow.querySelector('.steer-badge')) throw new Error('回放不许再挂插话徽标');
     // 同一条再来一遍（重复刷新）仍然只有一条
     document.getElementById('messages').children.length = 0;
     T.renderSessionHistory([
       { '角色': 'user', '内容': '顺便看看奶茶大战', 'id': 'u-1-0002', '状态': 'steered' }
     ]);
-    if (rows('steer').length !== 1) throw new Error('重复刷新不许出现第二条插话气泡');
+    if (rows('user').length !== 1) throw new Error('重复刷新不许出现第二条同名消息');
   },
 
   // b'. 运行中点「插入」→ 只有这条走 /api/task/steer，且立刻出插话气泡（pending）

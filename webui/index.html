@@ -131,14 +131,11 @@
         <div class="composer-row">
           <button id="attach-btn" class="btn btn-ghost attach-btn" title="添加附件（图片/文件）">📎</button>
           <textarea id="input" rows="1"
-            placeholder="输入消息，Enter 发送（运行中 = 排队下一轮），Shift+Enter 换行；插进当前任务请点「插入」"></textarea>
-          <!-- T-0746：停止/插入入口从独占一行搬到 prompt 同一行右侧（对标 deepseek-harness / 豆包）。
-               #running-bar 保留 id（T-0472 静态锚点要求它存在），但样式改为内联、无框无底，
-               只在运行中由 applyRunButtons 显示。 -->
-          <div id="running-bar" class="running-bar" hidden>
-            <button type="button" id="steer-btn" class="steer-btn" title="插入：在当前任务的下一步之前生效（不会另起一轮）">插入</button>
-            <button type="button" id="task-stop-btn" class="task-stop-btn" title="停止当前任务并杀掉子进程">停止任务</button>
-          </div>
+            placeholder="输入消息，Enter 发送（运行中 = 排队下一轮），Shift+Enter 换行；要插进当前任务，先在等待区点「转移这一条」"></textarea>
+          <!-- T-0811：T-0746 的「插入/停止任务」两个按钮已删除——「停止任务」与右侧 #stop-btn
+               在忙时文案重复，「插入」与发送语义重叠。run bar 保留 id（T-0472 静态锚点要求它存在），
+               但不再是按钮入口。 -->
+          <div id="running-bar" class="running-bar" hidden></div>
           <button id="stop-btn" class="btn btn-stop" disabled>停止</button>
           <button id="send-btn" class="btn btn-send">发送</button>
         </div>

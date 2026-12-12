@@ -37,8 +37,6 @@
   var sendBtn = document.getElementById("send-btn");
   var stopBtn = document.getElementById("stop-btn");
   var runningBarEl = document.getElementById("running-bar");
-  var steerBtn = document.getElementById("steer-btn");
-  var taskStopBtn = document.getElementById("task-stop-btn");
   var subtitleEl = document.getElementById("subtitle");
   var statusEl = document.getElementById("status");
   var inputCountEl = document.getElementById("input-count");
@@ -1562,6 +1560,10 @@
         break;
       }
       行["_超时秒"] = 超时秒;
+      // T-0811：已执行的 prompt 不再进等待区——成功后它已经是会话流里的普通消息，
+      //   留在 dock 只会越堆越多、挤占显示空间。这里对新旧服务端都做一次过滤（防御）。
+      var 状态 = String(行["状态"] || "");
+      if (状态 === "已执行" || 状态 === "完成") continue;
       rows.push(行);
     }
     return rows;
@@ -1601,12 +1603,13 @@
       dockItems[i].hidden = 终态 && 收终态;
     }
     if (dockDoneHeadEl) {
+      // T-0811：已执行项出队后，这里只剩「未生效/失败」需要折叠，文案同步改口径。
       dockDoneHeadEl.hidden = 终态数 < 2;
       dockDoneHeadEl.textContent = 终态数 >= 2
-        ? ("已完成 " + 终态数 + " 条 " + (dockDoneExpanded ? "▴" : "▾")) : "";
+        ? ("未生效 " + 终态数 + " 条 " + (dockDoneExpanded ? "▴" : "▾")) : "";
       dockDoneHeadEl.setAttribute("aria-expanded", dockDoneExpanded ? "true" : "false");
     }
-    // 待办计数头文案只按待办数（不含已完成），避免多条已完成让「排队 N 条」虚高；
+    // 待办计数头文案只按待办数（不含未生效），避免它们让「排队 N 条」虚高；
     //   列表整体显隐仍用 条数（T-0739 精确锚点，且其用例均为非终态、条数==待办数，语义一致）。
     var 条数 = rows.length;
     var 待办条数 = 待办数;
@@ -1922,11 +1925,11 @@
     if (role === "system") {
       addSystem(String(content));
     } else if (role === "user") {
-      // T-0631：消息层里「插话」是带 状态=steered 的 user 记录 → 按插话气泡回放，
-      //   与运行中的两阶段气泡同形（同 id 不会再多出一条普通气泡）。
+      // T-0811：状态=steered 的 user 记录说明插话已成功 → 直接按普通 user 消息回放
+      //   （不再挂徽标；同 id 仍按 dataset.msgId 认回同一条，不会多出一条）。
       var st = String((m && (m["状态"] || m.status)) || "");
-      if (st === "steered" && Messages.addSteer) {
-        row = Messages.addSteer(String(content), "applied", recordMsgId(m));
+      if (st === "steered" && Messages.addSteerAsUser) {
+        row = Messages.addSteerAsUser(String(content), recordMsgId(m));
       } else {
         row = Messages.addUser(stripQueueMark(content));
       }
@@ -2448,15 +2451,8 @@ function clearPhase() {
       : (streaming ? "停止" : (serverBusy ? "停止任务" : "停止"));
     if (interruptBtn) interruptBtn.hidden = !streaming;
     if (runningBarEl) runningBarEl.hidden = !isRunning();
-    // T-0631：「插入」只在运行中、且输入框有内容时可用——它是唯一的插话入口，
-    //   Enter/发送 走的是「排下一轮」，两者不再混用同一个手势。
-    if (steerBtn) {
-      var canSteer = (isRunning() && inputEl.value.trim()) ? true : false;
-      steerBtn.disabled = !canSteer;
-      steerBtn.title = canSteer
-        ? "插入：在当前任务的下一步之前生效（不会另起一轮）"
-        : "插入：仅任务运行中可用；Enter/发送 = 排下一轮";
-    }
+    // T-0811：composer 的「插入」「停止任务」两个按钮已删除——停止只走 #stop-btn，
+    //   插话只在等待区点「转移这一条」。这里不再维护任何 steer 按钮可用态。
   }
 
   function setServerBusy(on, why) {
@@ -3113,7 +3109,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       streaming = false;
     }
     // T-0631：运行中发送 = 排队下一轮（服务端 202），**不再**隐式插话、也不再只塞本地队列。
-    //   插话只有「插入」按钮这一个显式入口（steerIntoRunning）。
+    //   T-0811：插话不再有 composer 按钮；唯一入口是等待区行上的「转移这一条」。
     if (!replay && isRunning()) {
       return sendWhileRunning(text, isCommand);
     }
@@ -3282,7 +3278,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   //   现在的语义（对齐 dsh 的 Queue）：
   //     · Enter / 发送 → POST /v1/chat/completions，服务端忙就回 202（已受理待执行），
   //       气泡留在会话里并挂「排队中 · 第 N 位」，刷新后仍在（T-0554/T-0555 已落库）；
-  //     · 「插入」按钮 → POST /api/task/steer（显式，当前任务下一步之前生效）；
+  //     · 等待区「转移这一条」→ POST /api/sessions/<id>/dock/转移（显式，当前任务下一步之前生效）；
   //     · 202 通道不可用（网络断/老服务端）→ 本地兜底队列，但气泡必须画出来
   //       （「等待中 · 上一轮结束后发送」），不许只剩一行灰字。
   function sendWhileRunning(text, isCommand) {
@@ -3336,7 +3332,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
           var qsid = sessionId || (j && j["会话"]) || "";
           挂徽标(userBubble, 位置, text);
           addSystem("已排队为下一轮（第 " + Math.round(位置) + " 位）：当前任务跑完自动执行；" +
-            "想让它插进当前任务，请点「插入」。");
+            "想让它插进当前任务，请在等待区点「转移这一条」。");
           起轮询(qsid);
           setServerBusy(true, "queue");
         });
@@ -3720,54 +3716,16 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   // ---------- 事件绑定 ----------
-  // T-0746（插入问题1）：「插入」「停止任务」原本独占一行（#running-bar），浪费竖向空间。
-  //   用户反馈要学 deepseek-harness / 豆包：把这两个按钮放到 prompt 输入行的右边。
-  //   本卡执行契约只允许改 webui/app.js（不含 index.html/style.css），故在启动时做运行时搬移：
-  //   把两个按钮移进 .composer-row（#stop-btn 前），注入一小段样式让它们与输入行同排右对齐，
-  //   再隐藏空掉的 #running-bar。事件绑定按 id 查找（#steer-btn/#task-stop-btn），搬移不受影响。
-  function inlineRunningControls() {
-    var row = document.getElementById("composer-row");
-    var bar = document.getElementById("running-bar");
-    if (!row || !bar) return;
-    var steer = document.getElementById("steer-btn");
-    var tstop = document.getElementById("task-stop-btn");
-    var anchor = document.getElementById("stop-btn");
-    var moved = false;
-    // 逐个把按钮插到输入行「停止」按钮之前（insertBefore 在桩上是 append，真浏览器是精确插入）
-    [steer, tstop].forEach(function (btn) {
-      if (!btn) return;
-      try {
-        row.insertBefore(btn, anchor && anchor.parentNode === row ? anchor : null);
-        moved = true;
-      } catch (e) { /* 桩不支持则跳过，不影响其余逻辑 */ }
-    });
-    // 注入样式：让搬进来的按钮在输入行右侧紧凑同排（避免再占一整行）
-    try {
-      var css = document.createElement("style");
-      css.textContent =
-        "#composer-row .steer-btn,#composer-row .task-stop-btn{" +
-        "font-size:12px;padding:4px 10px;border-radius:4px;border:1px solid var(--blue);" +
-        "background:transparent;color:var(--blue);cursor:pointer;white-space:nowrap;}" +
-        "#composer-row .task-stop-btn{border-color:#f85149;color:#f85149;}" +
-        "#composer-row .steer-btn:hover{background:rgba(31,111,235,.12);}" +
-        "#composer-row .task-stop-btn:hover{background:rgba(248,81,73,.12);}" +
-        "#running-bar{display:none!important;}";  // 空壳彻底隐藏，不再占位
-      (document.head || document.documentElement).appendChild(css);
-    } catch (e) { /* 样式注入失败不致命：按钮仍可用 */ }
-    if (moved) bar.hidden = true;
-  }
-  inlineRunningControls();
-
+  // T-0811：T-0746 的运行时按钮搬移（inlineRunningControls）整体删除——「插入」「停止任务」
+  //   两个按钮已从 index.html 移除，这里不再按 id 找它们，也不再注入搬移样式。
   inputEl.addEventListener("input", function () {
     autoResize();
     updateCharCount();
-    // T-0631：「插入」按钮的可用态跟输入内容走（运行中 + 有文本）
+    // T-0811：输入变化只需重算发送/停止可用态（steer 按钮已删除）
     if (typeof applyRunButtons === "function") applyRunButtons();
   });
-  // T-0631（对标 dsh 的 Queue / Steer 二分）：Enter = 发送；运行中 = 排下一轮（不是插话）。
-  //   插话只有「插入」按钮（#steer-btn）一个显式入口——用户此前「只想发下一条」却被
-  //   隐式 steer，原任务直接被顶掉（2026-12-04 20:19 实测）。
-  //   要插进当前任务，必须自己点「插入」；这一点在输入框提示与按钮 title 里都写明。
+  // T-0811（承接 T-0631）：Enter = 发送；运行中 = 排下一轮（不是插话）。
+  //   插话不再有 composer 按钮——要插进当前任务，先在等待区把那条「下一轮」点「转移这一条」。
   inputEl.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -3776,9 +3734,6 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   });
   sendBtn.addEventListener("click", sendMessage);
   stopBtn.addEventListener("click", stopStreaming);
-  if (steerBtn) steerBtn.addEventListener("click", steerIntoRunning);
-  // T-0421 红线：stopStreaming 只能注册一次；任务条上的「停止任务」共用同一入口
-  if (taskStopBtn) taskStopBtn.addEventListener("click", function () { stopStreaming(); });
   // T-0555：活动条上的「停止本轮」——走既有任务控制 stop（失败由 taskControl 回显理由）
   if (queueBarStopBtn) queueBarStopBtn.addEventListener("click", function () {
     taskControl("stop").then(function (j) {
@@ -4109,3 +4064,4 @@ window.__lhTest = {
     };
   }
 })();
+

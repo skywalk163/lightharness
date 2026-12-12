@@ -450,10 +450,11 @@ def test_bash进程树分支与修复共存():
 
 
 def test_webui任务条与工具控制条齐全():
-    # index.html：运行中任务条
-    assert 'id="running-bar"' in INDEX and 'id="steer-btn"' in INDEX and 'id="task-stop-btn"' in INDEX, \
-        'index.html 缺运行中任务条'
-    # style.css：控制条与任务条样式
+    # index.html：运行中任务条（T-0811：只保留 #running-bar 锚点，插入/停止任务按钮已删）
+    assert 'id="running-bar"' in INDEX, 'index.html 缺运行中任务条'
+    assert 'id="steer-btn"' not in INDEX and 'id="task-stop-btn"' not in INDEX, \
+        'T-0811 起不许再有「插入」「停止任务」两个按钮'
+    # style.css：控制条与任务条样式（类保留，历史样式不删）
     for cls in ('.tool-controls', '.tool-ctrl', '.running-bar', '.steer-btn', '.task-stop-btn'):
         assert cls in STYLE, f'style.css 缺样式 {cls}'
     # tool-card.js：控制条创建 + 状态应用 + 回调注入

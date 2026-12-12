@@ -465,21 +465,49 @@
     failed: "未生效，请重发"
   };
 
-  function findSteerRow(msgId) {
+  function findMsgRow(msgId) {
     if (!msgId) return null;
     // T-0744：批量回放期间新气泡在离屏容器里 —— 幂等查重要查同一个容器，
     //   否则同 id 的插话会在回放时画出两条（旧路径查的是活树，语义等价）。
     var el = mountEl();
     if (!el) return null;
-    // 按 className 子串判（mkRow 直接写 className，classList 与它不同步；
-    //   这里统一以 className 为准，浏览器与 node 桩同一条路径）。
     var kids = (el.children || []);
     for (var i = 0; i < kids.length; i++) {
       var r = kids[i];
-      if (!r || String(r.className || "").indexOf("steer") < 0) continue;
-      if (r.dataset && r.dataset.msgId === msgId) return r;
+      if (!r || !r.dataset || r.dataset.msgId !== msgId) continue;
+      return r;
     }
     return null;
+  }
+
+  function findSteerRow(msgId) {
+    var row = findMsgRow(msgId);
+    if (row && String(row.className || "").indexOf("steer") >= 0) return row;
+    return null;
+  }
+
+  // 从父节点摘掉子节点（桩的 Element.remove() 是 no-op，真实浏览器也走同一路径）
+  function dropChild(parent, child) {
+    if (!parent || !child) return;
+    var kids = (parent.children || []);
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i] === child) { parent.removeChild(child); return; }
+    }
+  }
+
+  // T-0811：插话成功后归一成普通 user 气泡 ——正文、位置、滚动/回放全部按普通消息走，
+  //   不再挂「已插话/已生效」徽标，也不占等待区。失败态才保留徽标与「重发这条插话」。
+  function applySteerAsUser(row) {
+    if (!row) return null;
+    var bubble = row.querySelector ? row.querySelector(".mbubble") : null;
+    if (bubble) {
+      dropChild(bubble, bubble.querySelector(".steer-badge"));
+      dropChild(bubble, bubble.querySelector(".steer-retry"));
+      bubble.style.cssText = "";
+    }
+    row.className = "mrow user";
+    row.dataset && delete row.dataset.steerState;
+    return row;
   }
 
   // 行类名换档：去掉旧结局类、加上新的（只改 className 字符串，不依赖 classList）
@@ -559,14 +587,26 @@
     bubble.appendChild(retry);
     row.appendChild(bubble);
     afterAppend();
-    return setSteerState(row, state, text);
+    var 归一 = setSteerState(row, state, text);
+    // T-0811：成功态不留在「插话气泡」形态，直接按普通 user 消息显示。
+    if (state === "applied") return applySteerAsUser(归一);
+    return 归一;
   }
 
-  // 徽标改「已生效」：收到 {"种类":"插话","状态":"已生效"} 或刷新到同 id 的 user 记录时调。
+  // 插话成功后调用：T-0811 起不再改徽标，而是把这条气泡归一成普通 user 消息。
   function markSteerApplied(msgId) {
     var row = findSteerRow(msgId);
     if (!row) return null;
-    return setSteerState(row, "applied", null);
+    return applySteerAsUser(row);
+  }
+
+  // 回放/新建一条「已成功」的插话：优先复用同 id 的活气泡，否则新建后立刻归一。
+  function addSteerAsUser(text, msgId) {
+    var id = msgId ? String(msgId) : "";
+    var existing = findMsgRow(id);
+    if (existing) return applySteerAsUser(existing);
+    var row = addSteer(text, "pending", id);
+    return applySteerAsUser(row);
   }
 
   // 徽标变红「未生效，请重发」：轮末仍未消费的插话走这里（服务端已落库，状态=未生效）。
@@ -776,8 +816,9 @@
         // T-0631：插话已落消息层（状态=steered）→ 回放成插话气泡，别退化成普通 user 行；
         //   同 id 的 pending 气泡在刷新后不会再多出一条（T-0625 的两阶段口径）。
         var st = String((m.状态 != null ? m.状态 : m.status) || "");
-        if (st === "steered" && window.Messages && window.Messages.addSteer) {
-          window.Messages.addSteer(String(content), "applied", String(m.id || m.消息id || ""));
+        if (st === "steered" && window.Messages && window.Messages.addSteerAsUser) {
+          // T-0811：已成功的插话按普通 user 消息回放（不挂徽标、不占等待区）。
+          window.Messages.addSteerAsUser(String(content), String(m.id || m.消息id || ""));
         } else {
           addUser(String(content));
         }
@@ -878,6 +919,7 @@
     addUser: addUser,
     // T-0625：插话气泡（正文 + 三种结局徽标 + 一键重发）
     addSteer: addSteer,
+    addSteerAsUser: addSteerAsUser,
     markSteerApplied: markSteerApplied,
     markSteerFailed: markSteerFailed,
     beginAssistant: beginAssistant,

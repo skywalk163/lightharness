@@ -37,9 +37,10 @@ def test_g_静态_唯一列表与可点键盘头():
         '展开后的列表没有限高滚动'
     assert 'list.hidden = 条数 >= 2' not in app  # 防写成无空格的假锚点
     assert HIDDEN_ANCHOR in app, 'hidden 切换锚点丢失'
-    # 停止/插入入口仍在
-    for dom in ('steer-btn', 'task-stop-btn', 'queue-bar-stop'):
-        assert 'id="%s"' % dom in html, '禁止删除 #%s' % dom
+    # 停止入口仍在；T-0811 起「插入」「停止任务」两个重复按钮删除
+    assert 'id="queue-bar-stop"' in html, '禁止删除 #queue-bar-stop'
+    for dom in ('steer-btn', 'task-stop-btn'):
+        assert 'id="%s"' % dom not in html, 'T-0811 起应删除 #%s' % dom
 
 
 _CASES_JS = r'''
@@ -128,13 +129,13 @@ const CASES = {
       { '编号': 1, '文本': '转到下一步', '目标': 'next-step', '目标文案': '下一步',
         '状态': '排队中', '状态文案': '等待中', '可转移': false },
       { '编号': 2, '文本': '等下一轮', '目标': 'next-turn', '目标文案': '下一轮',
-        '状态': '完成', '状态文案': '已执行', '可转移': false }
+        '状态': '未生效', '状态文案': '未生效', '可转移': false }
     ] };
     T.renderDock(dock);
     head().click();
     const t = text(list());
     assert(t.indexOf('下一步') >= 0 && t.indexOf('下一轮') >= 0, '目标不可见: ' + t);
-    assert(t.indexOf('等待中') >= 0 && t.indexOf('已执行') >= 0, '状态不可见: ' + t);
+    assert(t.indexOf('等待中') >= 0 && t.indexOf('未生效') >= 0, '状态不可见: ' + t);
     assert(list().children.length === 2, 'dock 两项应只有两个 li: ' + list().children.length);
   }
 };

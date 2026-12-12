@@ -43,11 +43,15 @@ def test_静态契约_插话气泡与结局帧接线():
     assert 'steerState === "未生效"' in app, 'app.js 必须识别 未生效 状态'
     for token in ('function addSteer', 'function setSteerState',
                   'function findSteerRow', 'steer-badge', 'steer-retry',
-                  '未生效，请重发', '已插话 · 等待下一步', '已生效'):
+                  '未生效，请重发', '已插话 · 等待下一步',
+                  'function addSteerAsUser', 'function applySteerAsUser'):
         assert token in msg, ('messages.js 缺少插话要素', token)
-    # 输入框意图（对标 dsh）：运行中 Enter = 插话，Shift+Enter 换行
-    assert 'isRunning() && inputEl.value.trim()' in app, \
-        '运行中 Enter 必须走插话（steer），而不是本地排队'
+    # T-0811：composer 不再有「插入」按钮；运行中 Enter 仍然只排队下一轮，
+    #   插话唯一入口是等待区的「转移这一条」。
+    assert 'steerBtn' not in app, 'T-0811 起 app.js 不许再引用 #steer-btn'
+    assert 'isRunning() && inputEl.value.trim()' not in app, \
+        'T-0811 起不许把 Enter 绑成隐式插话'
+    assert '转移这一条' in app, '插话唯一入口（等待区「转移这一条」）丢失'
 
 
 # ---------------------------------------------------------------------
@@ -132,7 +136,7 @@ const CASES = {
     if (input.value !== '') throw new Error('受理后输入框应清空');
   },
 
-  // b. 已生效帧 → 徽标改「已生效」，且不新增第二行
+  // b. 已生效帧 → 气泡归一成普通 user 消息（T-0811），且不新增第二行
   async steerAppliedByFrame() {
     const getStream = install();
     T.selectSession('s-steer-b');
@@ -151,9 +155,12 @@ const CASES = {
     // 服务端「下一步取用」后推的结局帧
     st.push(global.__lhSseFrame({ '种类': '插话', '状态': '已生效', id: id }));
     await sleep(40);
-    const badge = badgeOf(row);
-    if (badge !== '已生效') throw new Error('已生效帧后徽标应恰为「已生效」，实际「' + badge + '」');
-    if (steerRows().length !== 1) throw new Error('落定后不许出现第二遍（按 id 去重）');
+    if (badgeOf(row) !== '') throw new Error('已生效后不许再挂插话徽标，实际「' + badgeOf(row) + '」');
+    if (String(row.className).indexOf('steer') >= 0) {
+      throw new Error('已生效的插话必须归一成普通 user 行，实际 ' + row.className);
+    }
+    if (String(row.className).indexOf('user') < 0) throw new Error('归一后必须仍是 user 行');
+    if (steerRows().length !== 0) throw new Error('等待区/插话态不许再留着这条（应出队）');
     st.push(global.__lhDONE);
     st.end();
     await p;
@@ -208,12 +215,15 @@ const CASES = {
     if (steerRows().length !== 1) {
       throw new Error('同 id 必须认回同一条气泡，实际 ' + steerRows().length + ' 条');
     }
-    // 先到的「未生效」再被「已生效」覆盖：仍是同一条，状态取最后一次
+    // 先到的「未生效」再被「已生效」覆盖：仍是同一条，最终归一成普通 user 行
     Messages.markSteerFailed(id, '同一条插话');
     Messages.markSteerApplied(id);
     await sleep(20);
-    if (steerRows().length !== 1) throw new Error('状态流转不许复制气泡');
-    if (badgeOf(steerRows()[0]) !== '已生效') throw new Error('状态应被最后一次落定覆盖为「已生效」');
+    if (steerRows().length !== 0) throw new Error('已生效后不许再留在插话态');
+    const userRows = document.getElementById('messages').children
+      .filter(c => String(c.className).indexOf('user') >= 0);
+    if (userRows.length !== 1) throw new Error('状态流转不许复制气泡，实际 ' + userRows.length + ' 条 user 行');
+    if (badgeOf(userRows[0]) !== '') throw new Error('归一后不许再有徽标');
   }
 };
 '''
