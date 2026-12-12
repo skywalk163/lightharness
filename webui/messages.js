@@ -28,6 +28,52 @@
     return toBottomEl;
   }
 
+  // ---------- T-0744：回放批处理（同样内容、更少重建/重排） ----------
+  // 现场症状：「每次切会话要等好几秒，消息几条就出来了，但界面会先白/卡一下」。
+  // 旧路径每加一行都 ① appendChild 到活树 ② stickToBottom() —— 后者读 scrollHeight /
+  //   写 scrollTop，等于**每条消息强制一次同步布局**。几百条消息就是几百次全树排版，
+  //   总代价 O(n²)，长会话（长代码块 + 工具卡）尤其明显。
+  // 现在：先把整段历史装进离屏 DocumentFragment（不触发布局），结束时一次插入、一次贴底。
+  //   DOM 结构/类名/事件委托/ToolCard 注册表一字不动，只有「什么时候插进活树」变了。
+  //   反跑（性能判据要能在优化关掉时变红）用 setHistoryBatch(false) 走回旧逐条路径。
+  var batchFrag = null;        // 非空 = 正在批量回放（离屏容器）
+  var batchDirty = false;      // 批量期间是否有新增（结束时统一贴底一次）
+  var batchStarted = false;
+  var historyBatch = true;     // 优化总开关（生产恒为 true）
+
+  function mountEl() { return batchFrag || root(); }
+
+  // 每次「往消息区加了一条东西」之后调：批量中只记脏，不量布局、不贴底
+  function afterAppend() {
+    if (batchFrag) { batchDirty = true; return; }
+    stickToBottom();
+  }
+
+  function beginBatch() {
+    if (batchStarted || !historyBatch) return false;
+    if (typeof document.createDocumentFragment !== "function") return false;
+    batchFrag = document.createDocumentFragment();
+    batchDirty = false;
+    batchStarted = true;
+    if (window.ToolCard && window.ToolCard.beginBatch) window.ToolCard.beginBatch();
+    return true;
+  }
+
+  // 整段重放一律贴底（旧路径每条都贴，最终状态就是底；这里是同一个终态、只做一次）
+  function endBatch() {
+    if (!batchStarted) return false;
+    batchStarted = false;
+    var frag = batchFrag;
+    batchFrag = null;
+    if (frag) {
+      root().appendChild(frag);
+      if (batchDirty) pinToBottom();
+      batchDirty = false;
+    }
+    if (window.ToolCard && window.ToolCard.endBatch) window.ToolCard.endBatch();
+    return true;
+  }
+
   // ---------- 基础工具 ----------
   function escapeHtml(s) {
     return String(s == null ? "" : s)
@@ -64,7 +110,13 @@
   // 设计：先整体 escape（防注入），再在转义后的文本上做行内/块级置换。
   // 行内：`code`、**粗体**、*斜体*、~~删除线~~、[文本](http(s)://...)、换行。
   function inlineMarkdown(s) {
-    var e = escapeHtml(s);
+    var raw = String(s == null ? "" : s);
+    // T-0744：绝大多数行既没有 Markdown 记号也没有要转义的字符——原样返回，
+    //   省掉 escapeHtml + 5 条正则的整段扫描（长代码块/长正文回放时占大头）。
+    //   判定口径与下面各条替换严格一致：不含 & < > " ' 就不需要转义；
+    //   不含 [ ` * ~ 就不可能有链接/行内码/粗斜体/删除线。
+    if (!/[&<>"'\[`*~]/.test(raw)) return raw;
+    var e = escapeHtml(raw);
     // 链接：仅允许 http/https/mailto，防 javascript: 注入。转义后的 &amp; 需还原到 URL。
     e = e.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g,
       function (_, label, url) {
@@ -203,13 +255,28 @@
     sh: "if then else elif fi for while do done case esac function return export local echo cd set",
     sql: "SELECT FROM WHERE INSERT INTO UPDATE DELETE CREATE TABLE DROP ALTER JOIN ON GROUP BY ORDER LIMIT AS AND OR NOT NULL"
   };
+  // T-0744：关键词正则按语言缓存。旧实现在**每一行**里 new RegExp(...)，
+  //   一段 200 行的代码块就是 200 次正则编译（几百条消息 × 多段代码块 → 切会话那几秒）。
+  //   同一语言的关键词表是常量，编译结果可复用；String.replace 对 /g 正则会自动复位
+  //   lastIndex（规范行为），复用同一个实例不会串状态。
+  var HL_KEYWORD_RE = {};
+  function hlKeywordRe(key, words) {
+    var re = HL_KEYWORD_RE[key];
+    if (!re) {
+      re = new RegExp("\\b(" + words.join("|") + ")\\b", "g");
+      HL_KEYWORD_RE[key] = re;
+    }
+    return re;
+  }
+
   function highlightCode(escaped, lang) {
     var key = String(lang || "").toLowerCase();
     if (key === "python") key = "py";
     if (key === "javascript") key = "js";
     if (key === "typescript") key = "ts";
     if (key === "bash" || key === "shell" || key === "zsh") key = "sh";
-    var kw = HL_KEYWORDS[key] || HL_KEYWORDS.js;
+    var memoKey = HL_KEYWORDS[key] ? key : "js";
+    var kw = HL_KEYWORDS[memoKey];
     var words = kw.split(/\s+/).filter(Boolean);
     // 逐行处理，避免跨行注释吞掉整段
     var lines = escaped.split("\n");
@@ -229,7 +296,7 @@
       }
       // 关键字（词边界）
       if (words.length) {
-        var re = new RegExp("\\b(" + words.join("|") + ")\\b", "g");
+        var re = hlKeywordRe(memoKey, words);
         line = line.replace(re, '<span class="hl-kw">$1</span>');
       }
       // 数字
@@ -280,8 +347,8 @@
     av.className = "avatar " + cls;
     av.textContent = avatarText;
     row.appendChild(av);
-    root().appendChild(row);
-    stickToBottom();
+    mountEl().appendChild(row);
+    afterAppend();
     return row;
   }
 
@@ -361,6 +428,17 @@
     updateToBottomBtn();
   }
 
+  // T-0744：整段重放的收口贴底——旧路径每条消息都贴一次（终态就是底），
+  //   这里只贴一次；不走 nearBottom 判定（刚清屏重放时 scrollTop 还在旧位置，
+  //   按「是否离底」判会把「回底」箭头和红点错误地点亮）。
+  function pinToBottom() {
+    var el = root();
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    unreadWhileUp = false;
+    updateToBottomBtn();
+  }
+
   // 1. 用户消息（右侧）
   function addUser(text) {
     var row = mkRow("user", "你");
@@ -368,7 +446,7 @@
     bubble.className = "mbubble";
     bubble.innerHTML = inlineMarkdown(text);
     row.appendChild(bubble);
-    stickToBottom();
+    afterAppend();
     return row;
   }
 
@@ -389,7 +467,9 @@
 
   function findSteerRow(msgId) {
     if (!msgId) return null;
-    var el = root();
+    // T-0744：批量回放期间新气泡在离屏容器里 —— 幂等查重要查同一个容器，
+    //   否则同 id 的插话会在回放时画出两条（旧路径查的是活树，语义等价）。
+    var el = mountEl();
     if (!el) return null;
     // 按 className 子串判（mkRow 直接写 className，classList 与它不同步；
     //   这里统一以 className 为准，浏览器与 node 桩同一条路径）。
@@ -478,7 +558,7 @@
     });
     bubble.appendChild(retry);
     row.appendChild(bubble);
-    stickToBottom();
+    afterAppend();
     return setSteerState(row, state, text);
   }
 
@@ -516,7 +596,7 @@
     if (!row) return;
     var span = row.querySelector(".mtext");
     if (span) span.innerHTML = renderMarkdown(fullText);
-    stickToBottom();
+    afterAppend();
   }
 
   function endAssistant(row) {
@@ -611,7 +691,7 @@
     thinkBody = body;
     thinkSummary = sum;
     thinkChars = 0;
-    stickToBottom();
+    afterAppend();
     return row;
   }
 
@@ -622,7 +702,7 @@
     thinkChars += String(text).length;
     thinkBody.textContent += text;
     thinkSummary.textContent = "思考中…（" + thinkChars + " 字，点击折叠）";
-    stickToBottom();
+    afterAppend();
   }
 
   // 思考收口：改成「已思考（n 字）」并自动折叠，把版面还给正文
@@ -646,7 +726,7 @@
     var card = window.ToolCard ? window.ToolCard.create(数据 || {}) : document.createElement("div");
     wrap.appendChild(card);
     row.appendChild(wrap);
-    stickToBottom();
+    afterAppend();
     return card;
   }
 
@@ -670,8 +750,8 @@
     var div = document.createElement("div");
     div.className = "sys" + (isError ? " error" : "");
     div.textContent = text;
-    root().appendChild(div);
-    stickToBottom();
+    mountEl().appendChild(div);
+    afterAppend();
     return div;
   }
 
@@ -683,6 +763,10 @@
   function renderHistory(list) {
     clear();
     if (!Array.isArray(list)) return;
+    // T-0744：整段回放先装进离屏 DocumentFragment，最后一次性插入 + 一次贴底。
+    //   逐条 appendChild + stickToBottom 的老路径（关闭本开关时原样保留）在长会话里
+    //   是「每条消息一次全树同步布局」，正是切会话卡顿的主因。
+    beginBatch();
     for (var i = 0; i < list.length; i++) {
       var m = list[i];
       if (!m || typeof m !== "object") continue;
@@ -726,6 +810,7 @@
         row.classList.add("static");
       }
     }
+    endBatch();
   }
 
   function clear() {
@@ -781,8 +866,8 @@
     var div = document.createElement("div");
     div.className = "sys compaction";
     div.textContent = text;
-    root().appendChild(div);
-    stickToBottom();
+    mountEl().appendChild(div);
+    afterAppend();
     return div;
   }
 
@@ -810,6 +895,12 @@
     addCompaction: addCompaction,
     renderMarkdown: renderMarkdown,
     renderHistory: renderHistory,
+    // T-0744：回放批处理（app.js 的 renderSessionHistory 含 system 记录时逐条回放，
+    //   也走同一套「离屏拼装 + 一次插入」；beginBatch 返回 false 表示退回老路径）。
+    beginBatch: beginBatch,
+    endBatch: endBatch,
+    // T-0744：优化开关（性能判据的反跑用：关掉即回旧逐条 append 路径，生产恒 true）
+    setHistoryBatch: function (on) { historyBatch = on !== false; },
     clearTailForRegenerate: function () {
       var el = root();
       if (!el) return;

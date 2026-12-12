@@ -1971,6 +1971,8 @@
 
   // 不含 system 记录时走 Messages.renderHistory 原路（既有行为一字不改）；
   //   含系统回执时按记录顺序逐条回放，user/assistant/tool-* 仍交给 Messages 的同一批 API。
+  //   T-0744：这条逐条回放同样吃「每条一次 append + 一次强制布局」的亏，改成
+  //   beginBatch/endBatch（离屏拼装、一次插入、一次贴底）；记录顺序与单条渲染代码不变。
   function renderSessionHistory(list) {
     if (!hasSystemRecord(list)) {
       Messages.renderHistory(list);
@@ -1978,9 +1980,13 @@
       return;
     }
     Messages.clear();
+    // 旧缓存的 messages.js 可能没有批处理接口（浏览器缓存 JS）——有则用，没有就逐条，
+    //   绝不让新 app.js 因缺少该方法整个聊天空掉。
+    if (Messages.beginBatch) Messages.beginBatch();
     for (var i = 0; i < list.length; i++) {
       appendRecord(list[i], i);
     }
+    if (Messages.endBatch) Messages.endBatch();
     noteRenderedCount(list);
   }
 

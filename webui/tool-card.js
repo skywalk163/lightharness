@@ -191,7 +191,7 @@
       startTs: Date.now()
     };
     registry.push(entry);
-    entry.render = function () { renderTimeline(lastTimelineEl); renderStats(lastStatsEl); };
+    entry.render = function () { flushPanel(); };
     return card;
   }
 
@@ -239,13 +239,36 @@
       entry.state = isError ? "error" : "done";
       entry.durationText = durationText;
     }
-    renderTimeline(lastTimelineEl);
-    renderStats(lastStatsEl);
+    flushPanel();
   }
 
   // ---------- 右侧面板：时间线 / 统计 ----------
   var lastTimelineEl = null;
   var lastStatsEl = null;
+
+  // T-0744：回放批处理。每次 attachResult 都整表重画时间线 + 统计 —— 回放 20 个工具卡
+  //   就是 20 次「推平 #tool-timeline 再重建 1..k 行」，DOM 构造量 O(k²)，
+  //   而且每次都让右侧面板失效重排。回放期间只记脏，结束时一次画完。
+  //   卡片本身（消息流里的 DOM）照旧逐张建，不受影响。
+  var deferDepth = 0;
+  var deferDirty = false;
+
+  function flushPanel() {
+    if (deferDepth > 0) { deferDirty = true; return; }
+    renderTimeline(lastTimelineEl);
+    renderStats(lastStatsEl);
+  }
+
+  function beginBatch() { deferDepth += 1; }
+
+  function endBatch() {
+    if (deferDepth > 0) deferDepth -= 1;
+    if (deferDepth === 0 && deferDirty) {
+      deferDirty = false;
+      renderTimeline(lastTimelineEl);
+      renderStats(lastStatsEl);
+    }
+  }
 
   function stateGlyph(state) {
     if (state === "done") return "✓";
@@ -315,6 +338,8 @@
 
   function reset() {
     registry = [];
+    // T-0744：清表必须立刻可见（清屏语义），不受回放批处理的延后影响
+    deferDirty = false;
     renderTimeline(lastTimelineEl);
     renderStats(lastStatsEl);
   }
@@ -346,6 +371,9 @@
     findByCallId: findByCallId,
     reset: reset,
     setControlHandler: setControlHandler,
-    applyToolState: applyToolState
+    applyToolState: applyToolState,
+    // T-0744：回放批处理（messages.js 在整段回放前后调用；期间面板重画只记脏）
+    beginBatch: beginBatch,
+    endBatch: endBatch
   };
 })();

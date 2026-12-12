@@ -23,6 +23,14 @@ T-0454 / T-0490 原先各自在测试文件里内嵌一份手写 node DOM 桩；
     const CASES = { async myCase() { ... } };
     '''
     rc, out, err = run_case(tmp_path, cases_js, 'myCase')
+
+T-0744 增补（性能判据用，默认不生效）::
+
+    · `document.createDocumentFragment()`（真实 API，桩此前没有）；
+    · 桩的 `innerHTML` 赋值按 DOM 语义**替换**子节点（清屏不再留旧行）；
+    · `__lhPerfEnable(el, perNode)` 打开「强制布局成本模型」：读活树 scrollHeight/clientHeight
+      记一次布局并按其节点数计费，布局未失效不重复计费；`__lhPerfReset()`/`__lhPerf.inserts`
+      给出活树插入次数与强制布局次数（纯结构计数，与被测代码等价性无关）。
 """
 import os
 import subprocess
@@ -194,8 +202,8 @@ function makeEl(tag) {
     style: {},
     dataset: {},
     attrs: {},
-    textContent: '',
-    innerHTML: '',
+    _text: '',
+    _html: '',
     value: '',
     hidden: false,
     disabled: false,
@@ -203,14 +211,31 @@ function makeEl(tag) {
     type: '',
     className: '',
     files: [],
-    scrollTop: 0,
-    scrollHeight: 0,
-    clientHeight: 0,
+    _scrollTop: 0,
+    _scrollHeight: 0,
+    _clientHeight: 0,
     classList: null,
     handlers: handlers,
-    appendChild(c) { children.push(c); return c; },
-    removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
-    insertBefore(c) { children.push(c); return c; },
+    appendChild(c) {
+      // T-0744：DocumentFragment 语义 —— 插入时把子节点搬进活树（浏览器行为），
+      //   并且只算「一次插入」（性能判据的活树插入计数据此区分批处理与逐条）。
+      if (c && c.__lhFragment) {
+        (c.children || []).forEach(function (x) {
+          children.push(x);
+          if (el.__lhOwner) x.__lhOwner = el.__lhOwner;
+        });
+        if (el.__lhOwner && el.__lhOwner.on) { el.__lhOwner.inserts += 1; el.__lhOwner.dirty = true; }
+        return c;
+      }
+      children.push(c);
+      if (el.__lhOwner) {
+        c.__lhOwner = el.__lhOwner;
+        if (el.__lhOwner.on) { el.__lhOwner.inserts += 1; el.__lhOwner.dirty = true; }
+      }
+      return c;
+    },
+    removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); __lhTouch(el); return c; },
+    insertBefore(c) { children.push(c); if (el.__lhOwner) c.__lhOwner = el.__lhOwner; __lhTouch(el); return c; },
     remove() {},
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     removeEventListener() {},
@@ -228,6 +253,41 @@ function makeEl(tag) {
     scrollTo() {},
     removeAttribute() {}
   };
+  // 文本/HTML/滚动度量改成访问器：① 赋值要让活树「布局失效」（真实浏览器行为）；
+  // ② 读 scrollHeight/clientHeight 要能触发强制布局成本（见 __lhLayoutTick）。
+  Object.defineProperty(el, 'textContent', {
+    get() { return el._text; },
+    set(v) { el._text = String(v == null ? '' : v); __lhTouch(el); },
+    configurable: true, enumerable: true
+  });
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return el._html; },
+    set(v) {
+      // 真实 DOM 语义：赋值 innerHTML 会**替换**既有子节点（clear() 靠这个清屏）。
+      //   桩历来只存字符串、不清子节点，既有用例（T-0740 等）在「清屏后旧行还在」这个
+      //   前提上写着断言，所以这里做成**显式开关**：`__lhStrictDom = true` 才按浏览器语义清。
+      //   T-0744 的性能/DOM 节点判据必须打开它，否则上一轮的行会留在树里污染计数。
+      if (global.__lhStrictDom) children.length = 0;
+      el._html = String(v == null ? '' : v);
+      __lhTouch(el);
+    },
+    configurable: true, enumerable: true
+  });
+  Object.defineProperty(el, 'scrollTop', {
+    get() { return el._scrollTop; },
+    set(v) { el._scrollTop = v; },
+    configurable: true, enumerable: true
+  });
+  Object.defineProperty(el, 'scrollHeight', {
+    get() { __lhLayoutTick(el); return el._scrollHeight; },
+    set(v) { el._scrollHeight = v; },
+    configurable: true, enumerable: true
+  });
+  Object.defineProperty(el, 'clientHeight', {
+    get() { __lhLayoutTick(el); return el._clientHeight; },
+    set(v) { el._clientHeight = v; },
+    configurable: true, enumerable: true
+  });
   el.classList = makeClassList(el);
   return el;
 }
@@ -240,6 +300,12 @@ global.document = {
   },
   createElement(tag) { return makeEl(tag); },
   createTextNode(t) { return { textContent: String(t) }; },
+  // T-0744：回放批处理要用 DocumentFragment（真实浏览器 API，桩此前没有 → 补齐）
+  createDocumentFragment() {
+    const f = makeEl('#fragment');
+    f.__lhFragment = true;
+    return f;
+  },
   addEventListener() {},
   removeEventListener() {},
   execCommand() { return false; },
@@ -248,6 +314,61 @@ global.document = {
   querySelector() { return null; },
   querySelectorAll() { return []; }
 };
+
+// ---------- T-0744：强制布局成本模型 + 活树插入计数 ----------
+// 为什么要建模：真实浏览器读 scrollHeight/clientHeight 会**同步强制一次布局**，
+//   成本与活树节点数成正比。旧回放路径每条消息都贴底一次（读一次 scrollHeight）⇒ O(n²)；
+//   桩里没有排版，直接测时间会得出「优化前后一样快」的假象。
+// 口径（可用 __lhPerfEnable 打开，默认关闭，不影响既有用例）：
+//   · 只对显式指定的目标（#messages）计费，成本 = 该树节点数 × perNode 次空转；
+//   · 布局未失效（dirty=false）时不计费 —— 浏览器同样复用未失效的布局；
+//   · inserts 数「插进活树的操作次数」（fragment 整体插入算 1 次），是纯结构计数，
+//     不依赖成本模型，可直接当判据。
+global.__lhPerf = { on: false, target: null, perNode: 100, layoutReads: 0, inserts: 0, dirty: true };
+global.__lhPerfSink = 0;
+
+function __lhTouch(el) {
+  if (el && el.__lhOwner) el.__lhOwner.dirty = true;
+}
+
+function __lhDomNodes(el) {
+  if (!el) return 0;
+  var n = 1;
+  var kids = el.children || [];
+  for (var i = 0; i < kids.length; i++) n += __lhDomNodes(kids[i]);
+  return n;
+}
+
+function __lhLayoutTick(el) {
+  var o = global.__lhPerf;
+  if (!o || !o.on || el !== o.target) return;
+  if (!o.dirty) return;
+  o.dirty = false;
+  o.layoutReads += 1;
+  var n = __lhDomNodes(el) * o.perNode;
+  var acc = 0;
+  for (var i = 0; i < n; i++) acc = (acc + (i & 7)) | 0;
+  global.__lhPerfSink = acc;
+}
+
+global.__lhPerfEnable = function (el, perNode) {
+  global.__lhPerf.on = true;
+  global.__lhPerf.target = el;
+  global.__lhPerf.perNode = perNode || 100;
+  global.__lhPerf.dirty = true;
+  global.__lhPerf.layoutReads = 0;
+  global.__lhPerf.inserts = 0;
+  el.__lhOwner = global.__lhPerf;
+  return global.__lhPerf;
+};
+global.__lhPerfDisable = function () { global.__lhPerf.on = false; global.__lhPerf.target = null; };
+global.__lhPerfReset = function () {
+  global.__lhPerf.layoutReads = 0;
+  global.__lhPerf.inserts = 0;
+  global.__lhPerf.dirty = true;
+};
+global.__lhDomNodes = __lhDomNodes;
+global.__lhNowHr = function () { return Number(process.hrtime.bigint()) / 1e6; };
 
 // node 21+ 的 global.navigator 是只读 getter，须用 defineProperty 注入
 Object.defineProperty(global, 'navigator', {
@@ -266,6 +387,10 @@ global.localStorage = {
 global.window = global;
 global.confirm = function () { return true; };
 global.alert = function () {};
+// T-0744：DOM 严格模式（默认关，保持既有用例语义）。
+//   开启后 `innerHTML` 赋值按浏览器语义替换子节点 —— 性能/DOM 节点数判据必须开，
+//   否则「清屏后旧行还在」的桩假象会把节点数算多、把两轮渲染叠在同一棵树上。
+global.__lhStrictDom = false;
 global.requestAnimationFrame = function (fn) { return setTimeout(fn, 0); };
 global.matchMedia = function () { return { matches: false, addEventListener() {}, removeEventListener() {} }; };
 
