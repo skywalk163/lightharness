@@ -112,6 +112,48 @@
   var queueSnapshot = null;     // 最近一次 /queue 快照（运行段 + 待办兜底源）
   // T-0740：唯一列表的节点池在下面 dockItems；≥2 条时默认收起，点计数头展开。
   var dockExpanded = false;
+  // T-0841：输入框 ↑/↓ 召回本会话已发送消息（草稿保护，对标 dsh v0.3.0-rc.1）
+  //   · 只在「空输入框 + 不在浏览态」时接管 ↑；有草稿就不动它（保留原生行为）
+  //   · 浏览态里 ↓ 越过最新一条即回到进入前的草稿（histDraft），并退出浏览态
+  var SENT_HISTORY_LIMIT = 200;
+  var sentHistory = [];     // 已发送文本：相邻重复去重，最新在末尾
+  var histIdx = -1;         // -1 = 不在浏览态；否则是 sentHistory 的下标
+  var histDraft = "";       // 进入浏览态前的草稿快照
+
+  function recordSentHistory(text) {
+    var t = String(text == null ? "" : text).trim();
+    if (!t) return;
+    if (sentHistory.length && sentHistory[sentHistory.length - 1] === t) { histIdx = -1; return; }
+    sentHistory.push(t);
+    if (sentHistory.length > SENT_HISTORY_LIMIT) sentHistory.shift();
+    histIdx = -1;
+  }
+
+  // dir = -1（↑ 更早）/ +1（↓ 更晚）；返回 true 表示已接管，调用方应 preventDefault
+  function recallHistory(dir) {
+    if (!sentHistory.length) return false;
+    if (histIdx === -1) {
+      if (dir > 0) return false;                              // 不在浏览态按 ↓：原生行为
+      if (String(inputEl.value || "") !== "") return false;   // 有草稿不接管（保护正在编辑的内容）
+      histDraft = "";
+      histIdx = sentHistory.length;                           // 指向「最新一条之后」
+    }
+    var next = histIdx + dir;
+    if (next < 0) return true;                                // 已到最早一条：拦住原生、内容不动
+    if (next >= sentHistory.length) {
+      histIdx = -1;
+      inputEl.value = histDraft;
+    } else {
+      histIdx = next;
+      inputEl.value = sentHistory[next];
+    }
+    if (inputEl.setSelectionRange) {
+      try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (err) {}
+    }
+    if (typeof autoResize === "function") autoResize();
+    if (typeof updateCharCount === "function") updateCharCount();
+    return true;
+  }
   // T-0746：已完成（终态）行独立折叠。待办计数头（dockExpanded）管待办；
   //   终态行多了默认收起，点「已完成」头展开/再收起，不挤占工作输出。
   var dockDoneExpanded = false;
@@ -3109,6 +3151,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     var replay = !!(opts && opts.msgId);
     var text = isCommand ? overrideText : inputEl.value.trim();
     if (!text) return;
+    // T-0841：用户真实发送（含运行中排队）进 ↑/↓ 历史；程序化回放（isCommand）不记
+    if (!isCommand) recordSentHistory(text);
     // T-0490：统计帧已到（流在收尾）时点「继续」，服务端其实已经空闲；直接发新请求。
     //   同时作废老轮的收口回调，避免老 finally 把新流的 streaming/按钮态关掉。
     var streamTail = streaming && pendingEndReason !== "";
@@ -3737,6 +3781,17 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   // T-0811（承接 T-0631）：Enter = 发送；运行中 = 排下一轮（不是插话）。
   //   插话不再有 composer 按钮——要插进当前任务，先在等待区把那条「下一轮」点「转移这一条」。
   inputEl.addEventListener("keydown", function (e) {
+    // T-0841：斜杠面板在捕获阶段已接管 ↑/↓（它先 preventDefault），这里必须让位
+    if (e.defaultPrevented) return;
+    if (window.SlashPalette && window.SlashPalette.isOpen && window.SlashPalette.isOpen()) return;
+    if (e.key === "ArrowUp" && !e.shiftKey && !e.isComposing) {
+      if (recallHistory(-1)) e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowDown" && !e.shiftKey && !e.isComposing) {
+      if (recallHistory(1)) e.preventDefault();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendMessage();

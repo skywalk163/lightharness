@@ -31,6 +31,36 @@
   var activeIdx = 0;
   var open = false;
 
+  // T-0840：模糊 / 跨语言匹配（对标 dsh v0.3.0-rc.1「输入 cpt 可找到 /compact」）
+  function normText(s) {
+    return String(s == null ? "" : s).replace(/^\/+/, "").toLowerCase().replace(/\s+/g, "");
+  }
+
+  // 打分：完全命中 120 > 前缀 100 > 子串 80 > 连续子序列 60(+间隔加成) > 描述命中 40 > 0
+  function matchScore(cmd, desc, q) {
+    var c = normText(cmd);
+    var d = normText(q);
+    if (!d || !c) return 0;
+    if (c === d) return 120;
+    if (c.indexOf(d) === 0) return 100;
+    // 单字符不做子串匹配（否则 'x' 会命中 /exit），只有 ≥2 字符才放宽
+    if (d.length >= 2 && c.indexOf(d) > 0) return 80;
+    // 连续子序列：cpt -> c…p…t（按字符顺序出现）
+    var i = 0, gap = 0, last = -1;
+    for (var j = 0; j < c.length && i < d.length; j++) {
+      if (c.charAt(j) === d.charAt(i)) {
+        if (last >= 0) gap += (j - last - 1);
+        last = j;
+        i++;
+      }
+    }
+    if (d.length >= 2 && i === d.length) return 60 + Math.max(0, 20 - gap * 2);
+    // 描述命中：中文输入（如「压缩」）也能找到命令
+    var descText = String(desc == null ? "" : desc).toLowerCase();
+    if (descText.indexOf(d) !== -1) return 40;
+    return 0;
+  }
+
   function ensurePanel() {
     if (panel) return panel;
     panel = document.createElement("div");
@@ -91,17 +121,24 @@
     if (typeof opts.onPick === "function") opts.onPick(it.cmd);
   }
 
-  // 输入变化时：仅当内容以 "/" 开头、且 "/" 后还没有空格时才弹出
+  // 输入变化时：以 "/" 开头立即弹；否则只在「强匹配」时弹，避免普通打字被面板打扰
   function onInput() {
     if (!inputEl) return;
     var v = inputEl.value;
-    if (v.charAt(0) !== "/" || v.indexOf(" ") !== -1) { close(); return; }
-    var q = v.toLowerCase();
-    items = [];
+    var q = String(v || "").trim();
+    if (!q || q.indexOf(" ") !== -1) { close(); return; }
+    var scored = [];
     for (var i = 0; i < COMMANDS.length; i++) {
-      if (COMMANDS[i].cmd.indexOf(q) === 0) items.push(COMMANDS[i]);
+      var sc = matchScore(COMMANDS[i].cmd, COMMANDS[i].desc, q);
+      if (sc > 0) scored.push({ it: COMMANDS[i], sc: sc, idx: i });
     }
+    scored.sort(function (a, b) { return b.sc - a.sc || a.idx - b.idx; });
+    var typed = q.charAt(0) === "/";
+    var best = scored.length ? scored[0].sc : 0;
+    if (!typed && best < 60) { close(); return; }
+    items = scored.slice(0, 8).map(function (x) { return x.it; });
     activeIdx = 0;
+    if (!items.length) { close(); return; }
     render();
   }
 
@@ -133,5 +170,6 @@
     });
   }
 
-  window.SlashPalette = { init: init, close: close, commands: COMMANDS };
+  window.SlashPalette = { init: init, close: close, commands: COMMANDS, matchScore: matchScore,
+    isOpen: function () { return open; } };
 })();

@@ -13,6 +13,9 @@
 | 3 | 事件溯源 + 断线续订阅 | `agent/inbox/spliced` 与 `user/message` 用**同一 id** 落定（拼接事件与用户消息同键）；断线按事件序号重订阅 | `user/message` 事件层有 id（T-0624）；SSE 帧带 `id: <seq>` + `since` 重放（T-0626） | **两层已对齐**：插话在事件层与会话消息层用同一个 `u-…`（T-0631 补齐，T-0634 的转移同样不换 id） | T-0624 / T-0626；消息层对齐 → **T-0631（已补齐）** |
 | 4 | 中断/停止语义 | `apps/web/tests/interrupted-turn.e2e.ts`：中断是"turn 级"状态，中断后仍能读已产出内容、仍可续发 | `src/web服务器.light` 的 `/api/task/stop` → `代理.终止("user_stop")`；前端停止按钮恒可用（T-0623） | 语义基本对齐；差一个"被中断的轮"在会话库里的显式终态（现在只有 assistant 半截文本 + 无 `状态`） | T-0623；中断终态 → **T-0635** |
 | 5 | 轮中两阶段展示（控制队列渲染 → 落定后 user/message 渲染） | dsh：轮中气泡来自控制队列（临时态），落定后由 `user/message` 事件接管，同一个 id 换数据源不换 DOM | `webui/app.js` 的 `Messages.addSteer(text, "pending", msgId)` → `markSteerApplied/markSteerFailed`；落定后靠 `addSystem`/刷新重绘 | 两阶段已对齐：落定后消息层有 `状态=steered` 的同 id 记录，刷新即回放成插话气泡 | T-0625；落定数据源 → **T-0631（已补齐）** |
+| 6 | apply_patch 编辑模式 | `packages/fs/fs-patch` + `apply_patch` 工具（`*** Begin Patch` 语系，`@@` 锚点/Add/Delete/Move to） | `src/应用补丁.light` 纯逻辑 + `编辑文件` 的 `补丁` 参数（T-0839）：解析/四遍规范化定位/按序回放全复刻 | **部分对齐**：单文件 Update File 已接工具面；Add/Delete/Move to 与多文件显式拒绝（留待后续） | **T-0839** |
+| 7 | 命令面板模糊/跨语言匹配 | `apps/web` slash palette：输入 `cpt` 可找到 `/compact` | `webui/slash-palette.js` 的 `matchScore`：前缀 100 / 子串 80 / 连续子序列 60 / 描述（中文）40 | **已对齐**（以 `/` 开头立即弹；普通输入强匹配才弹） | **T-0840** |
+| 8 | 输入框 ↑ 召回已发送消息 | `apps/web` composer：空框 ↑ 召回，↑/↓ 浏览，不覆盖正在编辑的草稿 | `webui/app.js` 的 `sentHistory` / `recallHistory` / `histDraft` | **已对齐**（有草稿不接管、Shift+↑ 不触发、上限 200 且相邻去重） | **T-0841** |
 
 ## 1. 两级 inbox：dsh 的 next-step / next-turn
 

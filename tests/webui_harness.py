@@ -239,6 +239,16 @@ function makeEl(tag) {
     remove() {},
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     removeEventListener() {},
+    // T-0841：键盘类行为测试要能派发事件（桩此前只实现了 click；keydown 无从触发）
+    dispatch(type, evt) {
+      const e = Object.assign({}, evt || {});
+      e.target = e.target || el;
+      e.defaultPrevented = !!e.defaultPrevented;
+      if (!e.preventDefault) e.preventDefault = function () { e.defaultPrevented = true; };
+      if (!e.stopPropagation) e.stopPropagation = function () {};
+      (handlers[type] || []).forEach(function (fn) { fn(e); });
+      return e;
+    },
     click() { (handlers.click || []).forEach(fn => fn({ target: el, stopPropagation() {}, preventDefault() {} })); },
     focus() {},
     select() {},
@@ -251,6 +261,10 @@ function makeEl(tag) {
     contains() { return false; },
     scrollIntoView() {},
     scrollTo() {},
+    // T-0840/T-0841：浮层定位与输入框历史召回要读几何信息（真实浏览器有，桩此前没有）
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 320, height: 40, bottom: 40, right: 320, x: 0, y: 0 };
+    },
     removeAttribute() {}
   };
   // 文本/HTML/滚动度量改成访问器：① 赋值要让活树「布局失效」（真实浏览器行为）；
