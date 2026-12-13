@@ -264,3 +264,13 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 - `webui/tool-card.js`：右侧时间线点击卡片时先 `el.__lhOpenGroup()` 再 `scrollIntoView`，否则只会滚到折叠的摘要行。
 - `webui/style.css`：批次头是低调一行（无重边框、hover 底色），展开区一条细导引线；单卡视觉与交互不变。
 - 判据：`tests/test_T0816_tool_group.py`。6 例：三连折叠为 1 行且默认折叠、正文断批、晚到结果回填、失败自动展开、回放同口径、静态锚点；另跑 T0744 / T0621 / T0811 共 12 例回归。
+
+## T-0824 · 长思考流不再拖慢（2026-12-13）
+
+现场：单次思考 `171138 字` 时输出速度 200 → 9.1 tok/s，界面同时变慢。读码 + 真实 Chromium 实测确认三处独立问题：
+
+1. **前端 O(n²) + 每块强制布局**：`messages.js` 旧 `appendThinking` 每 delta `thinkBody.textContent += text`（全文重写）+ `afterAppend()` 读 `scrollHeight`；1000 块 / 171k 字实测主线程冻结 **49,266ms**。现在 delta 只进 `thinkPending`，50ms 合并 flush；`Text.appendData` 增量追加，summary/贴底只在 flush 做（≈20 次/秒），超 20,000 字自动折叠一次。同一压测降到 **1.3ms 累积 + 0.4ms 收口布局**；真实 10s 流式压测最大事件循环间隔 181ms。
+2. **SSE 队列 `pop(0)`**：`实时流.light` 的 `实时队列.取出` 与 `流帧缓冲.投递` 淘汰都改读游标 + 1024/过半摊销压缩，20k 帧不再逐帧搬列表。
+3. **速度分子漏推理**：`会话细节.light` 只在「推理单独上报」（`推理 > 输出`）时把推理加进 `速度token`；已含推理（`推理 <= 输出`）不重复加。171k 思考 / 正文 1500 / 165s 从 9.1 修正为 ≈615 tok/s。
+
+判据：`tests/test_T0824_think_stream_perf.py`。手动展开 171k 字仍有一次约 96ms 的排版成本（可感知但不冻结），已登记为后续虚拟化候选，不在本卡偷做。

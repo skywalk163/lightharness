@@ -706,12 +706,32 @@
   // 2b. 思考过程行（模型推理流）。
   //   为什么需要它：模型在真正动手前常长时间只产推理（实测单步推理 ≈1.9 万字/10 分钟，
   //   正文才 1 千字）。只转发正文的话，浏览器整段时间收不到任何字节，
-  //   用户看到的就是「卡住」。这里把推理实时铺开，并用 <details> 默认折叠细节，
+  //   用户看到的就是「卡住」。这里把推理实时铺开，并用 <details> 折叠细节，
   //   只留一行「思考中…（n 字）」的标题，既不刷屏也让人知道它在动。
+  //
+  // T-0824：**不再逐 delta 重写全文**。旧实现每块把全文重新赋给 thinkBody
+  //   （textContent 累加）+ 立即 `afterAppend()`（读 scrollHeight 强制布局）。17 万字 / 1000 块实测
+  //   主线程冻结 49 秒，SSE reader 被拖死，越思考越慢。现在：
+  //   - delta 只进 thinkPending，50ms 合并 flush 一次；
+  //   - flush 用 Text.appendData 增量追加（降级为 appendChild 文本节点），不重写全文；
+  //   - summary 与贴底/布局也只在 flush 时做（≈20 次/秒）；
+  //   - 超过 20000 字自动折叠一次（用户手动展开后不再强制关）。
   var thinkRow = null;      // 当前思考行的容器
   var thinkBody = null;     // 正文 <div>
   var thinkSummary = null;  // 标题 <summary>
+  var thinkDetails = null;  // <details>（自动折叠/展开状态）
   var thinkChars = 0;
+  var thinkPending = "";    // 尚未写进 DOM 的增量
+  var thinkTimer = null;    // 50ms 合并定时器
+  var thinkTextNode = null; // 优先复用同一个文本节点，appendData 增量追加
+  var thinkAutoCollapsed = false;
+  var THINK_FLUSH_MS = 50;
+  var THINK_AUTO_COLLAPSE_CHARS = 20000;
+
+  function thinkSummaryText() {
+    var open = thinkDetails ? thinkDetails.open : true;
+    return "思考中…（" + thinkChars + " 字，" + (open ? "点击折叠" : "点击展开") + "）";
+  }
 
   function beginThinking() {
     var row = mkRow("thinking", "…");
@@ -727,37 +747,76 @@
     body.className = "think-body";
     det.appendChild(sum);
     det.appendChild(body);
+    det.addEventListener("toggle", function () {
+      if (thinkRow && thinkSummary) thinkSummary.textContent = thinkSummaryText();
+    });
     wrap.appendChild(det);
     row.appendChild(wrap);
     thinkRow = row;
     thinkBody = body;
     thinkSummary = sum;
+    thinkDetails = det;
     thinkChars = 0;
+    thinkPending = "";
+    thinkTextNode = null;
+    thinkAutoCollapsed = false;
+    if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = null; }
     afterAppend();
     return row;
   }
 
-  // 追加一段推理文本（流式逐块调用）
+  // 把 pending 增量写进 DOM（一次 flush 只做一次布局/贴底）
+  function flushThinking() {
+    if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = null; }
+    if (!thinkBody || !thinkPending) return;
+    var text = thinkPending;
+    thinkPending = "";
+    if (thinkTextNode && typeof thinkTextNode.appendData === "function") {
+      thinkTextNode.appendData(text);
+    } else {
+      thinkTextNode = document.createTextNode(text);
+      thinkBody.appendChild(thinkTextNode);
+    }
+    if (thinkSummary) thinkSummary.textContent = thinkSummaryText();
+    afterAppend();
+  }
+
+  function scheduleThinkingFlush() {
+    if (thinkTimer) return;
+    thinkTimer = setTimeout(flushThinking, THINK_FLUSH_MS);
+  }
+
+  // 追加一段推理文本（流式逐块调用）：只累计，50ms 后合并写 DOM
   function appendThinking(text) {
     if (!text) return;
     if (!thinkRow) beginThinking();
-    thinkChars += String(text).length;
-    thinkBody.textContent += text;
-    thinkSummary.textContent = "思考中…（" + thinkChars + " 字，点击折叠）";
-    afterAppend();
+    var chunk = String(text);
+    thinkChars += chunk.length;
+    thinkPending += chunk;
+    // 长思考先收起正文（只收一次）：17 万字默认展开会把每次 flush 都变成全量排版。
+    //   用户手动展开后 thinkDetails.open 由用户控制，不再自动关。
+    if (!thinkAutoCollapsed && thinkChars >= THINK_AUTO_COLLAPSE_CHARS) {
+      thinkAutoCollapsed = true;
+      if (thinkDetails) thinkDetails.open = false;
+    }
+    scheduleThinkingFlush();
   }
 
   // 思考收口：改成「已思考（n 字）」并自动折叠，把版面还给正文
   function endThinking() {
     if (!thinkRow) return;
+    flushThinking();   // 尾巴必须先落 DOM，否则字数/全文对不上
     if (thinkSummary) thinkSummary.textContent = "已思考（" + thinkChars + " 字，点击展开）";
-    var det = thinkRow.querySelector(".think-box");
-    if (det) det.open = false;
+    if (thinkDetails) thinkDetails.open = false;
     thinkRow.classList.remove("streaming");
     thinkRow = null;
     thinkBody = null;
     thinkSummary = null;
+    thinkDetails = null;
     thinkChars = 0;
+    thinkPending = "";
+    thinkTextNode = null;
+    thinkAutoCollapsed = false;
   }
 
   // 3. 工具调用卡片行（依赖 window.ToolCard）
@@ -983,10 +1042,24 @@
     endBatch();
   }
 
+  // 收口/清屏共用：丢掉未 flush 的尾巴与定时器，避免旧会话的思考写进新会话
+  function resetThinkingState() {
+    if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = null; }
+    thinkRow = null;
+    thinkBody = null;
+    thinkSummary = null;
+    thinkDetails = null;
+    thinkChars = 0;
+    thinkPending = "";
+    thinkTextNode = null;
+    thinkAutoCollapsed = false;
+  }
+
   function clear() {
     var el = root();
     if (el) el.innerHTML = "";
     toolGroup = null;  // T-0816：清屏后不留上一会话的批次引用
+    resetThinkingState();
     resetScrollHint(); // T-0552：新对话/切会话清掉上一会话的回底提示
     if (window.ToolCard) window.ToolCard.reset();
   }
