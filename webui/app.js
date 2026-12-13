@@ -2953,6 +2953,16 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
             bindSession(json.session_id || json["会话id"]);
             continue;
           }
+          // T-0826：首条消息自动命名帧——服务端已把标题写进会话库，前端同步顶栏/侧栏。
+          if (json && json.种类 === "会话标题") {
+            var 标题文本 = json["标题"] || json.title || "";
+            var 标题会话 = json.session_id || json["会话id"] || "";
+            if (标题文本) {
+              if (!标题会话 || !sessionId || 标题会话 === sessionId) setSessionTitle(标题文本);
+              if (window.Sidebar && 标题会话) Sidebar.updateTitleLocal(标题会话, 标题文本);
+            }
+            continue;
+          }
           // E5：统计事件（无 choices，含 种类=统计）
           if (json && json.种类 === "统计") {
             renderStats(json);
