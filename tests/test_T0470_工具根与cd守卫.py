@@ -220,7 +220,9 @@ def test_会话cwd成为四工具根(tmp_path, short_root):
     assert _same(kv['根'], str(wt)), f'取根目录没走会话 cwd：{kv["根"]}'
     assert _same(kv['写路径'], str(wt / '新建.txt')), f'写文件没落在 worktree：{kv["写路径"]}'
     assert (wt / '新建.txt').read_text(encoding='utf-8') == 'worktree 内容'
-    assert kv['读内容'] == 'worktree 内容', f'读文件没读到 worktree：{kv["读内容"]!r}'
+    # T-0844：读文件默认带真实行号前缀（dsh 口径），精确相等改为「带行号前缀的精确相等」，
+    #   不是 in/startsWith 之类的放水写法；文件本身的断言（222 行）仍按裸原文校验。
+    assert kv['读内容'] == '1: worktree 内容', f'读文件没读到 worktree：{kv["读内容"]!r}'
     assert kv['命中数'] == '1', f'搜索没在 worktree 命中：{kv["命中数"]}'
     assert _same(kv['bash'], str(wt)), f'bash 工作目录没跟会话 cwd：{kv["bash"]}'
     assert kv['越界'] == '拒绝', '读文件越出工具根必须拒绝'
