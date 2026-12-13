@@ -55,6 +55,7 @@
     batchFrag = document.createDocumentFragment();
     batchDirty = false;
     batchStarted = true;
+    toolGroup = null;   // T-0816：整段回放从新批次开始
     if (window.ToolCard && window.ToolCard.beginBatch) window.ToolCard.beginBatch();
     return true;
   }
@@ -71,6 +72,7 @@
       batchDirty = false;
     }
     if (window.ToolCard && window.ToolCard.endBatch) window.ToolCard.endBatch();
+    toolGroup = null;   // T-0816：回放结束，下一张实时工具卡另起一批
     return true;
   }
 
@@ -759,13 +761,131 @@
   }
 
   // 3. 工具调用卡片行（依赖 window.ToolCard）
+  //
+  // T-0816：连续工具调用默认收成**一批一行**（对标 deepseek-harness 的
+  //   「执行了命令并已调用工具」）。单卡仍是原来的 ToolCard，展开批次后
+  //   逐张可见、各自还能再展开参数/结果。
+  //   批次边界看「上一行是不是本批次容器」：任何非工具行插进来，下一张卡
+  //   自动开新批。不能用 Element.closest()（DOM 桩明确返回 null），所以归属
+  //   直接挂在卡片元素上（__lhGroup / __lhGroupItem）。
+  var toolGroup = null;
+
+  function lastMountedChild() {
+    var el = mountEl();
+    return el && el.children ? el.children[el.children.length - 1] : null;
+  }
+
+  function mkNode(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function setToolGroupOpen(group, open) {
+    group.body.hidden = !open;
+    group.box.classList.toggle("open", open);
+    group.head.setAttribute("aria-expanded", open ? "true" : "false");
+    group.chev.textContent = open ? "⌄" : "›";
+  }
+
+  function makeToolGroup() {
+    var row = mkNode("div", "mrow tool tool-group-row");
+    row.appendChild(mkNode("div", "avatar tool", "❯_"));
+
+    var box = mkNode("div", "tool-group");
+    var head = document.createElement("button");
+    head.type = "button";
+    head.className = "tool-group-head";
+    head.title = "展开/收起这批工具调用";
+    head.setAttribute("aria-expanded", "false");
+
+    var chev = mkNode("span", "tool-group-chevron", "›");
+    var icon = mkNode("span", "tool-group-icon", "⌘");
+    var title = mkNode("span", "tool-group-title", "执行了命令并已调用工具");
+    var meta = mkNode("span", "tool-group-meta", "0 条");
+    var status = mkNode("span", "tool-group-status");
+    var spinner = mkNode("span", "spinner");
+    var glyph = mkNode("span", "state-icon ok", "✓");
+    glyph.hidden = true;
+    status.appendChild(spinner);
+    status.appendChild(glyph);
+    var duration = mkNode("span", "tool-group-duration");
+
+    head.appendChild(chev);
+    head.appendChild(icon);
+    head.appendChild(title);
+    head.appendChild(meta);
+    head.appendChild(status);
+    head.appendChild(duration);
+    box.appendChild(head);
+
+    var body = mkNode("div", "tool-group-body");
+    body.hidden = true;                       // 默认只露一行
+    var list = mkNode("div", "tool-group-list");
+    body.appendChild(list);
+    box.appendChild(body);
+    row.appendChild(box);
+
+    var group = {
+      row: row, box: box, head: head, chev: chev, title: title,
+      meta: meta, status: status, spinner: spinner, glyph: glyph,
+      duration: duration, body: body, list: list, items: []
+    };
+    head.addEventListener("click", function () {
+      setToolGroupOpen(group, group.body.hidden);
+    });
+    mountEl().appendChild(row);
+    afterAppend();
+    return group;
+  }
+
+  function updateToolGroup(group) {
+    var n = group.items.length;
+    var running = 0;
+    var errors = 0;
+    var total = 0;
+    var parsed = 0;
+    for (var i = 0; i < group.items.length; i++) {
+      var item = group.items[i];
+      if (item.state === "running") running += 1;
+      if (item.state === "error") errors += 1;
+      var m = /^([\d.]+)s$/.exec(item.duration || "");
+      if (m) { total += parseFloat(m[1]); parsed += 1; }
+    }
+    group.meta.textContent = n + " 条";
+    group.spinner.hidden = running === 0;
+    group.glyph.hidden = running > 0;
+    group.glyph.textContent = errors ? "✗" : "✓";
+    group.glyph.className = "state-icon " + (errors ? "err" : "ok");
+    group.box.classList.toggle("has-error", errors > 0);
+    group.duration.textContent = parsed
+      ? (total >= 10 ? total.toFixed(0) : total.toFixed(1)) + "s"
+      : "";
+    // 失败必须看得见：即使批次是收起的，也自动摊开（单卡自己还会再展开一次）
+    if (errors > 0 && group.body.hidden) setToolGroupOpen(group, true);
+  }
+
+  function ensureToolGroup() {
+    if (toolGroup && toolGroup.row === lastMountedChild()) return toolGroup;
+    toolGroup = makeToolGroup();
+    return toolGroup;
+  }
+
   function addToolCard(数据) {
-    var row = mkRow("tool", "🔧");
-    var wrap = document.createElement("div");
-    wrap.className = "tool-wrap";
+    var group = ensureToolGroup();
+    var wrap = mkNode("div", "tool-wrap");
     var card = window.ToolCard ? window.ToolCard.create(数据 || {}) : document.createElement("div");
     wrap.appendChild(card);
-    row.appendChild(wrap);
+    group.list.appendChild(wrap);
+
+    var item = { card: card, state: "running", duration: "" };
+    group.items.push(item);
+    card.__lhGroup = group;
+    card.__lhGroupItem = item;
+    card.__lhOpenGroup = function () { setToolGroupOpen(group, true); };
+    updateToolGroup(group);
+
     afterAppend();
     return card;
   }
@@ -781,6 +901,15 @@
         card = addToolCard(数据);
       }
       window.ToolCard.attachResult(card, 数据);
+      // 并行调用时结果可能在新批次开始后才回来：按卡片上的归属回填**原批次**
+      var item = card.__lhGroupItem;
+      if (item) {
+        var isError = !!(数据 && (数据.是否错误 || 数据.错误));
+        item.state = isError ? "error" : "done";
+        var dEl = card.querySelector(".tool-duration");
+        item.duration = dEl ? String(dEl.textContent || "") : "";
+        if (card.__lhGroup) updateToolGroup(card.__lhGroup);
+      }
     }
     return card;
   }
@@ -857,6 +986,7 @@
   function clear() {
     var el = root();
     if (el) el.innerHTML = "";
+    toolGroup = null;  // T-0816：清屏后不留上一会话的批次引用
     resetScrollHint(); // T-0552：新对话/切会话清掉上一会话的回底提示
     if (window.ToolCard) window.ToolCard.reset();
   }

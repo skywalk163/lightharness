@@ -251,3 +251,16 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 - 服务端冷启动首次详情 2.4s（3000 事件）里剩下的主要是事件日志解码 + 统计折叠，属另一个热点
   （要动缓存/索引，超出本卡「不许顺手改缓存策略」的红线）。
 
+
+## T-0816 · 工具调用批折叠（2026-12-13）
+
+用户给 lightharness / deepseek-harness 各一张会话流截图：前者连续 5 次 `bash` 各占一张卡，后者同一批命令默认收成一行「执行了命令并已调用工具」。口径是**默认密度**，不是删信息。
+
+落点与行为：
+
+- `webui/messages.js`：新增批次容器 `tool-group`。连续 `addToolCard` 收进同一批；批次头默认 `body.hidden=true`，点击展开/收起，`aria-expanded` 同步。任何非工具行追加后，`ensureToolGroup()` 发现「上一行不是本批容器」就另起一批；实时 SSE 与 `renderHistory` 共用这一条路径。
+- 批次归属挂在卡片元素上（`card.__lhGroup` / `__lhGroupItem`），不依赖 `Element.closest()`（测试桩明确返回 null）。并行调用的结果晚到时按归属回填**原批次**，不会串到当前批次。
+- 有失败：批次自动展开、批次头变 ✗；单卡自身的失败自动展开契约不变。
+- `webui/tool-card.js`：右侧时间线点击卡片时先 `el.__lhOpenGroup()` 再 `scrollIntoView`，否则只会滚到折叠的摘要行。
+- `webui/style.css`：批次头是低调一行（无重边框、hover 底色），展开区一条细导引线；单卡视觉与交互不变。
+- 判据：`tests/test_T0816_tool_group.py`。6 例：三连折叠为 1 行且默认折叠、正文断批、晚到结果回填、失败自动展开、回放同口径、静态锚点；另跑 T0744 / T0621 / T0811 共 12 例回归。

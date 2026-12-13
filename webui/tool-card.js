@@ -300,6 +300,9 @@
         item.addEventListener("click", function () {
           var el = entry.cardEl;
           if (!el || !el.isConnected) return;
+          // T-0816：卡片可能被收在「一批一行」的批次里，先展开批次再定位；
+          //   否则 scrollIntoView 只会停在那行摘要上，用户看不到结果。
+          if (typeof el.__lhOpenGroup === "function") el.__lhOpenGroup();
           el.scrollIntoView({ behavior: "smooth", block: "center" });
           el.classList.add("flash");
           setTimeout(function () { el.classList.remove("flash"); }, 1200);
