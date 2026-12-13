@@ -6,6 +6,13 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0843 思考文本存三份且每步重发：block-end 瘦身 + 历史 reasoning 默认不回放（2026-12-14）
+
+- **现场**：单会话日志 3.0MB，`assistant/chunk` 里 reasoning 正文被写三遍（`reasoning-delta` / `block-end.block.text` / `assistant/message`）；重发上下文 91% 是思考，用户报「执行任务时卡住：疑似卡住 296s 无活动」。
+- **block-end 瘦身**：真实管线（`客户端.对话响应` 整段/流式两条路）改传 `精简块结束=真`，`block-end` 只带 `index + blockType`（工具调用另带 `id/name` 收尾元信息），块正文由 delta 累积收口。`造块结束(索引, 块)` 与 `翻译流` 第四参默认值保持旧形状，直接调用方/既有示例不受影响；`流.块组装器` 两条帧都认，组装结果逐字节不变（测试内写死基准串）。
+- **历史 reasoning 闸门**：`映射网络消息` 不再无条件拼 `reasoning_content`。新增 `LH_REASONING_REPLAY`：默认 `off`（历史思考一律不发），`same-model` 时只有「来源 `kind=model`、来源模型 == 本次请求模型、`读消息回放` 校验通过」才发；拼错/非法值一律回落 `off`（fail-closed）。`代理` 调用处补传当前模型名。
+- **判据**：`tests/test_T0843_思考不重发.py` 3 例全绿——历史 2×2000 字 reasoning 起一轮，真实请求体无 `reasoning_content`、正文不泄漏；同一轮 `assistant/message` 与新流 `reasoning-delta` 各保留 2000 字；`block-end` 帧 2000 字块下 <10% 文本长度且 `流.块表()` 与旧基准逐字节相等。
+
 ### T-0839 编辑文件工具新增「补丁」模式：apply_patch 接上工具面（2026-12-14）
 
 - **背景**：dsh v0.3.0-rc.1 把文件编辑模式切到 `apply_patch`。本仓 `src/应用补丁.light` 的解析/定位/回放纯逻辑早已齐全（Add/Delete/Update、`@@` 锚点、四遍规范化、按序回放），但一直没接工具面，`提示_纪律段.light` 因此还写着「本仓没有 apply_patch」。

@@ -5,7 +5,8 @@
 #   text-delta       { "type", "index", "text" }
 #   reasoning-delta  { "type", "index", "text" }
 #   tool-call-delta  { "type", "index", "id", "name?", "argumentsDelta" }
-#   block-end        { "type", "index", "block" }
+#   block-end        { "type", "index", "block" }            （兼容旧帧：显式调用方仍可带整块）
+#   block-end 精简   { "type", "index", "blockType" }        （T-0843：真实管线只带收尾元信息）
 #   usage            { "type", "usage" }
 #   finish           { "type", "reason" }
 # 完成原因："stop" / "tool-calls" / "max-tokens" / "aborted" / "error"
@@ -105,6 +106,20 @@
   返回 ["type": "tool-call-delta", "index": 索引, "id": 标识, "name": 名字, "argumentsDelta": 参数增量]
 段落 造块结束(索引, 块):
   返回 ["type": "block-end", "index": 索引, "block": 块]
+
+# T-0843：精简 block-end —— 只带 index + 块种类 + 收尾元信息，不重复整块文本。
+# 块内容已由 text-delta / reasoning-delta / tool-call-delta 累积得到，组装器按增量收口；
+# 日志里同一份思考因此不再写第三遍（另两份：delta 与 assistant/message，均按卡面保留）。
+# 兼容：显式构造测试数据仍可用 造块结束(索引, 块) 带整块，组装器两条路都认。
+段落 造块结束精简(索引, 块):
+  设 帧 为 ["type": "block-end", "index": 索引, "blockType": 块["type"]]
+  如果 块["type"] == "tool-call":
+    # 工具调用收尾只需元信息（参数正文已在 delta 里；这里不带 arguments）
+    如果 块.包含("id"):
+      帧["id"] 为 块["id"]
+    如果 块.包含("name"):
+      帧["name"] 为 块["name"]
+  返回 帧
 段落 造用量块(用量):
   返回 ["type": "usage", "usage": 用量]
 段落 造结束(原因):
@@ -152,9 +167,17 @@
           残块["名字"] 为 块["name"]
         残块["参数增量"] 为 残块["参数增量"] + 块["argumentsDelta"]
     否则若 种类 == "block-end":
-      设 残块 为 己.确保(块["index"], 块["block"]["type"])
-      如果 残块["块"] == 空:
-        残块["块"] 为 块["block"]
+      # 兼容两种帧：旧帧带整块（block），T-0843 精简帧只带 blockType。
+      # 精简帧不覆盖 残块["块"]，收口时按已累积的 delta 组装，结果与整块帧逐字节相同。
+      设 帧类 为 ""
+      如果 块.包含("block") 且 块["block"] != 空:
+        设 帧类 为 块["block"]["type"]
+      否则如果 块.包含("blockType"):
+        设 帧类 为 块["blockType"]
+      设 残块 为 己.确保(块["index"], 帧类)
+      如果 块.包含("block") 且 块["block"] != 空:
+        如果 残块["块"] == 空:
+          残块["块"] 为 块["block"]
     否则若 种类 == "usage":
       设 己.用度值 为 块["usage"]
     否则若 种类 == "finish":
@@ -241,6 +264,7 @@
 导出 造推理增量
 导出 造工具调用增量
 导出 造块结束
+导出 造块结束精简
 导出 造用量块
 导出 造结束
 导出 合并流块
