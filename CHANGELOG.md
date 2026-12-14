@@ -6,6 +6,12 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0848 UI 小件：会话标题「更多」菜单复制会话 ID + 多列表格超宽（对标 dsh 0.3.0-rc.1，2026-12-14）
+
+- **复制会话 ID**：标题单击改为「更多」浮层（`重命名会话` / `复制会话 ID`），重命名写入逻辑不变（T-0826 定稿）。复制优先 `navigator.clipboard.writeText(sessionId)`，缺失或抛错降级 `textarea + execCommand('copy')`；成功提示「已复制会话 ID」，失败「复制失败：<原因>」。会话 id 直接取闭包里的 `sessionId`（与顶栏标题同源，不另存）。
+- **多列表格超宽**：`messages.js` 渲染表格外包 `.md-table-wrap`；`style.css` 增 `.md-table-wrap{max-width:100%;overflow-x:auto}`、`table{max-width:100%;table-layout:auto}`，单元格补 `overflow-wrap:anywhere / word-break:break-word`。
+- **判据**：`tests/test_T0848_ui_small.py` 5 passed（菜单项与 clipboard 收到会话 id、clipboard 缺失降级文案、表格包 wrap、静态锚点）。
+
 ### T-0846 工作区变更 git 命令默认超时 3 秒（超时跳过本轮改动卡片，对标 dsh 0.3.0-rc.1，2026-12-14）
 
 - **背景**：`src/工作区变更.light` 的 `取快照差异` 直调 `宿主钩子["跑命令"]` 且**没有任何超时**；git 在大仓/锁冲突时卡住会拖住整轮工具调用，前端也一直等改动卡片。
