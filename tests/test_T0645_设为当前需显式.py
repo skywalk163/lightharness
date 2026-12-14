@@ -15,7 +15,8 @@ T-0638 的前端把「填了密钥」隐式当成「设为当前」（settings.j
       .env 真的落盘且含新 OPENAI_BASE_URL（T-0638 漏掉的那条）；
    c. 勾选但 .env 不可写（路径是目录）→ 400，/api/config 仍是旧值，
       providers.json 也不得留下半写。
-4. 反跑：把 `if (key) 载荷["设为当前"] = true;` 改回去 → 静态判据立红。
+4. 反跑：把显式 `设为当前` 改成「有密钥就切」→ 静态判据立红。
+   （T-0875 起保存链路抽到共用的 提交提供商()，判据随实现位置移动，语义不变。）
 """
 import hashlib
 import os
@@ -70,9 +71,9 @@ def _frontend_explicit_only(src):
         return False, "勾选框状态不是来自显式视图（可能默认勾上）"
     if 'if (key) 载荷["设为当前"] = true;' in src:
         return False, "仍存在「填了密钥即视为设为当前」的隐式推导"
-    if '载荷["设为当前"] = 设当前;' not in src:
+    if '载荷["设为当前"] = !!(表单 && (表单.设当前 === true || 表单.设当前 === "真"));' not in src:
         return False, "载荷没有写入显式勾选结果"
-    submit = _block(src, "function onProviderSubmit", "R108-G：候选弹窗交互")
+    submit = _block(src, "function 提交提供商(表单, 模型表)", "function onProviderSubmit(btn)")
     if "window.confirm(" not in submit:
         return False, "勾选切换前没有确认"
     if '"将把当前模型从 "' not in submit or '" 换成 "' not in submit:
@@ -92,8 +93,8 @@ def test_反跑_隐式规则回填即红():
     ok, _ = _frontend_explicit_only(src)
     assert ok, "基线应为绿，否则反跑无意义"
     mutated = src.replace(
-        '载荷["设为当前"] = 设当前;',
-        'if (key) 载荷["设为当前"] = true;', 1)
+        '载荷["设为当前"] = !!(表单 && (表单.设当前 === true || 表单.设当前 === "真"));',
+        '载荷["设为当前"] = !!(表单 && 表单.key);', 1)
     assert mutated != src, "反跑未生效：找不到插入点"
     ok2, why2 = _frontend_explicit_only(mutated)
     assert not ok2, "反跑失败：回填隐式规则后判据仍绿\n" + why2

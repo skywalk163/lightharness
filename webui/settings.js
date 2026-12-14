@@ -109,7 +109,9 @@
       baseURL: "", 显示名: "", api: "", 协议选项: [], 地址空: false, 发现中: false,
       候选: null, 搜索: "", 选中: [],
       // T-0638：提交中禁用防重复；提交失败逐字回显在 .settings-provider-submit-err
-      提交中: false, 提交错误: "", 校验: { route: "", 消息: "" }
+      提交中: false, 提交错误: "", 校验: { route: "", 消息: "" },
+      // T-0875：候选弹窗内「添加所选」的就地错误（未勾选等），不静默吞点击
+      采纳错误: ""
     },
     // jet-hub（本地提供商枢纽）：GET /api/settings/providers/jet-hub 的探测结果 + 交互态
     jetHub: null,          // {可用, 地址, 地址来源, 有密钥, 密钥来源, 模型, 推荐, 错误}
@@ -120,6 +122,12 @@
   };
 
   var el = {}; // DOM 缓存
+
+  // T-0875：发现 → 采纳 这段窗口内暂存 API 密钥。
+  //   ⛔ 不进 ST.providersView、不参与渲染、不落盘；提交成功即清空。
+  //   原因：发现成功后 renderContent() 会重建表单，而密钥输入框按设计恒为空（不回显），
+  //   不暂存就会导致「添加所选」提交时丢密钥，供应商落盘但凭据缺失。
+  var 暂存密钥 = "";
 
   // ---------- API（沿用 sidebar.js / app.js 的 fetch 写法风格） ----------
   function authToken() {
@@ -473,6 +481,14 @@
     return h;
   }
 
+  // T-0875：模型页的提供商行以 D 线目录（ST.providers）为准——它包含新加的自定义行；
+  //   /api/settings 的「模型.提供商行」只给内置行，不能拿来判断「加没加上」。
+  function 模型页提供商行(model, 目录) {
+    if (目录 && Array.isArray(目录["提供商行"]) && 目录["提供商行"].length) return 目录["提供商行"];
+    if (model && Array.isArray(model["提供商行"])) return model["提供商行"];
+    return [];
+  }
+
   function renderModelHtml(model, status) {
     if (status === "loading") return '<div class="settings-loading">正在加载设置…</div>';
     if (status === "unavailable" || model == null)
@@ -491,7 +507,7 @@
     if (ST.providersView && ST.providersView["fetchErr"]) {
       h += '<div class="settings-provider-error">' + esc(ST.providersView["fetchErr"]) + "</div>";
     }
-    var provs = Array.isArray(model["提供商行"]) ? model["提供商行"] : [];
+    var provs = 模型页提供商行(model, ST.providers);
     for (var i = 0; i < provs.length; i++) {
       var p = provs[i] || {};
       var cred = p["凭据"] || {};
@@ -1027,6 +1043,9 @@
       }
       h += "</div>";
     }
+    if (视图["采纳错误"]) {
+      h += '<div class="settings-provider-error">' + esc(视图["采纳错误"]) + "</div>";
+    }
     h += '<div class="settings-fetch-actions">' +
       '<button type="button" class="settings-confirm-go settings-fetch-adopt">添加所选</button>' +
       '<button type="button" class="settings-confirm-cancel settings-fetch-close">取消</button>' +
@@ -1275,6 +1294,8 @@
     var route = String(t.value || "");
     var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"])) ? ST.providers["提供商行"] : [];
     var r = 校验路由(route, 行集);
+    // T-0875：回写视图，保证「获取可用模型」等重渲染后 Provider ID 不被清空
+    ST.providersView["校验"] = { route: route, 消息: r["消息"] };
     ST.providersView["提交错误"] = ""; // 用户重新输入即清掉上次提交失败文案
     var err = t.parentNode ? t.parentNode.querySelector(".settings-provider-route-err") : null;
     if (r["消息"]) {
@@ -1286,33 +1307,80 @@
     }
   }
 
+  // T-0875：读添加表单当前值（只从 DOM 读一次，提交用快照，避免重渲染丢值）。
+  function 读提供商表单(det) {
+    var get = function (sel) {
+      var n = det && det.querySelector ? det.querySelector(sel) : null;
+      return n ? String(n.value == null ? "" : n.value) : "";
+    };
+    var 勾选框 = det && det.querySelector ? det.querySelector('[data-field="set_current"]') : null;
+    return {
+      route: get('[data-field="route"]').trim(),
+      base: get('[data-field="base_url"]').trim(),
+      key: get('[data-field="api_key"]'),
+      display: get('[data-field="display_name"]').trim(),
+      api: get('[data-field="api"]'),
+      设当前: !!(勾选框 && 勾选框.checked)
+    };
+  }
+
+  // T-0875：非敏感字段回写视图，保证「获取可用模型」等重渲染后 Provider ID / 名称不丢。
+  //   密钥不在此列（见 暂存密钥）。
+  function 保存提供商表单视图(表单) {
+    var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"]))
+      ? ST.providers["提供商行"] : [];
+    var r = 校验路由(表单.route, 行集);
+    ST.providersView["校验"] = { route: 表单.route, 消息: r["消息"] };
+    ST.providersView["baseURL"] = 表单.base;
+    ST.providersView["显示名"] = 表单.display;
+    ST.providersView["api"] = 表单.api;
+    ST.providersView["设当前"] = 表单.设当前;
+  }
+
+  // T-0875：表单快照 + 已选模型 → POST 载荷（纯函数，供 node 判据直接驱动）。
+  function 组装提供商载荷(表单, 模型表) {
+    var 模型集 = [];
+    if (Array.isArray(模型表)) {
+      for (var i = 0; i < 模型表.length; i++) 模型集.push(String(模型表[i]));
+    }
+    var 载荷 = {
+      provider: String((表单 && 表单.route) || ""),
+      baseURL: String((表单 && 表单.base) || ""),
+      api: String((表单 && 表单.api) || ""),
+      apiKey: String((表单 && 表单.key) || ""),
+      显示名: String((表单 && 表单.display) || ""),
+      models: 模型集
+    };
+    载荷["设为当前"] = !!(表单 && (表单.设当前 === true || 表单.设当前 === "真"));
+    return 载荷;
+  }
+
   // R108-G：获取可用模型（D 线 POST /discover；仅本次使用密钥）
+  // T-0875：先回写表单快照 + 密钥进瞬态槽，再重渲染；否则 route/display 丢、密钥也丢。
   function onProviderFetch(btn) {
     var det = btn && btn.closest ? btn.closest(".settings-provider-add") : null;
     if (!det || ST.providersView["发现中"]) return;
-    var get = function (sel) { var n = det.querySelector(sel); return n ? n.value : ""; };
-    var base = String(get('[data-field="base_url"]') || "");
-    var api0 = String(get('[data-field="api"]') || "");
-    if (!base) {
+    var 表单 = 读提供商表单(det);
+    保存提供商表单视图(表单);
+    if (!表单.base) {
       ST.providersView["地址空"] = true;
       renderContent();
       return;
     }
+    暂存密钥 = 表单.key;
     ST.providersView["地址空"] = false;
     ST.providersView["发现中"] = true;
-    ST.providersView["baseURL"] = base;
-    ST.providersView["api"] = api0;
     ST.providersView["fetchErr"] = ""; // 新一次发现前清空上次失败文案（否则旧错误残留）
+    ST.providersView["采纳错误"] = "";
     renderContent();
     // 密钥不落 providersView（⛔ 不回显）；端点自身也不返回明文
-    var keyEl = det.querySelector('[data-field="api_key"]');
-    var key = keyEl ? String(keyEl.value || "") : "";
-    api("POST", "/api/settings/providers/discover", { baseURL: base, api: api0, apiKey: key })
+    api("POST", "/api/settings/providers/discover", { baseURL: 表单.base, api: 表单.api, apiKey: 表单.key })
       .then(function (res) {
         ST.providersView["发现中"] = false;
         ST.providersView["候选"] = (res && Array.isArray(res["候选"])) ? res["候选"] : [];
         ST.providersView["选中"] = [];
         ST.providersView["搜索"] = "";
+        ST.providersView["采纳错误"] = "";
         renderContent();
       })
       .then(null, function (e) {
@@ -1328,23 +1396,15 @@
   // T-0638：添加模型提供商 —— 前端原本只有死按钮，这里补真正的保存链路。
   // T-0645：「设为当前」改成显式勾选（默认不勾），填了密钥不再隐式切走当前模型；
   //   勾选且当前已有配置时先 confirm A→B；取消则中止且不清表单。
-  // 读表单 → route 校验（复用 校验路由，不重算规则）→ POST /api/settings/providers
-  // → 成功清表单 + 重拉 GET /api/settings/providers + load() 让模型页也刷新
-  // → 失败把服务端「错误」逐字写进 .settings-provider-submit-err，绝不静默。
-  function onProviderSubmit(btn) {
-    var det = btn && btn.closest ? btn.closest(".settings-provider-add") : null;
-    if (!det || ST.providersView["提交中"]) return;
-    var get = function (sel) {
-      var n = det.querySelector(sel);
-      return n ? String(n.value == null ? "" : n.value) : "";
-    };
-    var route = get('[data-field="route"]').trim();
-    var base = get('[data-field="base_url"]').trim();
-    var key = get('[data-field="api_key"]');
-    var display = get('[data-field="display_name"]').trim();
-    var api0 = get('[data-field="api"]');
-    var 勾选框 = det.querySelector('[data-field="set_current"]');
-    var 设当前 = !!(勾选框 && 勾选框.checked);
+  // T-0875：submit 与「添加所选」共用 提交提供商()，模型表由调用方显式传入。
+  function 提交提供商(表单, 模型表) {
+    if (ST.providersView["提交中"]) return;
+    var route = 表单.route;
+    var base = 表单.base;
+    var key = 表单.key || 暂存密钥; // 重渲染后输入框为空时用本窗口的瞬态密钥
+    var display = 表单.display;
+    var api0 = 表单.api;
+    var 设当前 = 表单.设当前;
     var 行集 = (ST.providers && Array.isArray(ST.providers["提供商行"]))
       ? ST.providers["提供商行"] : [];
     if (!route) {
@@ -1368,13 +1428,11 @@
     ST.providersView["设当前"] = 设当前;
     ST.providersView["提交中"] = true;
     renderContent();
-    var 目标模型 = (ST.providersView["选中"] || [])[0] || route;
-    var 载荷 = {
-      provider: route, baseURL: base, api: api0, apiKey: key, 显示名: display,
-      models: (ST.providersView["选中"] || []).slice()
-    };
-    // 显式勾选才切换；默认 false。⛔ 不再有「填了密钥即视为设为当前」。
-    载荷["设为当前"] = 设当前;
+    var 模型集 = Array.isArray(模型表) ? 模型表.slice() : [];
+    var 目标模型 = 模型集[0] || route;
+    var 载荷 = 组装提供商载荷({
+      route: route, base: base, key: key, display: display, api: api0, 设当前: 设当前
+    }, 模型集);
     var 发起提交 = function () {
       api("POST", "/api/settings/providers", 载荷)
         .then(function (res) {
@@ -1389,6 +1447,8 @@
           ST.providersView["搜索"] = "";
           ST.providersView["地址空"] = false;
           ST.providersView["设当前"] = false;
+          ST.providersView["采纳错误"] = "";
+          暂存密钥 = ""; // 提交成功即清，绝不长期驻留
           if (res && (res["已设为当前"] === true || res["已设为当前"] === "真")) {
             ST.providersView["切换提示"] = "当前模型已切换为 " + 目标模型;
           }
@@ -1425,6 +1485,15 @@
         renderContent();
       }
     });
+  }
+
+  function onProviderSubmit(btn) {
+    var det = btn && btn.closest ? btn.closest(".settings-provider-add") : null;
+    if (!det || ST.providersView["提交中"]) return;
+    var 表单 = 读提供商表单(det);
+    if (表单.key) 暂存密钥 = 表单.key;
+    保存提供商表单视图(表单);
+    提交提供商(表单, ST.providersView["选中"] || []);
   }
 
   // T-0644：删除模型提供商 —— confirm → DELETE /api/settings/providers/<route>
@@ -1499,6 +1568,7 @@
     if (box.checked && at < 0) 选中.push(id);
     if (!box.checked && at >= 0) 选中.splice(at, 1);
     ST.providersView["选中"] = 选中;
+    ST.providersView["采纳错误"] = "";
   }
 
   function onFetchAll() { // 全选：只选中当前可见（过滤后）的候选，避免把隐藏项悄悄勾上
@@ -1509,6 +1579,7 @@
       if (选中.indexOf(id) < 0) 选中.push(id);
     }
     ST.providersView["选中"] = 选中;
+    ST.providersView["采纳错误"] = "";
     renderContent();
   }
   function onFetchNone() { // 取消全选：只取消当前可见（过滤后）的候选，隐藏项保留原选中态
@@ -1518,22 +1589,41 @@
     ST.providersView["选中"] = (ST.providersView["选中"] || []).filter(function (id) {
       return !可见[id];
     });
+    ST.providersView["采纳错误"] = "";
     renderContent();
   }
   function onFetchClose() {
     ST.providersView["候选"] = null;
     ST.providersView["选中"] = [];
     ST.providersView["搜索"] = "";
+    ST.providersView["采纳错误"] = "";
     renderContent();
   }
+  // T-0875：「添加所选」把勾选的候选真正提交（此前只收集 picked 就丢弃，供应商永远加不上）。
+  //   重渲染前先从 DOM 取表单快照；密钥优先用输入框现值，空则回退本窗口的瞬态密钥。
   function onFetchAdopt(btn) {
     var list = btn && btn.closest ? btn.closest(".settings-fetch-dialog") : null;
     if (!list) return;
     var boxes = list.querySelectorAll('input[data-fetch-id]');
     var picked = [];
     for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) picked.push(boxes[i].getAttribute("data-fetch-id"));
-    if (!picked.length) { onFetchClose(); return; }
-    onFetchClose();
+    if (!picked.length) {
+      ST.providersView["采纳错误"] = "请至少选择一个模型。";
+      renderContent();
+      return;
+    }
+    var 容器 = list.closest ? list.closest(".settings-content") : null;
+    var det = 容器 && 容器.querySelector ? 容器.querySelector(".settings-provider-add") : null;
+    if (!det) return;
+    var 表单 = 读提供商表单(det);
+    if (!表单.key) 表单.key = 暂存密钥;
+    保存提供商表单视图(表单);
+    ST.providersView["选中"] = picked.slice();
+    ST.providersView["候选"] = null;
+    ST.providersView["搜索"] = "";
+    ST.providersView["采纳错误"] = "";
+    ST.providersView["fetchErr"] = "";
+    提交提供商(表单, picked);
   }
 
   function renderContentHtml() {
@@ -2605,7 +2695,9 @@
     渲染提供商行: 渲染提供商行,
     渲染添加表单: 渲染添加表单,
     渲染候选弹窗: 渲染候选弹窗,
-    校验路由: 校验路由
+    校验路由: 校验路由,
+    组装提供商载荷: 组装提供商载荷,
+    模型页提供商行: 模型页提供商行
   };
 
   // R108-G：C / F 线纯渲染导出点（.scratch/r108g_assert.mjs 驱动用）
