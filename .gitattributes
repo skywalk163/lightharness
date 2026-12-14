@@ -1,0 +1,33 @@
+# 行尾统一：本仓代码一律 LF。
+#
+# 起因：Windows 侧 core.autocrlf=true 会把 checkout 出来的 .light 变成 CRLF，而
+# 光明编译器的预处理不剥离行尾 \r（cli 用 read_bytes 读源），于是
+# 「类 模拟客户端:」里的 `属性 模型名 等于 "deepseek-chat"` 被判成非法成员声明
+# （类体内不支持的成员声明：'等于'），后面逐行级联报缩进错误；
+# 同一份文件改成 LF 就完全正常。examples/运行Web服务器.light 就是这么栽的。
+#
+# 规则：默认全部文本 LF；Windows 脚本 / 批处理保留 CRLF（后者是 git 的强制约定）。
+* text=auto eol=lf
+
+*.light text eol=lf
+*.py     text eol=lf
+*.pyi    text eol=lf
+*.sh     text eol=lf
+*.md     text eol=lf
+*.json   text eol=lf
+*.jsonl  text eol=lf
+*.toml   text eol=lf
+*.cfg    text eol=lf
+*.ini    text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.html   text eol=lf
+*.css    text eol=lf
+*.js     text eol=lf
+*.ts     text eol=lf
+*.tsx    text eol=lf
+*.txt    text eol=lf
+
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+*.ps1    text eol=crlf
