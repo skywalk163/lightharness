@@ -2317,6 +2317,75 @@
       });
   }
 
+  // ---------- T-0848：会话标题「更多」菜单（重命名 / 复制会话 ID） ----------
+  // 现状无现成菜单组件（只有标题单击直进重命名），故这里用最小浮层：两个按钮，
+  // 不引入组件库、不改标题写入与重命名逻辑。
+  var titleMenuEl = null;
+  function closeTitleMenu() {
+    if (titleMenuEl && titleMenuEl.parentNode) titleMenuEl.parentNode.removeChild(titleMenuEl);
+    titleMenuEl = null;
+  }
+
+  function copySessionId() {
+    var id = sessionId;
+    if (!id) {
+      addSystem("复制失败：当前还没有会话 ID（先发一条消息）", true);
+      return false;
+    }
+    function finish(ok, why) {
+      if (ok) addSystem("已复制会话 ID");
+      else addSystem("复制失败：" + (why || "剪贴板不可用"), true);
+      return ok;
+    }
+    function legacy(err) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = id;
+        document.body.appendChild(ta);
+        if (ta.select) ta.select();
+        var ok = !!(document.execCommand && document.execCommand("copy"));
+        document.body.removeChild(ta);
+        return finish(ok, ok ? "" : (err && err.message ? err.message : "剪贴板不可用"));
+      } catch (e2) {
+        return finish(false, e2 && e2.message ? e2.message : "剪贴板不可用");
+      }
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return Promise.resolve(navigator.clipboard.writeText(id)).then(
+          function () { return finish(true, ""); },
+          function (e) { return legacy(e); }
+        );
+      }
+    } catch (e) {}
+    return legacy(null);
+  }
+
+  function menuItem(label, act) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "title-menu-item";
+    btn.textContent = label;
+    btn.addEventListener("click", function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      closeTitleMenu();
+      act();
+    });
+    return btn;
+  }
+
+  function openTitleMenu(ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (titleMenuEl) { closeTitleMenu(); return titleMenuEl; }
+    var box = document.createElement("div");
+    box.className = "title-menu";
+    box.appendChild(menuItem("重命名会话", renameCurrentSession));
+    box.appendChild(menuItem("复制会话 ID", copySessionId));
+    document.body.appendChild(box);
+    titleMenuEl = box;
+    return box;
+  }
+
   // 顶栏标题点击 → 重命名当前会话
   function renameCurrentSession() {
     if (!sessionId) return;
@@ -3876,7 +3945,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   if (sidebarOverlay) sidebarOverlay.addEventListener("click", closeSidebarOnMobile);
   if (rpToggle) rpToggle.addEventListener("click", function () { toggleRightPanel(); });
   if (rpClose) rpClose.addEventListener("click", function () { toggleRightPanel(false); });
-  if (sessionTitleEl) sessionTitleEl.addEventListener("click", renameCurrentSession);
+  // T-0848：标题点击改为「更多」菜单（重命名 / 复制会话 ID），重命名写入逻辑不动（T-0826 定稿）
+  if (sessionTitleEl) sessionTitleEl.addEventListener("click", openTitleMenu);
 
   // T-0396：「＋ 新会话」不再立刻 POST /api/sessions（避免每点一次就产出一个空会话）。
   //   做法：在捕获阶段拦下点击并 stopPropagation，sidebar.js 的 createSession 收不到事件；

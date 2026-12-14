@@ -1311,6 +1311,32 @@ body {
   white-space: nowrap;
 }
 
+/* T-0848：会话标题「更多」浮层（重命名 / 复制会话 ID） */
+.title-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 148px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+.title-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.title-menu-item:hover { background: var(--bg-hover); }
+
 .model-badge {
   flex: 0 0 150px;
   width: 150px;
@@ -1580,8 +1606,21 @@ body {
   padding: 4px 9px;
   text-align: left;
   white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .mtext .md-table th { background: var(--bg-hover); font-weight: 600; }
+
+/* T-0848：多列表格不撑破正文 —— 外层容器限宽 + 横向滚动，表格布局自适应 */
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md-table-wrap table,
+.mtext .md-table-wrap .md-table {
+  max-width: 100%;
+  table-layout: auto;
+}
 
 /* 代码块内 code 去掉行内 code 的背景，避免双重样式 */
 .mtext pre code { background: transparent; padding: 0; font-size: inherit; }

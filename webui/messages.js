@@ -160,7 +160,9 @@
       if (line.indexOf("|") >= 0 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
         flushPara();
         var head = tableCells(line);
-        var html = '<table class="md-table"><thead><tr>';
+        // T-0848：表格外包一层 .md-table-wrap —— 超宽表格在正文里横向滚动，
+        // 不再把气泡/正文容器撑出可视区（单元格长内容由 CSS 断行兜底）。
+        var html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
         for (var h = 0; h < head.length; h++) html += "<th>" + inlineMarkdown(head[h]) + "</th>";
         html += "</tr></thead><tbody>";
         i += 2;
@@ -171,7 +173,7 @@
           html += "</tr>";
           i++;
         }
-        html += "</tbody></table>";
+        html += "</tbody></table></div>";
         out.push(html);
         continue;
       }
