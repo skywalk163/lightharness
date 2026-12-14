@@ -12,6 +12,15 @@
 - **多列表格超宽**：`messages.js` 渲染表格外包 `.md-table-wrap`；`style.css` 增 `.md-table-wrap{max-width:100%;overflow-x:auto}`、`table{max-width:100%;table-layout:auto}`，单元格补 `overflow-wrap:anywhere / word-break:break-word`。
 - **判据**：`tests/test_T0848_ui_small.py` 5 passed（菜单项与 clipboard 收到会话 id、clipboard 缺失降级文案、表格包 wrap、静态锚点）。
 
+### T-0847 写文件工具新增 字节 参数（writeBytes：base64/十六进制 解码保真落盘，对标 dsh 0.3.0-rc.1，2026-12-14）
+
+- **背景**：`写文件` 只能写文本，二进制/图片只能以 base64 文本落盘；dsh v0.3.0-rc.1 的文件系统 API 新增 `writeBytes`。
+- **参数**：`写文件` 增 `字节`（string，与 `内容` 互斥，同给即 isError）；前缀 `base64:` / `十六进制:`（裸文本一律报错，不猜测）。
+- **解码**：全仓无 base64 能力，故自实现 `解码字节` 纯逻辑（64 字符表 + 4→3 分组；十六进制逐字节成对）。失败理由带**位置**（「base64 第 N 位出现非法字符」/「十六进制长度 N 为奇数」）。
+- **落盘**：字节列表经 `码转字符` 转 latin-1 文本，走内置 `写入文件(路径, 内容, "latin-1")` —— 一字节对一码位，落盘与解码结果**逐字节一致**（判据用 `0x00/0xFF/0x41/0x80/0x7F` 实测）。宿主不支持三参写入时降级 UTF-8 文本并回 `提示：已按 UTF-8 文本落盘（宿主不支持字节写入）`。
+- **文档**：`docs/宿主面登记清单.md` 增 §2.4.2「写入字节」宿主面契约。
+- **判据**：`tests/test_T0847_write_bytes.py` 8 passed（中文/emoji/ASCII base64 比对、hex、非法输入位置、互斥、schema、文本分支不回归）。
+
 ### T-0846 工作区变更 git 命令默认超时 3 秒（超时跳过本轮改动卡片，对标 dsh 0.3.0-rc.1，2026-12-14）
 
 - **背景**：`src/工作区变更.light` 的 `取快照差异` 直调 `宿主钩子["跑命令"]` 且**没有任何超时**；git 在大仓/锁冲突时卡住会拖住整轮工具调用，前端也一直等改动卡片。
