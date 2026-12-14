@@ -28,6 +28,8 @@ SETTINGS_PAGE = os.path.join(ROOT, "src", "设置页.light")
 SETTINGS_JS = os.path.join(ROOT, "webui", "settings.js")
 NODE_TEST = os.path.join(ROOT, "tests", "settings_provider_adopt_node_test.js")
 PYPROJECT = os.path.join(ROOT, "pyproject.toml")
+RUNNER = os.path.join(ROOT, "运行.py")
+WEB_ENTRY = os.path.join(ROOT, "examples", "运行Web服务器.light")
 
 
 def _read(path):
@@ -196,9 +198,11 @@ def test_引导版本变更后重新提示(tmp_path):
         "HARNESS_ROOT": str(tmp_path),
         "HARNESS_PORT_FILE": str(port_file),
     })
+    # cwd 用临时目录：隔离仓库根 .env（有密钥时凭据就绪会跳过 deepseek-official，
+    #   本判据只测「版本键是否让 welcome 重现」，不该被 .env 影响）。
     proc = subprocess.Popen(
-        [sys.executable, "运行.py", os.path.join("examples", "运行Web服务器.light")],
-        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        [sys.executable, RUNNER, WEB_ENTRY],
+        cwd=str(tmp_path), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     try:
         port = _wait_port_file(port_file, proc)
