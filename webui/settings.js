@@ -129,6 +129,10 @@
   //   不暂存就会导致「添加所选」提交时丢密钥，供应商落盘但凭据缺失。
   var 暂存密钥 = "";
 
+  // T-0878：每个 provider 的编辑草稿（模型增删先落这里，保存时才 POST）。
+  //   只存非敏感的 baseURL/api/显示名/模型 id；密钥仍只从输入框/瞬态槽取。
+  var 提供商编辑草稿 = {};
+
   // ---------- API（沿用 sidebar.js / app.js 的 fetch 写法风格） ----------
   function authToken() {
     try {
@@ -349,9 +353,45 @@
       '<label class="settings-model-field-label">' + esc(label) + "</label>" + control + "</div>";
   }
 
-  // 提供商编辑卡（默认折叠；点「编辑」展开——原生 <details> 不依赖 JS）
+  // T-0878：该 provider 自己的模型行。
+  //   自定义行只信 providers.json 的 模型（字符串 id 列表）；内置 deepseek-official 才回退全局模型行。
+  function 提供商模型行(p, model) {
+    var own = (p && Array.isArray(p["模型"])) ? p["模型"] : [];
+    var out = [];
+    for (var i = 0; i < own.length; i++) {
+      var it = own[i];
+      if (it && typeof it === "object") out.push(it);
+      else out.push({ id: String(it), name: String(it) });
+    }
+    if (out.length) return out;
+    if (p && p["provider"] === "deepseek-official" && model && Array.isArray(model["模型行"])) {
+      return model["模型行"].slice();
+    }
+    return out;
+  }
+
+  function 找提供商行(route) {
+    var rows = (ST.providers && Array.isArray(ST.providers["提供商行"]))
+      ? ST.providers["提供商行"] : [];
+    for (var i = 0; i < rows.length; i++) {
+      if (String((rows[i] || {})["provider"] || "") === String(route || "")) return rows[i];
+    }
+    return {};
+  }
+
+  function 取提供商草稿(route, p, model) {
+    var key = String(route || "");
+    if (!提供商编辑草稿[key]) {
+      提供商编辑草稿[key] = { 模型: 提供商模型行(p || 找提供商行(key), model).slice(), 展开: false };
+    }
+    return 提供商编辑草稿[key];
+  }
+
+  // 提供商编辑卡（默认折叠；点行上的「编辑」展开相邻 <details>）
   // ⛔ 密钥 input 恒 value=""；任何环节都不把明文写进 DOM/state。
   function 渲染提供商编辑卡(p, model) {
+    var route = String(p["provider"] || "");
+    var 草稿 = 取提供商草稿(route, p, model);
     var cred = p["凭据"] || {};
     var configured = (cred["configured"] === true || cred["configured"] === "真");
     var keyPlaceholder = configured ? "已配置——输入新值可替换" : "输入 API 密钥";
@@ -359,11 +399,14 @@
     var sel = '<select class="settings-select" data-field="api"><option value="">未选择</option>';
     for (var i = 0; i < protos.length; i++) {
       var o = protos[i] || {};
-      sel += '<option value="' + esc(o["值"]) + '">' + esc(o["标签"] != null ? o["标签"] : o["值"]) + "</option>";
+      sel += '<option value="' + esc(o["值"]) + '"' +
+        ((p["api"] === o["值"]) ? " selected" : "") + ">" +
+        esc(o["标签"] != null ? o["标签"] : o["值"]) + "</option>";
     }
     sel += "</select>";
 
-    var h = '<details class="settings-model-edit" data-edit-provider="' + esc(p["provider"] || "") + '">' +
+    var h = '<details class="settings-model-edit" data-edit-provider="' + esc(p["provider"] || "") + '"' +
+      (草稿["展开"] ? " open" : "") + '>' +
       '<summary class="settings-model-edit-summary">编辑</summary>' +
       '<div class="settings-model-edit-body">';
     // API 密钥（password，永不回显，value 恒空）
@@ -372,7 +415,8 @@
       'placeholder="' + esc(keyPlaceholder) + '" value="" autocomplete="off">');
     // API 地址（存储键 baseURL）
     h += 字段("API 地址",
-      '<input type="text" class="settings-input" data-field="base_url" value="">');
+      '<input type="text" class="settings-input" data-field="base_url" value="' +
+      esc(p["baseURL"] != null ? p["baseURL"] : "") + '">');
     // API 协议（存储键 api；选项标签逐字）
     h += 字段("API 协议", sel);
     // 显示名称
@@ -382,8 +426,11 @@
     h += foldHtml("自定义设置", "其余字段在 cordis.patch.yml 中，请直接编辑对应段。");
     // 模型目录区
     h += '<div class="settings-model-catalog"><div class="settings-model-catalog-title">模型目录</div>';
-    var rows = Array.isArray(model["模型行"]) ? model["模型行"] : [];
-    if (model["模型目录继承"] === true) {
+    // 内置 provider 仍走全局模型行（老语义）；自定义 provider 只看自己的草稿。
+    var rows = (route === "deepseek-official")
+      ? (model && Array.isArray(model["模型行"]) ? model["模型行"] : [])
+      : (Array.isArray(草稿["模型"]) ? 草稿["模型"] : []);
+    if (route === "deepseek-official" && model && model["模型目录继承"] === true) {
       h += '<div class="settings-note">正在使用适配器默认模型</div>';
     } else if (!rows.length) {
       h += '<div class="settings-note">模型选择器中将不显示任何模型；目录外 ID 仍可直接发送。</div>';
@@ -1889,10 +1936,59 @@
     return (ST.data && ST.data["模型"]) ? ST.data["模型"] : null;
   }
 
+  function 显示编辑错误(details, msg) {
+    var errBox = details ? details.querySelector(".settings-model-edit-error") : null;
+    if (errBox) { errBox.textContent = msg || ""; errBox.hidden = !msg; }
+    else if (typeof console !== "undefined" && console.warn) console.warn("[settings] 模型保存失败：" + msg);
+  }
+
+  // T-0878：编辑自定义 provider —— 走 POST /api/settings/providers（编辑: true），
+  //   模型清单取该 provider 的草稿，不碰全局 model["模型行"]。
+  function 保存供应商编辑(details, route) {
+    var get = function (sel) { var elv = details.querySelector(sel); return elv ? elv.value : ""; };
+    var model = 当前模型();
+    var 草稿 = 取提供商草稿(route, 找提供商行(route), model);
+    var models = [];
+    var rows = Array.isArray(草稿["模型"]) ? 草稿["模型"] : [];
+    for (var i = 0; i < rows.length; i++) {
+      var id = String((rows[i] || {})["id"] || "").trim();
+      if (id && models.indexOf(id) < 0) models.push(id);
+    }
+    var payload = {
+      provider: route,
+      baseURL: String(get('[data-field="base_url"]') || "").trim(),
+      api: String(get('[data-field="api"]') || ""),
+      apiKey: String(get('[data-field="api_key"]') || ""),
+      显示名: String(get('[data-field="display_name"]') || "").trim(),
+      models: models,
+      编辑: true,
+      设为当前: false
+    };
+    显示编辑错误(details, "");
+    api("POST", "/api/settings/providers", payload)
+      .then(function () {
+        delete 提供商编辑草稿[route];
+        return api("GET", "/api/settings/providers");
+      })
+      .then(function (d) {
+        ST.providers = d;
+        return load();
+      })
+      .then(function () { renderContent(); })
+      .then(null, function (e) {
+        显示编辑错误(details, (e && e.message) ? e.message : "保存失败");
+      });
+  }
+
   // 保存：把可编辑字段 + 当前模型目录 POST 给 E 线端点；响应绝不含密钥明文
   function onModelSave(btn) {
     var details = btn && btn.closest ? btn.closest(".settings-model-edit") : null;
     if (!details) return;
+    var editRoute = String(details.getAttribute("data-edit-provider") || "");
+    if (editRoute && editRoute !== "deepseek-official") {
+      保存供应商编辑(details, editRoute);
+      return;
+    }
     var get = function (sel) { var elv = details.querySelector(sel); return elv ? elv.value : ""; };
     var model = 当前模型();
     var firstId = (model && Array.isArray(model["模型行"]) && model["模型行"][0]) ? model["模型行"][0]["id"] : "";
@@ -1923,6 +2019,14 @@
 
   // 模型目录客户端增删（运行时直接改 ST.data，保存时一并 POST）
   function onModelAdd(details) {
+    var editRoute = details ? String(details.getAttribute("data-edit-provider") || "") : "";
+    if (editRoute && editRoute !== "deepseek-official") {
+      var d = 取提供商草稿(editRoute, 找提供商行(editRoute), 当前模型());
+      d["模型"].push({ id: "", name: "", 上下文窗口: "", 最大输出: "", 输入类型: ["text"] });
+      d["展开"] = true;
+      renderContent();
+      return;
+    }
     var model = 当前模型();
     if (!model) return;
     model["模型目录继承"] = false;
@@ -1931,6 +2035,14 @@
     renderContent();
   }
   function onModelDel(details, id) {
+    var editRoute = details ? String(details.getAttribute("data-edit-provider") || "") : "";
+    if (editRoute && editRoute !== "deepseek-official") {
+      var d = 取提供商草稿(editRoute, 找提供商行(editRoute), 当前模型());
+      d["模型"] = (d["模型"] || []).filter(function (r) { return String((r || {})["id"] || "") !== String(id); });
+      d["展开"] = true;
+      renderContent();
+      return;
+    }
     var model = 当前模型();
     if (!model || !Array.isArray(model["模型行"])) return;
     model["模型行"] = model["模型行"].filter(function (r) { return r["id"] !== id; });
@@ -1938,6 +2050,15 @@
     renderContent();
   }
   function onModelReset(details) {
+    var editRoute = details ? String(details.getAttribute("data-edit-provider") || "") : "";
+    if (editRoute && editRoute !== "deepseek-official") {
+      var p = 找提供商行(editRoute);
+      var d = 取提供商草稿(editRoute, p, 当前模型());
+      d["模型"] = 提供商模型行(p, 当前模型()).slice();
+      d["展开"] = true;
+      renderContent();
+      return;
+    }
     var model = 当前模型();
     if (!model) return;
     model["模型目录继承"] = true;
@@ -2057,6 +2178,16 @@
       }
     }
 
+    // T-0878：行上的「编辑」按钮展开相邻的编辑卡（此前没有 handler，点了没反应）
+    if (t.closest(".settings-model-edit-btn")) {
+      var editRow = t.closest(".settings-model-provider");
+      var editDet = editRow ? editRow.nextElementSibling : null;
+      if (editDet && editDet.classList && editDet.classList.contains("settings-model-edit")) {
+        editDet.open = true;
+      }
+      return;
+    }
+
     // R107-D：模型页编辑卡内的动作（保存 / 取消 / 模型目录增删复位）
     if (t.closest(".settings-model-save")) { onModelSave(t.closest(".settings-model-save")); return; }
     // jet-hub：刷新探测 / 应用所选模型
@@ -2064,7 +2195,13 @@
     if (t.closest(".settings-jet-hub-apply")) { onJetHubApply(); return; }
     if (t.closest(".settings-model-cancel")) {
       var det = t.closest(".settings-model-edit");
-      if (det) det.open = false;
+      var cancelRoute = det ? String(det.getAttribute("data-edit-provider") || "") : "";
+      if (cancelRoute && cancelRoute !== "deepseek-official") {
+        delete 提供商编辑草稿[cancelRoute];
+        renderContent();
+      } else if (det) {
+        det.open = false;
+      }
       return;
     }
     var mAct = t.closest("[data-model-act]");
@@ -2697,7 +2834,8 @@
     渲染候选弹窗: 渲染候选弹窗,
     校验路由: 校验路由,
     组装提供商载荷: 组装提供商载荷,
-    模型页提供商行: 模型页提供商行
+    模型页提供商行: 模型页提供商行,
+    提供商模型行: 提供商模型行
   };
 
   // R108-G：C / F 线纯渲染导出点（.scratch/r108g_assert.mjs 驱动用）

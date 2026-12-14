@@ -6,6 +6,15 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0878 设置-模型自定义供应商「编辑」卡补齐详情并按供应商保存（2026-12-14）
+
+- **根因**：`GET /api/settings/providers` 的行里没有 `baseURL/api/模型`（`src/模型目录.light` 合并行形状与 `src/web服务器.light` 条目都没带），编辑卡又读全局 `model["模型行"]`，所以自定义供应商点「编辑」是空壳；保存还固定 POST `/api/settings/model`，会写坏全局模型页。
+- **D 线补详情**：providers 行新增 `baseURL / api / 模型`（注册但未声明的行给 `""`/`[]`），不涉及密钥。
+- **编辑卡按供应商渲染**（`webui/settings.js`）：API 地址用 `p["baseURL"]`、协议按 `p["api"]` 选中、模型目录用该 provider 的 `模型`；只有 `deepseek-official` 回退全局模型行。
+- **按供应商保存**：自定义 provider 的模型增删/恢复落模块级草稿 `提供商编辑草稿[route]`，保存走 `POST /api/settings/providers`（`编辑: true`，`设为当前: false`）；服务端对编辑同 route 放行、默认添加重复仍 400，内置 provider 编辑仍走原 `/api/settings/model`。
+- **交互**：行上的「编辑」按钮补 handler，展开相邻 `<details>`（此前点了没反应）；取消会丢弃草稿。
+- **判据**：`tests/test_T0878_供应商编辑.py` 5 passed（静态反跑 + node 纯断言 + 真服务 GET 详情/编辑更新/重复 400/不存在 400）；`examples/test_模型目录扩展.light` 93 断言；T-0638/T-0644/T-0645/T-0875 共 32 passed；真浏览器 E2E：添加 2 个模型 → 编辑显示地址/协议/2 个 id → 删除 1 个保存 → `providers.json` 剩 1 个，再点编辑仍显示保存后的值。
+
 ### T-0875 首启文案改述本仓版本 + 设置-模型「添加所选」真正落盘（2026-12-14）
 
 - **首启说明**（`src/设置引导.light`）：`welcome-notice` 正文不再照搬上游 DeepSeek Harness 0.2 的版本说明，改为 lightharness 自身定位与 `0.7.0-rc1`；`引导版本()` 同步改用本仓发布版本（与 `pyproject.toml` 同源）；`src/web服务器.light` 的 `引导已完成集` 改为「已确认版本 == 当前引导版本」才视为完成（此前只判键存在，版本一变并不会重新提示）。
