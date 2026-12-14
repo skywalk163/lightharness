@@ -6,6 +6,15 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0880 自定义供应商模型进入会话模型选择器并按供应商路由（2026-12-14）
+
+- **根因**：`GET /api/models` 只聚合内置目录 + jet-hub，没读 providers.json 的自定义 `模型`；选择器打开时也不重拉目录；发送时“换 model 的临时客户端”恒用全局端点/密钥；自定义 provider 不勾「设为当前」时密钥被丢弃。
+- **目录聚合**（`src/web服务器.light`）：`处理获取模型()` 追加每个自定义 provider 的模型，行 `{id,名称,提供商=route,上下文窗口=0,来源="自定义"}`；按 id 去重，内置优先。
+- **选择器刷新**（`webui/app.js`）：`openModelPopover()` 每次打开都 `loadModels()`，设置里刚加的模型无需刷新页面。
+- **按供应商路由**（`src/web服务器.light`）：选中模型命中自定义 provider 时，用该 provider 的 `baseURL` + 凭据建本轮客户端（`openai-completions`）；非该协议、缺地址/密钥 → 400 逐字说明；内置模型仍走全局客户端。
+- **密钥持久化**：新增 `<根>/provider-keys.json`（`{凭据引用: 密钥}`），添加/编辑带密钥即写入，删除 provider 同步清理；`GET /api/settings/providers` 的「已配置」同时认 `.env` 与这份表；providers.json 仍不含密钥明文，GET 不回显。
+- **判据**：`tests/test_T0880_自定义模型可选.py` 4 passed（静态反跑 + 真服务：目录含自定义模型、密钥落盘/已配置、mock 上游收到 custom-model 并回 CUSTOM-UPSTREAM-OK、缺密钥/非 openai 协议 400、删除清密钥）；真浏览器 E2E：添加后打开选择器出现「自定义 · my-pick」的 2 个模型，选中 mock-alpha 发送，回复 CUSTOM-OK；T-0638/T-0644/T-0645/T-0875/T-0878 分文件复跑全绿。
+
 ### T-0878 设置-模型自定义供应商「编辑」卡补齐详情并按供应商保存（2026-12-14）
 
 - **根因**：`GET /api/settings/providers` 的行里没有 `baseURL/api/模型`（`src/模型目录.light` 合并行形状与 `src/web服务器.light` 条目都没带），编辑卡又读全局 `model["模型行"]`，所以自定义供应商点「编辑」是空壳；保存还固定 POST `/api/settings/model`，会写坏全局模型页。

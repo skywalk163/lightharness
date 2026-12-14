@@ -1363,6 +1363,8 @@
     renderModelPopover();
     modelPopoverEl.hidden = false;
     if (modelChipEl) modelChipEl.classList.add("is-open");
+    // T-0880：每次打开都重拉一次目录——设置里刚加的自定义供应商模型无需刷新页面即可出现
+    loadModels(sessionId || "");
   }
 
   function closeModelPopover() {
