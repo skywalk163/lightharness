@@ -13,10 +13,13 @@
 
 反跑：把 onFetchAdopt 里的提交调用删掉 → 静态契约必须立红。
 """
+import json
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "src", "设置引导.light")
@@ -152,3 +155,62 @@ def test_node语法():
     proc = subprocess.run(["node", "--check", SETTINGS_JS], cwd=ROOT,
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]
+
+
+# ---------------------------------------------------------------------
+# 4. 行为：引导版本值一变，已确认过的用户必须重新看到说明
+# ---------------------------------------------------------------------
+def _wait_port_file(path, proc, timeout=90):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            out = proc.stdout.read() if proc.stdout else ""
+            raise AssertionError("服务提前退出：\n" + out[-2000:])
+        if os.path.exists(path):
+            txt = open(path, "r", encoding="utf-8").read().strip()
+            if txt.isdigit():
+                return int(txt)
+        time.sleep(0.2)
+    raise AssertionError("等待端口文件超时：" + path)
+
+
+def _get_onboarding(port):
+    url = "http://127.0.0.1:%d/api/settings/onboarding?token=t0875" % port
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def test_引导版本变更后重新提示(tmp_path):
+    old_key = "2026-09-28.1"
+    current = _display_version()
+    assert old_key != current
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"引导_welcomeNoticeVersion": old_key}, ensure_ascii=False),
+                        encoding="utf-8")
+    port_file = tmp_path / "port.txt"
+    env = dict(os.environ)
+    env.update({
+        "HARNESS_WEB_MOCK": "1",
+        "HARNESS_WEB_NO_OPEN": "1",
+        "HARNESS_WEB_TOKEN": "t0875",
+        "HARNESS_ROOT": str(tmp_path),
+        "HARNESS_PORT_FILE": str(port_file),
+    })
+    proc = subprocess.Popen(
+        [sys.executable, "运行.py", os.path.join("examples", "运行Web服务器.light")],
+        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        port = _wait_port_file(port_file, proc)
+        first = _get_onboarding(port)
+        assert first["当前步骤"] == "welcome-notice", "旧版本键不会重新提示：" + str(first.get("当前步骤"))
+        settings.write_text(json.dumps({"引导_welcomeNoticeVersion": current}, ensure_ascii=False),
+                            encoding="utf-8")
+        second = _get_onboarding(port)
+        assert second["当前步骤"] == "deepseek-official",             "当前版本已确认仍弹 welcome：" + str(second.get("当前步骤"))
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()

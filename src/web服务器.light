@@ -3488,11 +3488,13 @@
 
   # ---- R108 任务线 H：引导端点（C 线） ----
   # 构造引导已完成集（本仓 Web 层语义，不改 设置引导.完成步骤 的纯逻辑对齐）：
-  #   welcome-notice 由版本键派生；deepseek-official 除「凭据就绪」派生（在 当前步骤 内）外，
+  #   welcome-notice 由「已确认版本 == 当前引导版本」派生（T-0875：只判键存在会让版本变更失效）；
+  #   deepseek-official 除「凭据就绪」派生（在 当前步骤 内）外，
   #   本仓 Web 端「稍后配置」需落一个跳过标记，否则浮层重读后反复弹出（用户问题 3）。
   段落 引导已完成集(设置表):
     设 已完成集 为 []
-    如果 字典包含键(设置表, "引导_welcomeNoticeVersion"):
+    设 已确认版本 为 字典获取(设置表, "引导_welcomeNoticeVersion", "")
+    如果 已确认版本 == 设置引导.引导版本():
       列表追加(已完成集, "welcome-notice")
     如果 字典包含键(设置表, "引导_deepseekOfficialSkipped") 且 设置表["引导_deepseekOfficialSkipped"] == 真:
       列表追加(已完成集, "deepseek-official")

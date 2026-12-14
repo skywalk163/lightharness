@@ -8,12 +8,12 @@
 
 ### T-0875 首启文案改述本仓版本 + 设置-模型「添加所选」真正落盘（2026-12-14）
 
-- **首启说明**（`src/设置引导.light`）：`welcome-notice` 正文不再照搬上游 DeepSeek Harness 0.2 的版本说明，改为 lightharness 自身定位与 `0.7.0-rc1`；`引导版本()` 同步改用本仓发布版本（与 `pyproject.toml` 同源），版本一变旧用户重新看到新说明。
+- **首启说明**（`src/设置引导.light`）：`welcome-notice` 正文不再照搬上游 DeepSeek Harness 0.2 的版本说明，改为 lightharness 自身定位与 `0.7.0-rc1`；`引导版本()` 同步改用本仓发布版本（与 `pyproject.toml` 同源）；`src/web服务器.light` 的 `引导已完成集` 改为「已确认版本 == 当前引导版本」才视为完成（此前只判键存在，版本一变并不会重新提示）。
 - **设置-关于**（`src/设置页.light`）：`当前版本：0.2.0-lightmerge` → `0.7.0-rc1`，与首启文案同一真源。
 - **「添加所选」根因**（`webui/settings.js`）：`onFetchAdopt()` 只把勾选的 `picked` 收集后 `onFetchClose()` 丢弃，从未 POST。现改为收集勾选 → 取表单快照 → 调共用 `提交提供商()` 真正 `POST /api/settings/providers`；未勾选时在弹窗内提示「请至少选择一个模型。」，不再静默。
 - **同链路两处丢值**：① `onProviderFetch()` 重渲染前把 route/display/api/设当前 回写视图，Provider ID 不再被清空；② 密钥按设计不落视图，改为发现→采纳窗口内模块级瞬态 `暂存密钥`（不渲染、不落盘、提交成功即清），采纳时不再丢凭据。
 - **模型页不显示新供应商**：提供商行改以 D 线 `ST.providers.提供商行` 为准（`/api/settings.模型.提供商行` 只含内置行），新加的自定义行与「自定义」徽章即时出现。
-- **判据**：`tests/test_T0875_首启与添加所选.py` 9 passed（含反跑：删掉提交调用静态契约立红）；`node tests/settings_provider_adopt_node_test.js` 17 断言；`examples/test_设置引导.light` 58 断言；真浏览器 E2E（mock 模型端）勾选 2 个模型 → `providers.json` 恰为 `["mock-alpha","mock-beta"]`，重启后仍在；设置-关于显示 `0.7.0-rc1`。
+- **判据**：`tests/test_T0875_首启与添加所选.py` 10 passed（含反跑与真服务「旧版本→重弹 / 当前版本→跳过」HTTP 判据）；`node tests/settings_provider_adopt_node_test.js` 17 断言；`examples/test_设置引导.light` 58 断言；真浏览器 E2E（mock 模型端）勾选 2 个模型 → `providers.json` 恰为 `["mock-alpha","mock-beta"]`，重启后仍在；设置-关于显示 `0.7.0-rc1`。
 
 ### T-0864 装配可达性：并发上限收敛为单一真源 + 团队工具族「显式不挂」（2026-12-14）
 
