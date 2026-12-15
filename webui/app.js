@@ -284,6 +284,12 @@
   // ---------- 状态 ----------
   var params = new URLSearchParams(location.search);
   var token = params.get("token") || "";
+  // T-0884：单一内存源 —— 其它 webui 脚本（settings/sidebar/new-session）都从这里取，
+  //   地址栏剥离后仍然有效；绝不写 localStorage。
+  window.LightHarnessAuth = {
+    token: token,
+    header: function (h) { if (token) h["X-Auth-Token"] = token; return h; }
+  };
   var history = [];               // [{role, content}]，发给 API 的会话历史
   var sessionId = null;           // 会话延续（来自服务端 session_id / 会话绑定帧）
   var planState = { active: false, pending: false, text: "", title: "" }; // T-0420：plan 投影
@@ -3508,32 +3514,43 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   }
 
   function handleHttpError(resp, originalText) {
-    if (resp.status === 401 || resp.status === 403) {
-      setStatus("warn");
-      addSystem("未认证，请用带 token 的 URL 访问（如 http://主机:端口/?token=xxx）。", true);
-    } else {
+    var isAuth = (resp.status === 401 || resp.status === 403);
+    // T-0884：401/403 不再一律说「请用带 token 的 URL」——先读服务端 error.message，
+    //   只有 error.type === "web_auth" 才是 Web 登录问题；其它（模型上游 401 等）照实展示。
+    resp.text().then(function (t) {
+      var detail = "";
+      var kind = "";
+      if (t) {
+        try {
+          var j = JSON.parse(t);
+          if (j && j.error) { kind = j.error.type || ""; }
+          detail = (j && (j.error && (j.error.message || j.error.code)) || j.message) || t;
+        } catch (e) { detail = t; }
+      }
+      detail = detail || originalText || (resp.statusText || "未知错误");
+      if (isAuth && kind === "web_auth") {
+        setStatus("warn");
+        addSystem("Web 认证失败：" + detail +
+          "\n带 token 的登录链接在服务启动日志里；想重启后地址不变，可在项目根 .env 设 HARNESS_TOKEN=固定值 再启动。", true);
+        return;
+      }
+      if (isAuth) {
+        setStatus("warn");
+        addSystem("认证失败 " + resp.status + "（不是 Web 登录问题）：" + detail, true);
+        return;
+      }
       setStatus("ok"); // 服务在线，但请求被拒
-      resp.text().then(function (t) {
-        var detail = "";
-        if (t) {
-          try {
-            var j = JSON.parse(t);
-            detail = (j && (j.error && (j.error.message || j.error.code)) || j.message) || t;
-          } catch (e) { detail = t; }
-        }
-        detail = detail || (resp.statusText || "未知错误");
-        // T-0396：目录被服务端拒绝时 chip 标红并显示理由，**不清空已选目录**（不静默丢掉）
-        if (resp.status === 400 && pendingCwdValue && window.NewSession) {
-          NewSession.markSessionCwdError(detail);
-          addSystem("工作目录不可用：" + detail +
-            "\n已保留你选的目录，修正后再发送（或点目录 chip 改成默认）。", true);
-          return;
-        }
-        addSystem("服务端错误 " + resp.status + "：" + detail, true);
-      }).catch(function () {
-        addSystem("服务端错误 " + resp.status + "（" + (resp.statusText || "未知") + "）", true);
-      });
-    }
+      // T-0396：目录被服务端拒绝时 chip 标红并显示理由，**不清空已选目录**（不静默丢掉）
+      if (resp.status === 400 && pendingCwdValue && window.NewSession) {
+        NewSession.markSessionCwdError(detail);
+        addSystem("工作目录不可用：" + detail +
+          "\n已保留你选的目录，修正后再发送（或点目录 chip 改成默认）。", true);
+        return;
+      }
+      addSystem("服务端错误 " + resp.status + "：" + detail, true);
+    }).catch(function () {
+      addSystem("服务端错误 " + resp.status + "（" + (resp.statusText || "未知") + "）", true);
+    });
     rollbackTurn(originalText);
   }
 

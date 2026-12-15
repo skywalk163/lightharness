@@ -135,8 +135,14 @@
 
   // ---------- API（沿用 sidebar.js / app.js 的 fetch 写法风格） ----------
   function authToken() {
+    // T-0884：优先用 app.js 留在内存里的单一令牌（地址栏已被剥离，不能只读 search）
     try {
-      return (typeof location !== "undefined" && location.search)
+      if (typeof window !== "undefined" && window.LightHarnessAuth &&
+          window.LightHarnessAuth.token) {
+        return window.LightHarnessAuth.token;
+      }
+      return (typeof location !== "undefined" && location.search &&
+              typeof URLSearchParams !== "undefined")
         ? (new URLSearchParams(location.search).get("token") || "") : "";
     } catch (e) { return ""; }
   }

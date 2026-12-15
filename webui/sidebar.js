@@ -45,14 +45,21 @@
   }
 
   // ---------- API ----------
-  // token 从 URL ?token=... 读取（与 app.js 口径一致）；启用认证时必须带 X-Auth-Token
+  // T-0884：令牌单一内存源 —— 优先 window.LightHarnessAuth（app.js 写入、地址栏剥离后仍有效），
+  //   本脚本先于 app.js 执行时退回 URL 快照。启用认证时必须带 X-Auth-Token。
   var authToken = new URLSearchParams(location.search).get("token") || "";
+  function currentToken() {
+    if (typeof window !== "undefined" && window.LightHarnessAuth &&
+        window.LightHarnessAuth.token) return window.LightHarnessAuth.token;
+    return authToken;
+  }
   var searchTerm = "";        // 会话标题过滤词
   var importInputEl = null;   // 导入文件选择器
 
   function api(method, url, body) {
     var initObj = { method: method, headers: {} };
-    if (authToken) initObj.headers["X-Auth-Token"] = authToken;
+    var tk = currentToken();
+    if (tk) initObj.headers["X-Auth-Token"] = tk;
     if (body != null) {
       initObj.headers["Content-Type"] = "application/json";
       initObj.body = JSON.stringify(body);
