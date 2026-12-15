@@ -551,7 +551,8 @@
 
   function init(userOpts) {
     opts = userOpts || {};
-    token = opts.token || "";
+    token = opts.token || (typeof window !== "undefined" && window.LightHarnessAuth &&
+      window.LightHarnessAuth.token) || "";
     el.chip = document.getElementById("cwd-chip");
     el.chipName = document.getElementById("cwd-chip-name");
     el.chipError = document.getElementById("cwd-chip-error");

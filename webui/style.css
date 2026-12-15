@@ -23,6 +23,12 @@
   --font-mono: Consolas, "Cascadia Code", "Fira Code", "JetBrains Mono",
                "Courier New", monospace;
   --msg-font-size: 15px;  /* R106-B：会话消息区字号，由设置生效链写入（范围 12~17） */
+  /* T-0883：回到底部浮动按钮的组件色 —— 全站只在这里定义一次，
+   * .to-bottom 只消费变量；浅色主题在 settings.css 覆盖同名变量。 */
+  --to-bottom-bg: rgba(30, 34, 42, .86);
+  --to-bottom-hover-bg: rgba(45, 52, 64, .95);
+  --to-bottom-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+  --to-bottom-dot: var(--red);
 }
 
 * { box-sizing: border-box; }
@@ -210,7 +216,7 @@ body {
   height: 38px;
   border-radius: 50%;
   border: 1px solid var(--border);
-  background: rgba(30, 34, 42, .86);
+  background: var(--to-bottom-bg);
   color: var(--text);
   font-size: 18px;
   line-height: 1;
@@ -218,9 +224,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+  box-shadow: var(--to-bottom-shadow);
 }
-.to-bottom:hover { background: rgba(45, 52, 64, .95); color: var(--green); }
+.to-bottom:hover { background: var(--to-bottom-hover-bg); color: var(--green); }
 .to-bottom[hidden] { display: none; }
 
 /* 上翻期间有新内容：按钮上冒一个红点（不用文字徽标，避免遮挡） */
@@ -231,7 +237,7 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #f85149;
+  background: var(--to-bottom-dot);
 }
 .to-bottom-dot[hidden] { display: none; }
 
