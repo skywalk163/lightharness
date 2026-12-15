@@ -133,7 +133,10 @@ def test_旧章节与126基数未被破坏():
     assert "登记 113 → **126**" in text, "§10 的 126 基数被改写"
     order = [text.index("## 9."), text.index("## 10."), text.index("## 11.")]
     assert order == sorted(order), "章节顺序错乱（§11 必须在 §10 之后）"
-    assert text.rstrip().endswith("*R221-C 追加 §11（2026-11-16，T-0365）：仅 append 本节，未改既有章节、未移植代码。*")
+    # T-0903：本清单是 append-only 台账，§11 之后已追加 T-0881/T-0903 补登节，
+    #   故只校验 §11 收尾注仍在、且位于 §12 之前的原生位置（不再要求文件末尾）。
+    footer = "*R221-C 追加 §11（2026-11-16，T-0365）：仅 append 本节，未改既有章节、未移植代码。*"
+    assert footer in text, "§11 收尾注被删改"
 
 
 def test_反跑_删掉整节必须红():

@@ -57,13 +57,20 @@ def test_写文件处理_第二次覆盖():
 
 
 def test_写文件处理_越界路径拒绝():
+    # 越界由 解析安全路径 拦下，写文件处理 按工具协议返回 isError 结果（不抛），
+    #   由 执行工具 统一折算给模型；判据：isError=真 + 理由点名路径安全 + 磁盘无落地。
     r = run_light_source('''
 从 工具_写文件 导入 写文件处理
 段落 主程序:
   设 res 为 写文件处理({"路径": "../escape.txt", "内容": "x"})
-  打印(转字符串(res))
+  设 错 为 "NO"
+  如果 res["isError"]: 设 错 为 "YES"
+  打印("ERR=" + 错)
+  打印("MSG=" + 转字符串(res["content"]))
 ''')
-    assert_failure(r)
+    assert_success(r)
+    out_contains(r, "ERR=YES")
+    out_contains(r, "路径安全校验失败")
 
 
 def test_绳计算块差异_替换中间行():

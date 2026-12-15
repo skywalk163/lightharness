@@ -202,12 +202,14 @@ def test_ccw_table_still_zero():
 
 def test_hm_now_25():
     """HM：R26 设 22 → R33 后 25（步/至/到 进入）"""
-    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 25
+    # 【T-0903】T-0850 追加「印」⇒ 26
+    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 26
 
 
 def test_trailing_class_F_now_46():
     """F（_TRAILING_ALIAS_CLASS）：R25 设 43 → R33 后 46"""
-    assert len(_lx.Lexer._TRAILING_ALIAS_CLASS) == 46
+    # 【T-0903】T-0850 追加「印」⇒ 47
+    assert len(_lx.Lexer._TRAILING_ALIAS_CLASS) == 47
 
 
 def test_head_split_single_now_39():

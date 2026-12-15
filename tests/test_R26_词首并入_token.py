@@ -384,7 +384,8 @@ class TestMixedScenarios:
 class TestProtectionTableShape:
     """保护表形态：R27 后 CS 残部 2 字（列/类），【R28】CS 清零，
     DUAL 正面规则 8 字；【R33】_P0A_NEVER_SPLIT 清零后 步/至/到 进入 F 与 HM
-    ⇒ HM 22→25、F 43→46、词首切分排除集 42→39、CS∪HM∪DUAL 30→32。"""
+    ⇒ HM 22→25、F 43→46、词首切分排除集 42→39、CS∪HM∪DUAL 30→32。
+    【T-0903】T-0850 追加「印」⇒ HM 26、F 47、并集 33；排除集不受影响仍 39。"""
 
     def test_CS_table_cleared(self):
         assert len(lexer._COMPOUND_SAFE_SINGLE_KEYWORDS) == 0, (
@@ -395,7 +396,9 @@ class TestProtectionTableShape:
         hm = lexer._P0A_HEAD_MERGE_SINGLE
         assert hm is not None
         # R26 设 22 字；R33 清零 NEVER_SPLIT 后 步/至/到 进入 ⇒ 25
-        assert len(hm) == 25, '词首并入正面类别应为 25 字，实得 %d' % len(hm)
+        # 【T-0903】光明编译器 T-0850 把「印」加入词首并入单字类（HM/F 各 +1，
+        # CS∪HM∪DUAL 32→33），此处基数同步；编译器侧自校验见 lexer._T0850_HEAD_MERGE_SINGLE。
+        assert len(hm) == 26, '词首并入正面类别应为 26 字，实得 %d' % len(hm)
 
     def test_head_split_class_exists(self):
         hs = lexer._P0A_HEAD_SPLIT_SINGLE
@@ -407,10 +410,10 @@ class TestProtectionTableShape:
         union = (lexer._COMPOUND_SAFE_SINGLE_KEYWORDS
                  | lexer._P0A_HEAD_MERGE_SINGLE | lexer._P0A_HEAD_MERGE_DUAL)
         # R26 时刻 30 字；R33 后 步/至/到 进入 HM（到 原已在 DUAL）⇒ 32
-        assert len(union) == 32, (
+        assert len(union) == 33, (
             'CS ∪ HM ∪ DUAL 应为 32 字，实得 %d' % len(union))
         assert set(union) == set(HEAD_MERGE_WORDS) | set(
-            '乘减到加模真空除') | set('步至到')
+            '乘减到加模真空除') | set('步至到') | set('印')
 
     def test_removed_14_covered_by_head_merge(self):
         removed = lexer._R26_CS_REMOVED
@@ -433,7 +436,7 @@ class TestProtectionTableShape:
     def test_trailing_class_F_is_46(self):
         # R25 设 43 字；R33 清零 NEVER_SPLIT 后 步/至/到 进入 F ⇒ 46
         # （模 因已在 OPERATOR_VERBS 被排除，不进 F）
-        assert len(lexer.Lexer._TRAILING_ALIAS_CLASS) == 46, (
+        assert len(lexer.Lexer._TRAILING_ALIAS_CLASS) == 47, (
             'R25 词尾类别 F 应为 46 字，实得 %d'
             % len(lexer.Lexer._TRAILING_ALIAS_CLASS))
 

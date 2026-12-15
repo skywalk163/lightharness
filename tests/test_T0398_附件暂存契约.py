@@ -154,6 +154,8 @@ BOOT = '''
 从 JSON 导入 序列化JSON
 从 字符串处理 导入 编码
 从 流 导入 造块开始, 造文本增量, 造块结束, 造结束, 造停止原因
+从 认证 导入 初始化认证
+从 会话存储 导入 会话存储
 '''
 
 MOCK = '''
@@ -180,7 +182,7 @@ MOCK = '''
 POST = '''
 异步 段落 发(载荷):
   设 体 为 编码(序列化JSON(载荷))
-  设 应 为 等待 路由处理器(["方法": "POST", "路径": "/v1/chat/completions", "头": {}, "体": 体])
+  设 应 为 等待 路由处理器(["方法": "POST", "路径": "/v1/chat/completions", "头": ["X-Auth-Token": "t0398-token"], "体": 体])
   设 文本 为 ""
   如果 应["体"] != 空:
     设 文本 为 转字符串(应["体"])
@@ -246,7 +248,14 @@ def _跑附件形状用例(服务根):
         '\n异步 段落 主():\n'
         f'  设 注册表 为 组装注册表()\n'
         f'  设 客户端 为 新建 模拟客户端(["T0398-OK"])\n'
+        # T-0884 后认证恒开（无环境变量时也会随机生成），不带令牌的 POST 一律 401；
+        #   本用例判的是 attachments 接收面，故显式初始化固定令牌并随请求带上。
+        f'  初始化认证("t0398-token")\n'
         f'  全局服务.配置(客户端, 注册表, "{_lp(服务根)}", 30.0, "")\n'
+        # 真起服务路径上 处理对话 要写用户消息；不注入会话库会 500「会话库未启用或会话标识为空」。
+        f'  设 数据根 为 "{_lp(服务根)}/data"\n'
+        f'  如果 目录存在(数据根) == 假: 创建目录(数据根)\n'
+        f'  全局服务.设置会话库(新建 会话存储(数据根))\n'
         + ''.join('  ' + line + '\n' for line in PROBE.strip('\n').split('\n'))
         + ''.join('  ' + line + '\n' for line in REPORT.strip('\n').split('\n'))
         + '  全局服务.停止()\n'
@@ -316,7 +325,9 @@ def test_附件上限与清空时机():
     assert 'MAX_ATTACHMENTS' in on_files, '数量上限没在选文件路径上判'
 
     # 发送成功（服务端受理）之后才清 chips；失败分支不得出现 clearAttachments
-    send = _fn_body(app, 'function sendMessage(overrideText)', ['function handleHttpError('])
+    # T-0745/T-0880 之后 sendMessage 多了 opts（排队接管轮用），锚点跟随真实签名；
+    # 判据本身（clearAttachments 必须在 resp.ok 之后）不变。
+    send = _fn_body(app, 'function sendMessage(overrideText, opts)', ['function handleHttpError('])
     assert 'if (sentAttachments) clearAttachments();' in send, 'chips 不是在服务端受理后才清'
     assert send.index('resp.ok') < send.index('if (sentAttachments) clearAttachments();'), \
         'clearAttachments 早于 resp.ok 判定（400/网络失败会丢 chips）'

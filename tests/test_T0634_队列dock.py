@@ -170,15 +170,21 @@ const CASES = {
     if (Number(moves[0]['编号']) !== 1) {
       throw new Error('转移请求必须带该行编号：' + JSON.stringify(moves[0]));
     }
-    // 服务端随后给出终态视图
+    // 服务端随后给出终态视图。T-0811 起「已执行/完成」的项不再进等待区（它已经是会话流里的
+    //   普通消息），renderDock 会把它过滤掉；判据随之改为「这一行必须从等待区消失」，
+    //   仍然钉死红线：绝不允许停在「转移中」。
     dockView = { '会话': 's-dock-b', '忙': true, '项': [项(1, 'next-step', '完成')] };
     T.renderDock(dockView);
     await sleep(20);
-    const after = rowText(dockRows()[0]);
-    if (after.indexOf('已执行') < 0) throw new Error('受理后必须落终态「已执行」: ' + after);
-    if (after.indexOf('下一步') < 0) throw new Error('转移后目标应变「下一步」: ' + after);
-    if (after.indexOf('转移中') >= 0) throw new Error('不许停在「转移中」: ' + after);
-    if (dockRows()[0].querySelector('.dock-move')) throw new Error('已执行项不该再有转移按钮');
+    const left = dockRows();
+    for (const row of left) {
+      const t = rowText(row);
+      if (t.indexOf('转移中') >= 0) throw new Error('不许停在「转移中」: ' + t);
+      if (row.querySelector('.dock-move')) throw new Error('已执行项不该再有转移按钮');
+    }
+    if (left.length !== 0) {
+      throw new Error('已执行/完成项应出等待区（T-0811），实际还剩 ' + left.length + ' 行');
+    }
     moveResp = 原fetch;
   },
 

@@ -23,6 +23,13 @@ import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# T-0903 / G 组：任何入口都必须能 `import tests.*`。
+# `python -m pytest` 会把 cwd 放进 sys.path，但控制台 `pytest` 不会；此时
+# `from tests.unit.test_support import ...` 直接 ModuleNotFoundError（run #287 的 1 error）。
+# 把仓根前置进 sys.path，两种入口行为一致，也不依赖 tests/ 是否带 __init__.py。
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
 
 def _find_light_merge():
     """定位光明编译器仓（判定标准：目录下有 src/）。显式 $LIGHT_MERGE 永远最优先。"""

@@ -146,7 +146,7 @@ def test_protection_table_shape():
     现统一走模块级 `_COMPOUND_SAFE_SINGLE_KEYWORDS`。"""
     import lexer as _lx
     assert len(_lx._COMPOUND_SAFE_SINGLE_KEYWORDS) == 0
-    assert len(Lexer._TRAILING_ALIAS_CLASS) == 46
+    assert len(Lexer._TRAILING_ALIAS_CLASS) == 47
     # R26/R27：18 候选字若已移出 CS，必须由词首并入正面类别或 DUAL 类别覆盖
     for c in CANDS:
         assert (c in _lx._COMPOUND_SAFE_SINGLE_KEYWORDS

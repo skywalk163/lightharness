@@ -202,7 +202,8 @@ def test_hm_table_now_25():
     """HM表：R26 设 22 字 → R33 清零 _P0A_NEVER_SPLIT 后 步/至/到 进入 ⇒ 25 字
 
     【R35 修正】原断言 22 字，在 R33 后已成过期值（假红）。"""
-    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 25
+    # 【T-0903】T-0850 追加「印」⇒ 26
+    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 26
 
 def test_dual_table_still_8():
     """DUAL表仍为8字（R27设定，R29不受影响）"""

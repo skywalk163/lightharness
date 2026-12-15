@@ -41,8 +41,12 @@ def test_脚本静态契约_标准库与真服务():
     assert "return 2" in src, "启动/环境失败必须是 2"
     for i, title in enumerate(("误报断连", "运行中可停止", "插话不丢", "切走", "断线续流"), start=1):
         assert str(i) + " " + title in src, "五行结论缺第 %d 行: %s" % (i, title)
-    # 缺口必须显式登记，不许悄悄放过
-    assert "KNOWN_GAP_STEER_MESSAGE_LAYER" in src and "T-0628" in src, "插话消息层缺口必须显式登记后续卡号"
+    # 缺口必须显式登记：T-0627 时登记为后续卡 T-0628，该缺口已由 T-0631 补齐
+    #   （脚本里把「已知缺口」换成 STEER_MESSAGE_LAYER_FIXED_BY 常量，消息层可见转为硬判据）。
+    #   这里同时要求「有登记」和「有补齐卡号」，防止后续把这条判据悄悄删掉。
+    assert ("KNOWN_GAP_STEER_MESSAGE_LAYER" in src or
+            "STEER_MESSAGE_LAYER_FIXED_BY" in src), "插话消息层缺口必须显式登记"
+    assert "T-0628" in src or "T-0631" in src, "缺口必须点明后续/补齐卡号"
 
 
 def test_脚本判据函数不依赖网络():
@@ -91,7 +95,7 @@ def test_冒烟脚本真服务五项全绿(tmp_path):
     # 五行各自的关键量必须被真的打出来（不是写死的字符串）
     assert "最大帧空档" in lines[0] and "提前 DONE=False" in lines[0]
     assert "/queue 忙=True" in lines[1]
-    assert "终答回显=True" in lines[2] and "缺口→T-0628" in lines[2]
+    assert "终答回显=True" in lines[2] and "判据见 T-0631" in lines[2]
     assert "user=True" in lines[3] and "assistant片段=True" in lines[3]
     assert "续流帧 seq=" in lines[4]
 

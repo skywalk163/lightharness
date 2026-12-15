@@ -351,9 +351,12 @@ def test_带令牌_current优先用session参数(server):
                                token=SERVER_TOKEN)
     assert status == 200 and got_b['id'] == b['id'], f'带令牌 current?session=<B> 回错：{got_b}'
 
-    # ③ 不带令牌读 A —— 修复前就正确，修复后不能退化
+    # ③ 不带令牌读 A —— T-0884 起「敏感 GET 必须带令牌」是硬判据：
+    #   /api/sessions/* 属敏感面，无令牌一律 401 web_auth（不是放开认证，而是收紧）。
+    #   这里判的是「收紧后不许误报成别的错」（必须是结构化 401，不是 500/404）。
     status, anon = server.get('/api/sessions/current?' + _q(session=a['id']), token=None)
-    assert status == 200 and anon['id'] == a['id'], f'无令牌 current?session=<A> 回错：{anon}'
+    assert status == 401, f'无令牌 current?session=<A> 应 401，实际 {status}: {anon}'
+    assert (anon.get('error') or {}).get('type') == 'web_auth', f'401 不是认证错误体：{anon}'
 
     # ④ 兜底仍在：不写 session 时，令牌绑定（最近新建的 B）依然是答案 —— W2 契约不破
     status, bound = server.get('/api/sessions/current', token=SERVER_TOKEN)

@@ -20,6 +20,8 @@ import sys
 
 import pytest
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GH = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 GITEA = os.path.join(ROOT, ".gitea", "workflows", "ci.yml")
@@ -102,6 +104,10 @@ def test_ci_test_探针实现包含import与真实运行():
     assert '"show", "pytest", "pytest-xdist", "pytest-timeout"' in text
 
 
+# 该用例会在子进程里再起 pytest -n 2（探针实测）。全量 -n 4 并发时机器被占满，
+#   探针本身可能超过 pytest.ini 的 60s 硬超时 → 被 timeout 插件杀掉并留下 teardown error。
+#   这里只放宽**本用例**的预算，探针内部的 180s subprocess 上限与判据强度都不动。
+@pytest.mark.timeout(240)
 def test_ci_test_探针在本环境真实通过():
     """真跑一次 --check-plugins：证明探针本身可用（而不是静态摆设）。"""
     r = subprocess.run(

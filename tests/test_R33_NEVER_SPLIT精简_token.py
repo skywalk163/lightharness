@@ -130,7 +130,8 @@ def test_merge_whole_now_7():
 def test_hm_now_25():
     """HM 词首并入类别：R26 设 22 字 → R33 清零 NEVER_SPLIT 后扩至 25 字
     （步/至/到 进入 F/HM；模 经 OPERATOR_VERBS 排除不进）"""
-    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 25
+    # 【T-0903】T-0850 追加「印」⇒ 26
+    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 26
 
 def test_dual_table_still_8():
     """DUAL表仍为8字"""

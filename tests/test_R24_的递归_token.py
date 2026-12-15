@@ -79,7 +79,8 @@ _ZI_TAIL = [("KEYWORD", "自"), ("KEYWORD", "之"), ("IDENTIFIER", "姓名")]
 
 @pytest.mark.parametrize("src,head", [
     ("自之姓名", []),                                    # 语句起始
-    ("印 自之姓名", [("IDENTIFIER", "印")]),              # 实参位置
+    # T-0903：T-0850 起「印」是关键字，实参占位名换成「甲」
+    ("甲 自之姓名", [("IDENTIFIER", "甲")]),              # 实参位置
     ("返回 自之姓名", [("KEYWORD", "返回")]),             # 表达式位置
 ])
 def test_zi_member_access_consistent(src, head):
@@ -133,7 +134,7 @@ def test_operator_run_not_split_by_sep_gate():
 
 def test_sep_gate_blocks_merge_but_not_arithmetic():
     """成员/关系分隔符在串内 → 整串不得并入；算术运算符在串内 → 不受影响。"""
-    for s in ("印 自之姓名", "返回 自之姓名", "打印 对象之方法"):
+    for s in ("甲 自之姓名", "返回 自之姓名", "打印 对象之方法"):
         vals = [v for (t, v) in _kwfree(s) if t == "IDENTIFIER"]
         assert not any(("之" in v) for v in vals), s
 

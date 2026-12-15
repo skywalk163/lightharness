@@ -94,12 +94,18 @@
   断言假(字典包含键(体12, "请求"), "12g 响应不含 请求 键（不再回显 apiKey）")
   断言真(字典包含键(体12, "地址"), "12h 地址键保留")
 
-  # ---- ⑬ POST discover 无注入 -> 只回换算形状（候选键缺省、apiKey 不回显） ----
+  # ---- ⑬ POST discover 无注入 -> 真去问上游 /models；网络不可达时必须「400 + 可诊断错误」 ----
+  #   T-0903：实现已从「只回换算形状」改成真发请求（对齐 dsh 的 discover 语义）。
+  #   沙箱/CI 里 api.deepseek.com 可能不可达或没真 key —— 那种情况判 400 + 错误文案，
+  #   只有真拿到 200 时才校验地址换算与 apiKey 不回显。
   设 响应13 为 等待 路由处理器(造请求("POST", "/api/settings/providers/discover", b'{"baseURL":"https://api.deepseek.com","api":"openai-completions","apiKey":"sk-test-only-abc"}'))
-  断言相等(响应13["状态"], 200, "13a 无注入 discover 200")
-  设 体13 为 解析JSON(响应13["体"])
-  断言真(响应13["体"].查找("sk-test-only-abc") == -1, "13b ⛔ 无注入路径亦不含 apiKey 明文")
-  断言相等(体13["地址"], "https://api.deepseek.com/models", "13c 地址按 openai 协议构造")
+  断言真(响应13["体"].查找("sk-test-only-abc") == -1, "13a ⛔ 无注入路径亦不含 apiKey 明文")
+  如果 响应13["状态"] == 200:
+    设 体13 为 解析JSON(响应13["体"])
+    断言相等(体13["地址"], "https://api.deepseek.com/models", "13b 地址按 openai 协议构造")
+  否则:
+    断言相等(响应13["状态"], 400, "13b 无注入 discover 上游不可达应 400")
+    断言真(响应13["体"].查找("获取可用模型失败") >= 0, "13c 400 体含可诊断原因")
 
   # ---- ⑪ GET /api/settings 旧四页键保留 ----
   设 响应11 为 等待 路由处理器(造请求("GET", "/api/settings", b''))

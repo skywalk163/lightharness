@@ -373,7 +373,11 @@ def test_刷新后活跃会话详情带统计种子(srv, llm):
 # 判据 2：非活跃会话——绝不带 统计（宁可显示 —，也不许串数字）
 # ---------------------------------------------------------------------------
 def test_非活跃会话绝不带统计(srv, llm):
-    status, frames, raw = srv.chat_stream(SID_B, '第二轮 换到另一个会话')
+    # T-0903：B 的提问特意比 A 长一大截。原稿 '第二轮 换到另一个会话' 与 A 的
+    #   '第一轮' 折算出的 prompt_tokens 恰好同值（同为 771），让「A ≠ B 的累计」
+    #   这条判据变成同值假红；拉开体量差后它才真正能抓到跨会话串数。
+    问题b = '第二轮 换到另一个会话：' + ('补足上下文' * 40)
+    status, frames, raw = srv.chat_stream(SID_B, 问题b)
     assert status == 200, raw[-800:]
     st_b = _stat(frames)
     prompt_b = llm.last_usage('第二轮')['prompt_tokens']

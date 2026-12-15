@@ -181,13 +181,14 @@ class Test保护表形态:
         removed = (lexer._R26_CS_REMOVED | lexer._R27_CS_REMOVED
                    | lexer._R28_CS_REMOVED)
         # 【R35 修正】R33 清零 _P0A_NEVER_SPLIT 后 步/至/到 进入 HM
+        # 【T-0903】T-0850 追加「印」
         assert lexer._P0A_HEAD_MERGE_SINGLE - \
-            lexer._COMPOUND_SAFE_SINGLE_KEYWORDS == removed | {'步', '至', '到'}
+            lexer._COMPOUND_SAFE_SINGLE_KEYWORDS == removed | {'步', '至', '到', '印'}
 
     def test_DUAL与HM保持(self):
         assert len(lexer._P0A_HEAD_MERGE_DUAL) == 8
-        # 【R35 修正】R33 后 HM 22→25（步/至/到 进入）
-        assert len(lexer._P0A_HEAD_MERGE_SINGLE) == 25
+        # 【R35 修正】R33 后 HM 22→25（步/至/到 进入）；【T-0903】T-0850 再 +「印」⇒ 26
+        assert len(lexer._P0A_HEAD_MERGE_SINGLE) == 26
 
     def test_列类属于词尾类别F(self):
         assert {'列', '类'} <= set(lexer.Lexer._TRAILING_ALIAS_CLASS)

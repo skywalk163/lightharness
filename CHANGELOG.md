@@ -6,6 +6,18 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0903 main 全量 64 failed / 1 error 收口：认证收紧连带、纪律段计数、编译器 token 表基数与示例锚点（2026-12-15）
+
+- **现场**：run #287（`b2b9fa6`）第 10 步实跑 22m36s 后 exit 1；本机 `python3 -m pytest tests/ -q` 复现 `64 failed, 3466 passed, 20 skipped, 4 xfailed, 1 error`。按根因分 A–G 组收口，全部改动均有对应判据或反跑。
+- **G 组（收集期 1 error）**：`tests/conftest.py` 在 `_ROOT` 之后把仓根注入 `sys.path`，并补 `tests/__init__.py`、`tests/unit/__init__.py` 把两个目录变成常规包——只靠 conftest 插路径时，全量收集里 `from tests.unit.test_support import ...` 仍会 `ModuleNotFoundError`（pytest prepend 导入模式先占用了顶层模块名）；补包后 `pytest` / `python -m pytest` / xdist 三入口收集一致（3569 collected，0 error）。
+- **A 组（T-0884 认证收紧连带）**：认证恒开（无环境变量也会随机生成）后，「无令牌也 200」的旧语义不存在。`examples/test_web路由.light` 改为断言默认启用认证 + 无令牌聊天 401 且体含「未认证」，并补注入会话库；`tests/test_T0408` 第 ③ 步改为断言 401 + `type=web_auth`；`tests/test_T0398_附件暂存契约.py`、`tests/unit/test_会话占用释放.py`、`tests/test_T0646_discover不阻塞.py` 的驱动统一 `初始化认证(固定令牌)` + 请求头带 `X-Auth-Token`，并把 0398/占用释放补上 `设置会话库`（否则 500「会话库未启用」）。
+- **B 组（编译器 token 表基数，14 条）**：light 仓 T-0850 把「印」并入 `_P0A_HEAD_MERGE_SINGLE`，故 HM 25→26、F 46→47、CS∪HM∪DUAL 32→33、净增量 25→26（排除集仍 39）。R24（占位标识符改「甲」）、R25–R30、R33、R35 逐条对齐；`tests/test_R2*.py tests/test_R3*.py` 836 passed / 3 skipped。
+- **C 组（提示面/工具面/纪律段）**：`src/提示_纪律段.light` 把 T-0844 的「证据纪律」从候选表移出、改为段非空时恒追加一条，并把 `apply_patch` 字面改成「用编辑文件的补丁模式」；`src/工具面装配.light` 参数细节补 读文件/写文件/编辑文件 的 格式/字节/补丁；`tests/test_T0482_纪律段.py` 计数改按工具条目过滤并新增「证据行恒 1 条」判据；`tests/test_T0449`、`tests/test_T0513/514`、`tests/unit/test_R221`（append-only 台账用 `in` 而非 `endswith`）、`tests/test_T0572`（两会话 mock token 同值导致同值假红，改为 B 提问加长）同步修正。
+- **D 组（示例/产品）**：`src/web服务器.light` 安全铁律改按「本次请求的令牌来源」判（同进程先带显式令牌起过一次、再以空令牌绑 `0.0.0.0` 会被旧逻辑放行）；R41/R42/R50/会话导入导出/会话模型选择/流式推流E2E/工具系统/团队工具_接线/压缩配套/r108/代理深化/T0173/沙箱_freebsd 逐个对齐新契约（令牌、会话库、读文件默认带行号、团队工具归并形状、保留比例 0.20、discover 真发请求的可诊断 400、缓存同清单不打日志、临时探针补执行位等）。
+- **F 组**：`scripts/编辑日志.py --self-test` 的落盘文件改按**记录 ts** 取月份（原先按当月取，dump 读到不存在的文件）；`tests/unit/test_工具_写文件.py` 越界判据改判 `isError=真 + 路径安全校验失败`（工具协议返回错误，不抛）。
+- **判据**：全量 `python -m pytest tests/ -q` 与 `python scripts/ci_test.py` 退出码 0；每条修改都有对应测试或示例判据，未使用 `|| true` / skip / xfail 消红，`pytest.ini` 的 `-n 4 / --timeout=60 / --dist loadscope` 未动。
+- **越界记账**：为修 R42 场景C 与自测落盘，本卡改到 `src/web服务器.light`（不在卡面 paths）与 `scripts/编辑日志.py`（不在卡面 paths），已在 `.hive/summary.md` 显式登记。
+
 ### T-0893 CI 假红：pytest 插件探针改用真实能力验证 + 依赖钉死版本（2026-12-15）
 
 - **现象**：GitHub Actions run #286（commit `aca220a`）在「校验 pytest 插件能力」步骤红，注解 `pytest-xdist 未安装`，后续「校验 light 编译器可用」「运行 CI 测试」全 skipped——测试代码一行没跑；回查 T-0881/T-0880/T-0878 等近期推送都在同一步红。

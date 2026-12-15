@@ -119,7 +119,8 @@ def test_trailing_alias_class_now_46():
 
     【R35 修正】原断言 43 字，在 R33 后已成过期值（假红）。
     （模 因已在 OPERATOR_VERBS 被排除，不进 F。）"""
-    assert len(_lx.Lexer._TRAILING_ALIAS_CLASS) == 46
+    # 【T-0903】T-0850 追加「印」⇒ 47
+    assert len(_lx.Lexer._TRAILING_ALIAS_CLASS) == 47
 
 if __name__ == '__main__':
     import pytest

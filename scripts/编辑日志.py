@@ -491,8 +491,10 @@ def self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="editlog-selftest-") as tmp:
         os.environ["LIGHTHARNESS_EDIT_LOG_DIR"] = tmp
         try:
-            p = log_path()
             fixed_ts = "2026-11-12T17:30:00+08:00"
+            # 自测记录用的是固定 11 月时间戳，落盘文件必须按**记录的 ts** 取月份；
+            # 按 now_iso() 取会拿到当月（如 2026-12）文件，随后 dump 读一个不存在的文件。
+            p = log_path(fixed_ts)
             for name, (b, a) in base_checks.items():
                 rec = build_record(
                     repo="lightharness", file="examples/%s.light" % name,
@@ -503,7 +505,7 @@ def self_test() -> int:
                     if name != "fixed" else fixed_ts,
                     light_version="0.9.0", backend="cpython")
                 chk("schema 校验: %s" % name, validate_record(rec) == [])
-                chk("写入: %s" % name, record(rec) is not None)
+                chk("写入: %s" % name, record(rec, path=p) is not None)
             chk("4 条 fixture 全部落盘", len(_read_lines(p)) == 4)
             # 去重：完全相同的 (hash_before, hash_after, ts) 不写第二次
             dup = build_record(
@@ -512,7 +514,7 @@ def self_test() -> int:
                 after_text="设 甲 为 [1, 2]\n打印(甲[0])\n",
                 check_before=base_checks["fixed"][0],
                 check_after=base_checks["fixed"][1], ts=fixed_ts)
-            chk("重复 append 被去重", record(dup) is None)
+            chk("重复 append 被去重", record(dup, path=p) is None)
             chk("去重后仍 4 行", len(_read_lines(p)) == 4)
             good, errs = validate(p)
             chk("validate 全绿", good == 4 and errs == [])

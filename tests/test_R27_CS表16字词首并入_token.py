@@ -253,8 +253,9 @@ class Test保护表形态:
                    | lexer._R28_CS_REMOVED)
         # 【R35 修正】R33 清零 _P0A_NEVER_SPLIT 后 步/至/到 一并进入 HM，
         # 净增量 = 三轮 CS 移除集(22) ∪ {步,至,到} = 25。
-        assert net == removed | {'步', '至', '到'}
-        assert len(net) == 25
+        # 【T-0903】T-0850 追加「印」⇒ 净增量 25→26
+        assert net == removed | {'步', '至', '到', '印'}
+        assert len(net) == 26
 
     def test_HM含B类6字不含A类(self):
         assert set(B_SIX) <= lexer._P0A_HEAD_MERGE_SINGLE

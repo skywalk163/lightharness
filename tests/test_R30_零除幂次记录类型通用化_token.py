@@ -164,7 +164,8 @@ def test_hm_now_25():
     R33 移除 NEVER_SPLIT 的 步/至/到 三字，它们随之进入 F(_TRAILING_ALIAS_CLASS)
     与 HM(_P0A_HEAD_MERGE_SINGLE)；模 因已在 OPERATOR_VERBS 被排除，不进 HM。
     全语料 857 文件 token 零变化（见 _antirun_r33_final_zeroregress.json）。"""
-    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 25
+    # 【T-0903】T-0850 追加「印」⇒ 26
+    assert len(_lx._P0A_HEAD_MERGE_SINGLE) == 26
 
 def test_dual_still_8():
     """DUAL 表仍为 8 字（乘减加除模真空到，R27 设定，任务3 未增删）"""

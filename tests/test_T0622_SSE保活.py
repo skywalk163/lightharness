@@ -207,7 +207,9 @@ def test_心跳穿插后帧序不变(tmp_path):
     assert kinds[-1] == 'DONE', f'[DONE] 不在最后: {kinds}\n{out}'
     # 收尾顺序：统计 → 会话 → [DONE]（本场景无压缩/审批）
     i统计 = kinds.index('统计')
-    i会话 = kinds.index('会话')
+    # 流首帧也会发一条「会话」（会话标识/元信息），收尾那条是**最后**一次；
+    #   这里判的是收尾次序，必须取最后一次出现，否则被首帧的 index 顶掉。
+    i会话 = len(kinds) - 1 - kinds[::-1].index('会话')
     assert i统计 < i会话 < kinds.index('DONE'), f'收尾顺序被打乱: {kinds}\n{out}'
     # 心跳必须在 [DONE] 之前，且工具帧必须在心跳之前（心跳只在空闲时补）
     assert any(k == '心跳' for k in kinds), f'本场景应有心跳穿插: {kinds}\n{out}'

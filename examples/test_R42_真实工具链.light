@@ -87,13 +87,18 @@
   设 部分 为 头文本.分割("\r\n")[0].split(" ")
   返回 ["状态": 转整数(部分[1]), "头": 头文本, "体": 体]
 
-段落 造钩子头(签名, 交付id, 事件名):
-  返回 ["X-Hub-Signature-256: " + 签名, "X-GitHub-Delivery: " + 交付id, "X-GitHub-Event: " + 事件名, "Content-Type: application/json"]
+段落 造钩子头(签名, 交付id, 事件名, 令牌 = ""):
+  设 头 为 ["X-Hub-Signature-256: " + 签名, "X-GitHub-Delivery: " + 交付id, "X-GitHub-Event: " + 事件名, "Content-Type: application/json"]
+  # T-0903：T-0884 后认证恒开，webhook POST 也要带令牌
+  如果 令牌 != "" 且 令牌 != 空:
+    头.追加("X-Auth-Token: " + 令牌)
+  返回 头
 
 异步 段落 主测试:
   设 基 为 当前目录()
   设 秘密 为 "secret"
-  全局服务.配置(空, 空, 基, 5.0, "", [], "", 绑定地址="127.0.0.1", 令牌="")
+  设 令牌 为 "r42-chain-token"
+  全局服务.配置(空, 空, 基, 5.0, "", [], "", 绑定地址="127.0.0.1", 令牌=令牌)
   全局服务.设置钩子秘密(秘密)
   全局服务.清空钩子派发()
   设 任务S 为 创建任务(处理循环(全局服务.服务端))
@@ -112,7 +117,7 @@
   # ③ 真实webhook接收（真实HTTP入+验签）
   设 体 为 序列化JSON(["action": "opened", "repository": ["name": "chain"]])
   设 好签 为 "sha256=" + HMAC_SHA256(秘密, 体)
-  设 rw 为 等待 原始请求("127.0.0.1", 端口, "POST", "/webhook/github", 造钩子头(好签, "dlv-chain", "push"), 体, 5.0)
+  设 rw 为 等待 原始请求("127.0.0.1", 端口, "POST", "/webhook/github", 造钩子头(好签, "dlv-chain", "push", 令牌), 体, 5.0)
   断言相等(rw["状态"], 202, "webhook好签名202")
   断言相等(全局服务.钩子派发数(), 1, "webhook派发一次")
 
