@@ -59,20 +59,23 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
-      - name: 安装依赖
-        run: pip install -r requirements.txt
-
-      - name: 校验 pytest 插件能力（pytest.ini 的 addopts 硬依赖）
+      # T-0893：一律用 `python -m pip`，保证装进后面 `python -m pytest` 的同一个解释器；
+      # 裸 `pip` 在别的 runner/镜像上可能指向另一个 Python（本次红就是排查链路的一环）。
+      - name: 安装依赖（同一解释器 + 钉死版本，见 requirements.txt）
         run: |
           set -e
-          python -m pytest --help | grep -q -- '--timeout=' || {
-            echo "::error::pytest-timeout 未安装：pytest.ini 的 --timeout=60 无法识别"
-            exit 1
-          }
-          python -m pytest --help | grep -qE '^  -n ' || {
-            echo "::error::pytest-xdist 未安装：pytest.ini 的 -n 4 无法识别"
-            exit 1
-          }
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          # 诊断信息：失败时也能看到装了哪些版本、装到了哪个解释器
+          python --version
+          python -m pip --version
+          python -m pip show pytest pytest-xdist pytest-timeout
+
+      # T-0893：探针不再用 `pytest --help | grep '^  -n '` 文本匹配——CPython 3.13+ 的
+      # argparse 把短/长选项合并成 `  -n, --numprocesses numprocesses`，旧 grep 会假红。
+      # 改为真实能力验证：import 三包 + 仓库外用最小用例实跑 `-n 2 --timeout=5 --dist loadscope`。
+      - name: 校验 pytest 插件能力（pytest.ini 的 addopts 硬依赖）
+        run: python scripts/ci_test.py --check-plugins
 
       - name: 校验 light 编译器可用（能力探针，替代硬编码 commit）
         run: |

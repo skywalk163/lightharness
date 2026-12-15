@@ -6,6 +6,16 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0893 CI 假红：pytest 插件探针改用真实能力验证 + 依赖钉死版本（2026-12-15）
+
+- **现象**：GitHub Actions run #286（commit `aca220a`）在「校验 pytest 插件能力」步骤红，注解 `pytest-xdist 未安装`，后续「校验 light 编译器可用」「运行 CI 测试」全 skipped——测试代码一行没跑；回查 T-0881/T-0880/T-0878 等近期推送都在同一步红。
+- **根因（假红，不是没装）**：旧探针 `python -m pytest --help | grep -qE '^  -n '`。CPython 3.13 起 argparse 把短/长选项合并成 `  -n, --numprocesses numprocesses`（3.12 是 `  -n numprocesses, --numprocesses=numprocesses`），`-n` 后不再紧跟空格 → 匹配失败被判「xdist 未安装」。**实测**：Python 3.14 干净 venv + pytest 9.2.0/xdist 3.9.0，`pytest --help` 无 `  -n ` 行，但同一解释器跑 `pytest -q -n 2 --timeout=5 --dist loadscope` **passed**（xdist 完全可用）；3.12 同组合仍是旧格式、旧 grep 能过——差异只在 help 文本。
+- **探针重写**（`scripts/ci_test.py --check-plugins`）：① `import pytest/xdist/pytest_timeout`，失败打整段 traceback；② `pip show` 打出现状；③ 仓库外临时目录写最小用例、清掉 `PYTEST_ADDOPTS` 后实跑 `-n 2 --timeout=5 --dist loadscope`，rc=0 才算过；④ 失败提示「不要再按 --help 是否有 `-n` 判定」。**未用** `|| true` / `continue-on-error`，`pytest.ini` 的 `-n 4` / `--timeout=60` 原样保留。
+- **安装链路**（`.github/workflows/ci.yml`、`.gitea/workflows/ci.yml` 同步）：一律 `python -m pip install --upgrade pip` + `python -m pip install -r requirements.txt`（裸 `pip` 可能装到另一个解释器），并打印 `python --version` / `pip --version` / `pip show` 供失败时定位；Gitea 侧保留 venv 与逐个降级安装，但降级也按同一组 pin，最终由能力探针判绿/判红。
+- **依赖钉死**（`requirements.txt`）：`pytest==9.1.1`、`pytest-xdist==3.8.0`、`pytest-timeout==2.4.0`（不再用 `>=` 下界）；3.12.13 与 3.14 干净 venv 双环境实测 `-n 2 --timeout=5 --dist loadscope` 均 passed。
+- **判据**（`tests/test_T0893_ci_workflow.py`，8 passed）：静态锁两边 workflow 用 `python -m pip`、探针走 `--check-plugins`、没有 `pytest --help`/`grep '^  -n '`/`continue-on-error`/`|| true`；锁 requirements 三个 `==` pin 且无 `>=`；锁 `ci_test.py` 的 import + 临时目录实跑实现；并真跑一次 `--check-plugins` 断言 `import … OK` 与「实跑探针通过」。改回旧写法或删 pin 立即红。
+- **边界**：本卡无法直接触发 GitHub Actions，需推送到 GitHub 后才能验证 run 的第 8 步转绿并真正进入测试步骤；本地已用同解释器实测探针通过（见 summary）。
+
 ### T-0884 Web 认证：令牌单一真源 + 敏感 GET 门禁真生效 + 401 可诊断（2026-12-15）
 
 - **根因一（白名单恒真，认证形同虚设）**：`src/web服务器.light` 的认证挂载点用三条独立规则 `如果 方法 == "GET" 且 路径.查找("/api/sessions") != 0 → 白名单放行` 表达「敏感 GET 除外」，而 `查找` 未命中返回 `-1`、命中在开头返回 `0`：只要路径不含其中**任一段**就整条放行，`/api/sessions`、`/api/approvals`、`/api/permissions` 全被放走（实测 `POST /v1/chat/completions` 无令牌 401，`GET /api/sessions` 无令牌 200）。改为先算 `敏感GET`（三个 `查找 >= 0` 任一命中），再 `GET 且 敏感GET == 假` 才放行。

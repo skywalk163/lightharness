@@ -3,22 +3,27 @@
 """lightharness CI 统一测试入口。
 
 职责：
-  1. 检查 light-merge 编译器可用性（LIGHT_MERGE 环境变量）
-  2. 运行 pytest 全量回归（tests/test_回归.py 参数化遍历 examples/*.light）
-  3. 运行核心模块冒烟测试（直接调用 运行.py）
-  4. 汇总结果，非零退出码表示失败
+  1. 检查 pytest 插件能力（pytest.ini 的 addopts 硬依赖，--check-plugins）
+  2. 检查 light-merge 编译器可用性（LIGHT_MERGE 环境变量）
+  3. 运行 pytest 全量回归（tests/test_回归.py 参数化遍历 examples/*.light）
+  4. 运行核心模块冒烟测试（直接调用 运行.py）
+  5. 汇总结果，非零退出码表示失败
 
 用法：
-    python scripts/ci_test.py              # 全量
-    python scripts/ci_test.py --quick      # 仅 pytest，跳过冒烟
+    python scripts/ci_test.py                 # 全量
+    python scripts/ci_test.py --quick         # 仅 pytest，跳过冒烟
+    python scripts/ci_test.py --check-plugins # 只做 pytest 插件能力探针（CI 用）
 
 环境变量：
     LIGHT_MERGE   light-merge 编译器根目录（必须，需包含 src/）
 """
+import importlib
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, "运行.py")
@@ -32,9 +37,93 @@ SMOKE_FILES = [
     "examples/test_流.light",
 ]
 
+# pytest.ini 的 addopts 硬依赖：`--timeout=60` 来自 pytest-timeout，`-n 4` 来自 pytest-xdist
+PLUGIN_MODULES = ("pytest", "xdist", "pytest_timeout")
+
+# 探针用最小用例：只断言 1+1，能起 worker 就算通过
+PROBE_CASE = "def test_ci_plugin_probe():\n    assert 1 + 1 == 2\n"
+
 
 def _log(msg):
     print(f"[CI] {msg}", flush=True)
+
+
+def _pip(*args):
+    """用当前解释器跑 pip，把输出贴出来（装到别的解释器是历史坑之一）。"""
+    r = subprocess.run(
+        [sys.executable, "-m", "pip", *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    text = ((r.stdout or "") + (r.stderr or "")).strip()
+    if text:
+        print(text, flush=True)
+    return r.returncode
+
+
+def check_plugins():
+    """校验 pytest 插件能力（pytest.ini addopts 硬依赖）。
+
+    T-0893：不再用 `pytest --help | grep '^  -n '` 这种文本匹配——CPython 3.13+ 的
+    argparse 帮助格式把短/长选项合并成 `  -n, --numprocesses numprocesses`（3.12 是
+    `  -n numprocesses, --numprocesses=numprocesses`），旧 grep 在 3.13+ 上必然假红。
+    这里改为真实能力验证：三个包都能 import + 仓库外最小用例实跑 `-n 2 --timeout=5
+    --dist loadscope` 且 rc=0。任何一步失败都打印 import 异常与 pip 现状，不允许软化。
+    """
+    ok = True
+    _log("=== pytest 插件能力探针（pytest.ini 的 addopts 硬依赖）===")
+    _log(f"Python 可执行文件: {sys.executable}")
+    _log(f"Python 版本: {sys.version.split()[0]}")
+
+    for name in PLUGIN_MODULES:
+        try:
+            mod = importlib.import_module(name)
+        except BaseException:  # noqa: BLE001 - 任何 import 失败都要原样带出来
+            ok = False
+            _log(f"import {name} 失败：")
+            print(traceback.format_exc(), flush=True)
+            continue
+        version = getattr(mod, "__version__", "")
+        _log(f"import {name} OK  version={version or '未知'}  path={getattr(mod, '__file__', '')}")
+
+    _log("--- pip show（装在哪个解释器、什么版本）---")
+    _pip("show", "pytest", "pytest-xdist", "pytest-timeout")
+
+    # 仓库外临时目录：避开本仓 pytest.ini 的 addopts，避免探针被自身配置污染
+    tmpdir = tempfile.mkdtemp(prefix="lh-ci-plugins-")
+    case = os.path.join(tmpdir, "test_ci_plugin_probe.py")
+    with open(case, "w", encoding="utf-8") as f:
+        f.write(PROBE_CASE)
+
+    env = os.environ.copy()
+    env.pop("PYTEST_ADDOPTS", None)  # 外部注入的 addopts 不参与探针
+    cmd = [sys.executable, "-m", "pytest", "-q", "-n", "2", "--timeout=5",
+           "--dist", "loadscope", os.path.basename(case)]
+    _log(f"实跑探针: {' '.join(cmd)}  (cwd={tmpdir})")
+    try:
+        r = subprocess.run(
+            cmd, cwd=tmpdir, env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        ok = False
+        _log("实跑探针超时（>180s）：并行 worker 起不来，pytest.ini 的 -n 4 会在真跑时挂死")
+    else:
+        tail = ((r.stdout or "") + (r.stderr or "")).strip()
+        if tail:
+            print(tail, flush=True)
+        if r.returncode != 0:
+            ok = False
+            _log(f"实跑探针失败：退出码={r.returncode}（-n/--timeout/--dist 不可用）")
+        else:
+            _log("实跑探针通过：-n 2 --timeout=5 --dist loadscope 正常起 worker")
+
+    if not ok:
+        _log("[错误] pytest 插件能力不足 → pytest.ini 的 --timeout=60 -n 4 会在真跑时直接报"
+             " unrecognized arguments。请按上面的 pip show / import 异常定位："
+             "是没装、装到别的解释器，还是版本组合不兼容。")
+        _log("  提示：不要再依据 `pytest --help` 里是否有 `  -n ` 判定——Python 3.13+ "
+             "的帮助格式变了，唯一可信判据是本探针的实跑结果。")
+    return ok
 
 
 def check_light_merge():
@@ -111,6 +200,9 @@ def run_smoke():
 
 
 def main():
+    if "--check-plugins" in sys.argv:
+        sys.exit(0 if check_plugins() else 1)
+
     quick = "--quick" in sys.argv
     print("=" * 60, flush=True)
     print("lightharness CI 测试", flush=True)

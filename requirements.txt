@@ -1,8 +1,13 @@
 # lightharness 运行依赖
 # 光明编译器 light-merge 为外部依赖，通过 LIGHT_MERGE 环境变量指定路径，不在此声明
-pytest>=9.0
-# pytest.ini 的 addopts 使用 --timeout（pytest-timeout）与 -n（pytest-xdist）。
-# 这两个是门禁的硬依赖：缺任一个，pytest 启动即报 unrecognized arguments，
-# 所以必须随 requirements 一起安装，不能指望 CI runner 恰好预装。
-pytest-xdist>=3.0
-pytest-timeout>=2.3
+#
+# T-0893：三个测试依赖全部钉死版本（不用 >= 下界）。
+#   pytest.ini 的 addopts 是 `--timeout=60 -n 4 --dist loadscope`——pytest-timeout 与
+#   pytest-xdist 是**硬依赖**：缺任一个，pytest 启动即 unrecognized arguments，整批用例
+#   一条都跑不起来。下界写法会让 CI 每次装到「当周最新」，版本组合一变就红在装包/插件
+#   加载这种与业务无关的地方（GitHub run #286 的探针假红就是暴露面之一）。
+#   下方组合为本机（Python 3.12.13 + FreeBSD 15.1）与 3.14 干净 venv 双环境实测可用，
+#   且与 scripts/同步0.86.py、scripts/同步0.82_LH.py 里钉的版本一致。
+pytest==9.1.1
+pytest-xdist==3.8.0
+pytest-timeout==2.4.0

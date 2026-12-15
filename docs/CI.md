@@ -20,14 +20,49 @@ tests/test_回归.py           # pytest 参数化回归套件（遍历 examples/
 2. **检出编译器**：light（光明语言编译器），放到 `../light`（本地 Gitea CI 沿用历史目录名 `../light-merge`）
 3. **检出插件生态**：lightplugin（含 `集成/生产挂载.light`），放到 `../lightplugin`，设 `LIGHTPLUGIN`
 4. **设置 Python**：3.13（GitHub CI；本地 Gitea CI 用系统 python3 建 venv）
-5. **安装依赖**：`pip install -r requirements.txt`
-   - 含 pytest / pytest-xdist / pytest-timeout（`pytest.ini` 的 `--timeout=60 -n 4` 硬依赖）
-   - 装完有「插件能力探针」：`pytest --help` 必须能识别 `--timeout` 与 `-n`，否则直接红
+5. **安装依赖**：`python -m pip install --upgrade pip` + `python -m pip install -r requirements.txt`
+   - 一律用 `python -m pip`，保证装进后面 `python -m pytest` 的**同一个解释器**（裸 `pip` 可能落到另一个 Python）
+   - 含 pytest / pytest-xdist / pytest-timeout（`pytest.ini` 的 `--timeout=60 -n 4` 硬依赖），**版本钉死**：
+     `pytest==9.1.1`、`pytest-xdist==3.8.0`、`pytest-timeout==2.4.0`（理由见下节）
+   - 装完跑「插件能力探针」`python scripts/ci_test.py --check-plugins`，失败直接红
 6. **运行测试**：`python scripts/ci_test.py`
    - 检查 LIGHT_MERGE / LIGHTPLUGIN 环境变量与标志物
    - 运行 pytest 全量回归（用例数随 `examples/*.light` 增长，以 `pytest --collect-only -q | wc -l` 为准）
    - 运行核心模块冒烟测试（会话/代理/工具/消息/流）
 7. **上传日志**：失败时上传 tests/ 和 examples/ 为 artifact
+
+## pytest 插件探针：为什么不再 `pytest --help | grep`（T-0893）
+
+GitHub Actions run #286（commit `aca220a`）在「校验 pytest 插件能力」步骤红，注解写
+`pytest-xdist 未安装`，但 xdist 其实装好了、也能用——**假红**。
+
+根因是探针本身：旧写法用 `python -m pytest --help | grep -qE '^  -n '` 判 `-n` 是否存在。
+CPython 3.13 起 argparse 的帮助格式把短/长选项合并：
+
+| Python | `pytest --help` 里的那一行 |
+|---|---|
+| 3.12（旧格式） | `  -n numprocesses, --numprocesses=numprocesses` |
+| 3.14（新格式，3.13+ 同族） | `  -n, --numprocesses numprocesses` |
+
+`-n` 后面不再紧跟空格，`^  -n ` 匹配不到 → 判 xdist 未安装。同一环境里
+`python -m pytest -q -n 2 --timeout=5 --dist loadscope` 实跑是通的。
+
+现在的探针（`scripts/ci_test.py --check-plugins`）：
+
+1. `import pytest / xdist / pytest_timeout` 三个包，失败原样打印 `traceback`；
+2. `python -m pip show pytest pytest-xdist pytest-timeout` 打出现状（装在哪个解释器、什么版本）；
+3. 在**仓库外**临时目录写一个最小用例，实跑 `-n 2 --timeout=5 --dist loadscope`，`rc=0` 才算过
+   ——临时目录是为了避开本仓 `pytest.ini` 的 `addopts`，并清掉外部 `PYTEST_ADDOPTS`；
+4. 任一步失败都给出「别再按 `--help` 里有没有 `-n` 判定」的提示，且**不允许** `|| true` 软化。
+
+## 依赖版本为什么钉死
+
+`pytest.ini` 的 `addopts = --timeout=60 -n 4 --dist loadscope` 让两个插件成为**硬依赖**：
+缺任一个，pytest 启动就是 `unrecognized arguments`，一条用例都跑不起来。用 `>=` 下界时，
+CI 每周装到「当周最新」，版本组合一变就红在与业务无关的装包/插件加载上。
+`requirements.txt` 因此钉 `pytest==9.1.1` / `pytest-xdist==3.8.0` / `pytest-timeout==2.4.0`
+（与 `scripts/同步0.86.py`、`scripts/同步0.82_LH.py` 的 pin 一致，并在 Python 3.12.13 与
+3.14 干净 venv 双环境实测通过）。
 
 ## 关键依赖：light 编译器 + lightplugin 插件生态
 
