@@ -6,6 +6,17 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0884 Web 认证：令牌单一真源 + 敏感 GET 门禁真生效 + 401 可诊断（2026-12-15）
+
+- **根因一（白名单恒真，认证形同虚设）**：`src/web服务器.light` 的认证挂载点用三条独立规则 `如果 方法 == "GET" 且 路径.查找("/api/sessions") != 0 → 白名单放行` 表达「敏感 GET 除外」，而 `查找` 未命中返回 `-1`、命中在开头返回 `0`：只要路径不含其中**任一段**就整条放行，`/api/sessions`、`/api/approvals`、`/api/permissions` 全被放走（实测 `POST /v1/chat/completions` 无令牌 401，`GET /api/sessions` 无令牌 200）。改为先算 `敏感GET`（三个 `查找 >= 0` 任一命中），再 `GET 且 敏感GET == 假` 才放行。
+- **根因二（令牌双源分叉）**：`认证.初始化认证` 只读 `HARNESS_WEB_TOKEN`（空则随机，令牌只打到不可见终端），`Web服务端.配置` 却按 `HARNESS_TOKEN || HARNESS_WEB_TOKEN` 取门禁令牌；且示例在 `服务.配置` 之前先 `初始化认证()`，`.env` 口径被空环境变量挡住。
+- **单一真源**（`src/认证.light` 全量重写）：新增 `解析配置令牌(文件取值)`，优先级 显式参数 > `HARNESS_TOKEN` > `HARNESS_WEB_TOKEN` > `.env HARNESS_TOKEN` > `.env HARNESS_WEB_TOKEN` > 随机；`初始化认证(显式令牌="", 文件取值=空)` 支持显式覆盖、非随机来源幂等、随机令牌进程内稳定；新增 `取令牌来源()`；`校验令牌` 空即假。
+- **配置统一**（`src/web服务器.light`）：`配置()` 不再自带 env 解析，改为 `初始化认证(令牌, 读取环境文件值)` 后 `令牌 = 取令牌()`、记 `属性 令牌来源`；非 loopback 且来源为「随机生成」→ 直接抛安全铁律（要求设 `HARNESS_TOKEN`/`HARNESS_WEB_TOKEN`，进程环境或项目根 `.env` 均可）；R41 网络门禁与 S2 会话认证都改用 `校验令牌`；两处 401 体 `type` 统一为 `web_auth` 并带「当前令牌来源：…」（不含令牌值）。
+- **示例**（`examples/运行Web服务器.light`）：删掉 `服务.配置` 之前的 `初始化认证()`，改到配置之后取令牌并打印 `认证令牌来源: …`；文档补 `.env` 口径。
+- **前端**（`webui/`）：`app.js` 在 `replaceState` 抹掉 `?token=` **之前**建立 `window.LightHarnessAuth = { token, header() }`（内存单一源，不落 localStorage）；`handleHttpError` 读响应体按 `error.type` 分流——`web_auth` 才提示「用带 token 的 URL 访问」，其它 401/403 说明「是上游认证失败，不是 Web 登录问题」；`settings.js` / `sidebar.js` / `new-session.js` 统一优先取内存令牌，不再各自读已剥离的 `location.search`。
+- **判据**：`tests/test_T0884_认证令牌.py` 16 passed（认证单测、loopback 真服务无令牌/带令牌/错令牌、非 loopback 组合、安全铁律、前端静态判据、`node --check`）；反跑：把白名单整块还原旧写法 → `test_loopback_无令牌_401_且标明web_auth` 真红（`assert 200 == 401`），恢复后转绿。
+- **实测（0.88 FreeBSD 15.1）**：`HARNESS_WEB_TOKEN=tok-probe-1` 起服务 → `GET /api/sessions` 无令牌 **401**（`type=web_auth`）、带正确令牌 **200**、错令牌 **401**、`GET /health` **200**、`GET /api/approvals` **401**。
+
 ### T-0883 回到底部按钮跟随主题：改用组件变量 + 浅深回归（2026-12-15）
 
 - **根因**：`webui/style.css` 的 `.to-bottom` 把颜色写死成暗色（`background: rgba(30, 34, 42, .86)`、hover `rgba(45, 52, 64, .95)`），浅色主题只在 `webui/settings.css` 覆盖调色板变量，按钮没有消费这些变量，所以 `appearance: system` + `prefers-color-scheme: light` 时页面已变浅、按钮仍是深色块；红点也写死 `#f85149`。
