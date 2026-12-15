@@ -29,7 +29,7 @@
 段落 造连接:
   返回 [
     "models": [
-      ["id": "deepseek-flash", "name": "DeepSeek-V41-Flash", "contextWindow": 1000000, "maxTokens": 8192, "inputModalities": ["text", "image"], "systemPromptUpdate": "in-history"],
+      ["id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash", "contextWindow": 1000000, "maxTokens": 8192, "inputModalities": ["text", "image"], "systemPromptUpdate": "in-history"],
       ["id": "deepseek-v4-pro", "name": "DeepSeek-V4-Pro"],
     ],
     "defaultContextWindow": 65536,
@@ -68,10 +68,10 @@
 # modelInfo：收录 / 未收录 / 思考禁用 / 努力声明
 段落 对拍解析信息:
   设 连接 为 造连接()
-  对拍相等(找目录条目(连接, "deepseek-flash")["name"], "DeepSeek-V41-Flash", "找目录条目 命中")
+  对拍相等(找目录条目(连接, "deepseek-flash")["name"], "DeepSeek-V4.1-Flash", "找目录条目 命中")
   对拍相等(找目录条目(连接, "zz-9"), 空, "找目录条目 未命中")
   设 信息 为 解析模型信息(连接, "deepseek", "deepseek-flash")
-  对拍相等(信息["name"], "DeepSeek-V41-Flash", "收录条目 name 透传")
+  对拍相等(信息["name"], "DeepSeek-V4.1-Flash", "收录条目 name 透传")
   对拍相等(信息["inputModalities"], ["text", "image"], "收录条目 模态透传")
   对拍相等(信息["context"]["contextWindow"], 1000000, "收录条目 上下文窗口")
   对拍相等(信息["defaultMaxTokens"], 8192, "收录条目 输出上限")

@@ -30,7 +30,7 @@
   断言等于(目录[0]["id"], "deepseek-flash", "目录第一项为deepseek-flash")
   设 条目 为 按ID取模型("deepseek-flash")
   断言真(条目 不等于 空, "按ID取模型命中deepseek-flash")
-  断言等于(条目["name"], "DeepSeek-V41-Flash", "目录条目名")
+  断言等于(条目["name"], "DeepSeek-V4.1-Flash", "目录条目名")
   打印 "默认模型与目录 OK"
 
   打印 "=== 2. 模型解析链（注入式）==="

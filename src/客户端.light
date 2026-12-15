@@ -408,12 +408,21 @@
 # ---- 0.1.5 模型目录（对齐上游 llm-deepseek DEFAULT_MODELS）----
 # Chat Completions 默认模型 → DeepSeek V41 Flash；V4 系列（Flash / Pro）保留；
 # V4 Flash Vision Exp 目录条目恢复（提交 0729dbec66）。deepseek-flash 带
-# systemPromptUpdate: "in-history"，对应 0.1.5「系统提示 = surface 节点 0」语义。
+# systemPromptUpdate: "in-history"，对应 0.1.5「系统提示 = surface 节点 0」语义；
+# toolUpdate: "addition-only"，对应 dsh-v0.3.0-rc.2 起服务端「工具只能追加」的口径。
 # 纯数据目录 + 选型函数；消费方（总入口 / Web 服务）应调用 取默认模型() 获取默认路由。
+#
+# 两个窗口口径别混（上游是两处常量）：
+#   默认上下文窗口 = 1000000  ← DEFAULT_CONTEXT_WINDOW，连接缺省（模型信息 兜底用）
+#   官方上下文窗口 = 1048576  ← OFFICIAL_CONTEXT_WINDOW，官方 /models 声明的真实窗口，1214（deepseek-flash）用这个
+#   v4-pro 暂留默认口径：tests/test_T0812 按 1_000_000 断言，本卡 paths 不含该文件，不在本卡改。
 设 默认上下文窗口 为 1000000
+设 官方上下文窗口 为 1048576
 
+# 下面三条 v4-flash / vision-exp / 部分 v4-pro 能力是上游 models.ts 没有的兼容条目；
+# listing 命中同名 id 时以 listing 为准，这里只保证旧配置/旧会话仍能解析。
 设 默认模型目录 为 [
-  ["id": "deepseek-flash", "name": "DeepSeek-V41-Flash", "contextWindow": 默认上下文窗口, "inputModalities": ["text", "image"], "systemPromptUpdate": "in-history"],
+  ["id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash", "contextWindow": 官方上下文窗口, "inputModalities": ["text", "image"], "systemPromptUpdate": "in-history", "toolUpdate": "addition-only"],
   ["id": "deepseek-v4-flash", "name": "DeepSeek-V4-Flash", "描述": "Fast, efficient, and economical; suited to focused, routine, or parallel tasks.", "contextWindow": 默认上下文窗口],
   ["id": "deepseek-v4-pro", "name": "DeepSeek-V4-Pro", "描述": "Stronger agentic coding, knowledge, and difficult reasoning; suited to complex or quality-critical tasks at higher cost.", "contextWindow": 默认上下文窗口],
   ["id": "deepseek-v4-flash-vision-exp", "name": "DeepSeek-V4-Flash-Vision-Exp", "contextWindow": 默认上下文窗口, "inputModalities": ["text", "image"]],

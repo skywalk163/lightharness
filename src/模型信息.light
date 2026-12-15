@@ -117,12 +117,18 @@
 # 连接形状：
 #   {"models": [目录条目...], "defaultContextWindow": 整数, "maxTokens": 整数,
 #    "defaults": {"thinking": "enabled"/"disabled", "reasoningEffort": "off"/"low"/"high"/"max"}}
+# 连接缺省（上游 defaults.ts 常量 + config.ts:102-103 的 schema default）：
+#   DEFAULT_CONTEXT_WINDOW = 1000000、DEFAULT_MAX_TOKENS = 256000
+#   连接没声明时按这两个值兜底，别让「最大输出」与请求体的 max_tokens 落空。
+设 缺省上下文窗口 为 1000000
+设 缺省最大输出 为 256000
+
 段落 解析模型信息(连接, 提供方, 模型标识):
   设 已收录 为 找目录条目(连接, 模型标识)
-  设 上下文窗口 为 取可选(连接, "defaultContextWindow")
+  设 上下文窗口 为 取可选(连接, "defaultContextWindow", 缺省上下文窗口)
   如果 已收录 != 空 且 已收录.包含("contextWindow") == 真:
     设 上下文窗口 为 已收录["contextWindow"]
-  设 默认输出 为 取可选(连接, "maxTokens")
+  设 默认输出 为 取可选(连接, "maxTokens", 缺省最大输出)
   如果 已收录 != 空 且 已收录.包含("maxTokens") == 真:
     设 默认输出 为 已收录["maxTokens"]
   设 默认配置 为 取可选(连接, "defaults")
@@ -139,6 +145,8 @@
   设 基础["defaultMaxTokens"] 为 默认输出
   如果 已收录 != 空 且 已收录.包含("systemPromptUpdate") == 真:
     设 基础["systemPromptUpdate"] 为 已收录["systemPromptUpdate"]
+  如果 已收录 != 空 且 已收录.包含("toolUpdate") == 真:
+    设 基础["toolUpdate"] 为 已收录["toolUpdate"]
   如果 思考禁用 == 真:
     设 基础["reasoning"] 为 ["efforts": 仅关推理努力表(), "defaultEffort": "off"]
   否则:

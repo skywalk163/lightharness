@@ -6,6 +6,16 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0881 模型面：对齐 dsh-v0.3.0-rc.2 的 DeepSeek-V4.1-Flash-1214 能力声明（2026-12-15）
+
+- **口径**：rc.2 对 1214 的支持是服务端 listing 驱动；`models.ts` 在 rc.1→rc.2 零改动（`deepseek-flash` 一直是 `DeepSeek-V4.1-Flash` / `1_048_576` / `toolUpdate: addition-only`），rc.2 客户端侧唯一逻辑改动是提交 `3e2bf4b845`（清单只有变化才打日志）。本卡按这两处对齐，不新增 1214 专用分支。
+- **目录**（`src/客户端.light`）：新增 `官方上下文窗口 = 1048576`（对 `OFFICIAL_CONTEXT_WINDOW`），`deepseek-flash` 名改 `DeepSeek-V4.1-Flash`、窗口用官方值、补 `toolUpdate: "addition-only"`；`deepseek-v4-pro` 维持 `1000000`（`tests/test_T0812` 按 1M 断言，本卡 paths 不含该文件）；`默认上下文窗口 = 1000000` 保留为连接缺省（对 `DEFAULT_CONTEXT_WINDOW`），两个口径注释分清。
+- **连接缺省**（`src/模型信息.light`）：补 `缺省上下文窗口 = 1000000`、`缺省最大输出 = 256000`（对 `DEFAULT_MAX_TOKENS`），`解析模型信息` 兜底。此前连接不带 `maxTokens`，设置-模型「最大输出」一直空白、请求体也不带 `max_tokens`，256k 输出能力等于没用。
+- **toolUpdate 透传**（`src/模型信息.light`）：条目声明了才透传，未声明不写键（对 `model-info.ts:82` 条件展开）。
+- **日志降噪**（`src/模型列表缓存.light`）：`启动` 只在清单与上一份不同（深相等）时 `信息(...)`；首份清单算变化。
+- **连带**：`examples/test_入口默认模型 / test_设置模型页 / test_行为对照_LLM / test_R85_A_模型信息` 同步改旧名与 1000000→1048576，`3d/5c` 由「最大输出全空」改为 256000。
+- **未做**：`projectToolUpdates`（deferred tools 激活）未移植，已在 `docs/宿主面登记清单.md` 补登。
+
 ### T-0880 自定义供应商模型进入会话模型选择器并按供应商路由（2026-12-14）
 
 - **根因**：`GET /api/models` 只聚合内置目录 + jet-hub，没读 providers.json 的自定义 `模型`；选择器打开时也不重拉目录；发送时“换 model 的临时客户端”恒用全局端点/密钥；自定义 provider 不勾「设为当前」时密钥被丢弃。
