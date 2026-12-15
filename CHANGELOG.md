@@ -6,6 +6,14 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0883 回到底部按钮跟随主题：改用组件变量 + 浅深回归（2026-12-15）
+
+- **根因**：`webui/style.css` 的 `.to-bottom` 把颜色写死成暗色（`background: rgba(30, 34, 42, .86)`、hover `rgba(45, 52, 64, .95)`），浅色主题只在 `webui/settings.css` 覆盖调色板变量，按钮没有消费这些变量，所以 `appearance: system` + `prefers-color-scheme: light` 时页面已变浅、按钮仍是深色块；红点也写死 `#f85149`。
+- **收口到变量**（`webui/style.css`）：`:root` 新增 `--to-bottom-bg / --to-bottom-hover-bg / --to-bottom-shadow / --to-bottom-dot`（全站只定义一次），`.to-bottom` 的 background/box-shadow、`:hover` 的 background/color、`.to-bottom-dot` 的 background 全部消费变量，规则块内不再出现暗色字面量。
+- **浅色覆盖**（`webui/settings.css`）：在 `html[data-theme="light"]` 调色板覆盖块内改 `--to-bottom-bg / --to-bottom-hover-bg / --to-bottom-shadow`（白底半透明 + 柔和投影），不新增 `.to-bottom` 硬编码选择器，避免主题分叉。
+- **不动契约**：`webui/settings.js` 的主题判定、`[hidden] { display: none }`、位置/尺寸（right 20px / bottom 16px / 38×38 圆形）、滚动显隐阈值与红点交互均未改动。
+- **判据**：`tests/test_T0883_回到底部主题.py` 4 passed（静态校验 + 三条反跑：改回暗色字面量/删浅色覆盖/红点写死颜色均必须报错）。
+
 ### T-0881 模型面：对齐 dsh-v0.3.0-rc.2 的 DeepSeek-V4.1-Flash-1214 能力声明（2026-12-15）
 
 - **口径**：rc.2 对 1214 的支持是服务端 listing 驱动；`models.ts` 在 rc.1→rc.2 零改动（`deepseek-flash` 一直是 `DeepSeek-V4.1-Flash` / `1_048_576` / `toolUpdate: addition-only`），rc.2 客户端侧唯一逻辑改动是提交 `3e2bf4b845`（清单只有变化才打日志）。本卡按这两处对齐，不新增 1214 专用分支。
