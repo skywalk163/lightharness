@@ -236,6 +236,12 @@
       如果 用法 != 空:
         设 原始输入 为 取桶整数(用法, "prompt_tokens")
         设 输出 为 取桶整数(用法, "completion_tokens")
+        # T-0882：OpenAI 兼容上游常用 input_tokens/output_tokens 别名；主键缺席时回落别名，
+        #   不让「换了个供应商就记 0」再发生一次（缺键仍按 0，绝不猜）。
+        如果 原始输入 == 0:
+          设 原始输入 为 取桶整数(用法, "input_tokens")
+        如果 输出 == 0:
+          设 输出 为 取桶整数(用法, "output_tokens")
         设 缓存读 为 取桶整数(用法, "prompt_cache_hit_tokens")
         如果 用法.包含("prompt_tokens_details") 且 type(用法["prompt_tokens_details"]) == dict:
           设 细节读 为 取桶整数(用法["prompt_tokens_details"], "cached_tokens")
