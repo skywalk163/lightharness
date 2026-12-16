@@ -137,15 +137,19 @@
   #    仅 Linux 实测（0.86）；Windows 无 resource 模块、选 windows-acl，跳过。
   # ============================================================
   如果 平台 == "linux":
-    断言相等(约束1["已实现"], 真, "Linux 上约束后端已实现（landlock 或 rlimits）")
-    断言真(约束1["后端"] == "landlock" 或 约束1["后端"] == "rlimits", "Linux 上选中 landlock 或 rlimits")
+    断言相等(约束1["已实现"], 真, "Linux 上约束后端已实现（bwrap/landlock/rlimits）")
+    断言真(约束1["后端"] == "bwrap" 或 约束1["后端"] == "landlock" 或 约束1["后端"] == "rlimits", "Linux 上选中 bwrap、landlock 或 rlimits")
     断言真(长度(约束1["argv"]) >= 3, "Linux 上约束 argv 非空")
-    # argv 首项为包装解释器（sys.executable），第二项为 -c（包装代码模式）
-    断言包含(转字符串(约束1["argv"][0]), "python", "约束 argv 首项为 python 解释器")
-    断言相等(约束1["argv"][1], "-c", "约束 argv 第二项为 -c")
-    断言相等(约束1["无网络"], 真, "landlock/rlimits 档位声明 无网络=真（对齐 landlock 语义）")
+    断言相等(约束1["无网络"], 真, "Linux 沙箱档位声明 无网络=真")
+    # bwrap 是 full 档，argv 是 bwrap 二进制；landlock/rlimits 是 partial 档，
+    # argv 为包装解释器（sys.executable）+ -c。两条实现判据分开锁。
+    如果 后端名3 == "bwrap":
+      断言包含(转字符串(约束1["argv"][0]), "bwrap", "bwrap 档 argv 首项为 bwrap 二进制")
+    否则:
+      断言包含(转字符串(约束1["argv"][0]), "python", "约束 argv 首项为 python 解释器")
+      断言相等(约束1["argv"][1], "-c", "约束 argv 第二项为 -c")
 
-    # 三态 1：约束命令真执行（包装进程 setrlimit 后 exec 原命令）
+    # 三态 1：约束命令真执行
     设 r1 为 运行(["echo", "rlimits-e2e-ok"], 策略1, 5000)
     断言相等(r1["分类"], "success", "e2e-1 约束命令真执行 success")
     断言包含(r1["执行结果"].标准输出, "rlimits-e2e-ok", "e2e-1 标准输出含命令输出")
@@ -157,10 +161,14 @@
     打印("e2e-2 超时: 触发")
 
     # 三态 3：资源限制（包装代码 RLIMIT_AS=512MB 限制下大内存分配应被拒）
-    #   bytearray(1GB) 超出 AS 硬限 → MemoryError，命令快速非 0 退出（不依赖 CPU 硬限等待）
-    设 r3 为 运行([sys.executable, "-c", "x = bytearray(1073741824)"], 策略1, 15000)
-    断言真(r3["执行结果"].退出码 != 0, "e2e-3 资源限制生效（1GB 分配超 AS 硬限被拒）")
-    打印("e2e-3 资源限制: AS 硬限生效（退出码=" + 转字符串(r3["执行结果"].退出码) + "）")
+    #   仅 landlock/rlimits 的包装实现有该限制；bwrap full 档不设 RLIMIT_AS，
+    #   其 FS 边界由 T-0553 沙箱端到端覆盖。
+    如果 后端名3 == "bwrap":
+      打印("e2e-3 资源限制: bwrap full 档不启用 RLIMIT_AS，跳过（FS 边界由 T-0553 覆盖）")
+    否则:
+      设 r3 为 运行([sys.executable, "-c", "x = bytearray(1073741824)"], 策略1, 15000)
+      断言真(r3["执行结果"].退出码 != 0, "e2e-3 资源限制生效（1GB 分配超 AS 硬限被拒）")
+      打印("e2e-3 资源限制: AS 硬限生效（退出码=" + 转字符串(r3["执行结果"].退出码) + "）")
   否则:
     打印("R86 方案 b e2e 跳过（平台 " + 平台 + " 非 Linux，选 " + 后端名3 + "）")
 

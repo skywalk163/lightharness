@@ -71,6 +71,19 @@ jobs:
           python -m pip --version
           python -m pip show pytest pytest-xdist pytest-timeout
 
+      - name: 安装 pnpm（plugin-panel 可用态依赖）
+        run: |
+          set -e
+          if ! command -v pnpm >/dev/null 2>&1; then
+            if command -v corepack >/dev/null 2>&1; then
+              corepack enable pnpm || sudo corepack enable pnpm || echo "corepack enable pnpm 失败，改用 npm"
+            fi
+          fi
+          if ! command -v pnpm >/dev/null 2>&1; then
+            npm install -g pnpm || sudo npm install -g pnpm
+          fi
+          pnpm --version
+
       # T-0893：探针不再用 `pytest --help | grep '^  -n '` 文本匹配——CPython 3.13+ 的
       # argparse 把短/长选项合并成 `  -n, --numprocesses numprocesses`，旧 grep 会假红。
       # 改为真实能力验证：import 三包 + 仓库外用最小用例实跑 `-n 2 --timeout=5 --dist loadscope`。

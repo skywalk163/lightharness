@@ -6,6 +6,13 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0923 GitHub Actions 2 红：显式安装 pnpm + 沙箱统一接受 Linux bwrap 后端（2026-12-16）
+
+- **现场**：run `49784139089`（`e6ae79e`）GitHub Ubuntu/Python 3.13 全量 `2 failed, 3543 passed, 23 skipped, 1 xfailed`，本地 `T-0916` 全绿。
+- **r110_e2e**：runner 未把 pnpm 放进 PATH，而 plugin-panel 用例按“本机有 pnpm”断言可用。`.github/workflows/ci.yml` 增加显式 pnpm 安装步骤（`corepack enable pnpm`，不可用时 `npm install -g pnpm`，并 `pnpm --version`），保留用例原断言。
+- **沙箱统一**：Linux 探测链 T-0565 起为 `bwrap → landlock → rlimits`；GitHub runner 上 bwrap 可用且被正确选中，旧用例仍只接受 partial 档。`examples/test_沙箱统一.light` 改为接受三后端并按后端分流：bwrap 验二进制 argv、真执行、超时；landlock/rlimits 保留包装解释器 argv 与 RLIMIT_AS 资源限制 e2e。
+- **判据**：本地 `test_沙箱统一.light`、`test_r110_e2e.light`、`test_T0893_ci_workflow.py` 均通过；全量 pytest 与 `scripts/ci_test.py` 见本卡 summary；推送后以 GitHub Actions 第 10 步转绿为准。
+
 ### T-0916 GitHub Ubuntu 全量 4 红：事件循环读写序、套接字大载荷、进程树超时命令与 bwrap /tmp 挂载（2026-12-16）
 
 - **现场**：run #288（`770e21ef`）第 10 步 `4 failed, 3541 passed, 23 skipped, 1 xfailed`；本机逐条复现为 `test_事件循环.light`、`test_套接字.light`、`test_进程树接线.light`、`test_T0553_沙箱端到端.py`。
