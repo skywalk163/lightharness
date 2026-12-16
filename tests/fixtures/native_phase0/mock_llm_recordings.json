@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "description": "录制-回放 LLM mock：按请求匹配回放固定响应（含工具调用）；已脱敏，不含密钥或认证头。",
+  "sanitized": true,
+  "match_fields": [
+    "has_tool_role"
+  ],
+  "recordings": [
+    {
+      "id": "round-1-tool-call",
+      "match": {
+        "has_tool_role": false
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream; charset=utf-8",
+        "model": "fixture-model",
+        "chunks": [
+          {
+            "id": "chatcmpl-replay-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "fixture-model",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant",
+                  "content": "先读取配置文件。"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-replay-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "fixture-model",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "call_replay_1",
+                      "type": "function",
+                      "function": {
+                        "name": "读文件",
+                        "arguments": "{\"路径\": \"pytest.ini\"}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-replay-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "fixture-model",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "round-2-final-text",
+      "match": {
+        "has_tool_role": true
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream; charset=utf-8",
+        "model": "fixture-model",
+        "chunks": [
+          {
+            "id": "chatcmpl-replay-2",
+            "object": "chat.completion.chunk",
+            "created": 1700000001,
+            "model": "fixture-model",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant",
+                  "content": "配置已读取，基线完成。"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-replay-2",
+            "object": "chat.completion.chunk",
+            "created": 1700000001,
+            "model": "fixture-model",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

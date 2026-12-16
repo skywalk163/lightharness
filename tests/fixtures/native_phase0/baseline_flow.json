@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "captured_at": "2026-12-16T22:03:53+08:00",
+  "description": "lightharness src 后端（运行.py + examples/运行Web服务器.light）真实行为冻结：登录 → 建会话 → 发消息 → 工具调用（读文件）→ 会话详情/JSONL。",
+  "backend": "src (light run / 转译后端) + 本地上游桩 127.0.0.1",
+  "fixture_token": "<fixture-token>",
+  "steps": [
+    {
+      "name": "login",
+      "request": {
+        "method": "GET",
+        "path": "/?token=<fixture-token>"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "bytes": 19307,
+        "sha256": "21fe775d8d40aa809addc9ef13920a353952199485ee36be97479ec055e23160",
+        "contains_webui": true
+      }
+    },
+    {
+      "name": "create_session",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions",
+        "body": {
+          "标题": "原生编译 Phase 0c 基线"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "session_baseline_0001",
+          "标题": "原生编译 Phase 0c 基线",
+          "创建时间": "2026-12-16T22:03:53",
+          "最后更新": "2026-12-16T22:03:53",
+          "消息数": 0,
+          "文件": "session_baseline_0001.jsonl"
+        }
+      }
+    },
+    {
+      "name": "chat_stream",
+      "request": {
+        "model": "fixture-model",
+        "stream": true,
+        "session_id": "session_baseline_0001",
+        "messages": [
+          {
+            "role": "user",
+            "content": "读取 pytest.ini 并总结"
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream; charset=utf-8",
+        "sse_frames": [
+          {
+            "id": "1",
+            "data": "{\"种类\": \"会话\", \"session_id\": \"session_baseline_0001\"}"
+          },
+          {
+            "id": "2",
+            "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"先读取配置文件。\"}, \"finish_reason\": null}]}"
+          },
+          {
+            "id": "3",
+            "data": "{\"种类\": \"工具调用\", \"工具名\": \"读文件\", \"参数\": \"{\\\"路径\\\": \\\"pytest.ini\\\"}\", \"轮次\": 1, \"调用id\": \"call_fixture_1\", \"序号\": 15}"
+          },
+          {
+            "id": "4",
+            "data": "{\"种类\": \"工具状态\", \"调用id\": \"call_fixture_1\", \"状态\": \"running\", \"会话\": \"session_baseline_0001\"}"
+          },
+          {
+            "id": "5",
+            "data": "{\"种类\": \"工具结果\", \"工具名\": \"读文件\", \"结果\": \"{\\\"内容\\\": \\\"1: [pytest]\\\\n2: # lightharness 全量回归门禁配置\\\\n3: # 解决：workbuddy/小浣熊全量跑不完——真实服务器类example hang住无超时 + 串行403个example太慢\\\\n4: # 措施：\\\\n5: …[截断]\\\", \\\"行数\\\": 23, \\\"截断\\\": true}\", \"错误\": \"\", \"是否错误\": false, \"调用id\": \"call_fixture_1\", \"序号\": 0, \"会话\": \"session_baseline_0001\"}"
+          },
+          {
+            "id": "6",
+            "data": "{\"种类\": \"统计\", \"实时\": true, \"轮次数\": 1, \"步数\": 1, \"累计步数\": 1, \"累计输入\": 12, \"累计输出\": 8, \"累计缓存读\": 0, \"累计缓存写\": 0, \"累计推理\": 0, \"累计总\": 20, \"本轮输入\": 12, \"本轮输出\": 8, \"本轮缓存读\": 0, \"本轮缓存写\": 0, \"本轮推理\": 0, \"缓存命中率\": 0.0, \"累计缓存命中率\": 0.0, \"输出速度\": null, \"速率\": 0, \"模型用时秒\": 0.26454591751098633, \"工具用时秒\": 0.006055355072021484, \"首token秒\": 0.2565619945526123, \"花费\": 0.0, \"上下文使用率\": 0.03662109375, \"上下文占用\": 12, \"上下文窗口\": 32768, \"窗口来源\": \"环境默认\", \"占用口径\": \"prompt_tokens\", \"用量口径\": \"真实\"}"
+          },
+          {
+            "id": "7",
+            "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"配置已读取，基线完成。\"}, \"finish_reason\": null}]}"
+          },
+          {
+            "id": "8",
+            "data": "{\"种类\": \"统计\", \"本轮输入\": 42, \"本轮输出\": 14, \"累计总\": 56, \"花费\": 7e-05, \"上下文使用率\": 0.091552734375, \"本轮缓存读\": 0, \"本轮缓存写\": 0, \"本轮推理\": 0, \"累计输入\": 42, \"累计输出\": 14, \"累计缓存读\": 0, \"累计缓存写\": 0, \"缓存命中率\": 0.0, \"步数\": 2, \"上下文窗口\": 32768, \"窗口来源\": \"环境默认\", \"上下文占用\": 30, \"占用口径\": \"prompt_tokens\", \"用量口径\": \"真实\", \"开始时刻\": 1797429834.2745502, \"完成时刻\": 1797429835.1330154, \"耗时秒\": 0.8584651947021484, \"速率\": 0, \"结束原因\": \"completed\", \"轮次数\": 1, \"模型用时秒\": 0.35391736030578613, \"工具用时秒\": 0.006055355072021484, \"首token秒\": 0.17099785804748535, \"累计步数\": 2, \"输出速度\": null, \"累计缓存命中率\": 0.0, \"累计推理\": 0, \"系统提示词token\": 7, \"工具定义token\": 23, \"对话消息token\": 0, \"步数上限\": 96, \"步数上限来源\": \"缺省\", \"模式\": \"standard+default\", \"方法\": \"default\"}"
+          },
+          {
+            "id": "9",
+            "data": "{\"种类\": \"会话\", \"session_id\": \"session_baseline_0001\"}"
+          },
+          {
+            "id": "10",
+            "data": "[DONE]"
+          }
+        ],
+        "raw_bytes": 4713
+      }
+    },
+    {
+      "name": "session_detail",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions/session_20261216_220353_b0fac1"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "session_baseline_0001",
+          "模型": "fixture-model",
+          "工作目录": "",
+          "模式": "",
+          "权限预设": "",
+          "沙箱模式": "",
+          "计划": {
+            "active": false,
+            "pending": false,
+            "text": "",
+            "title": ""
+          },
+          "消息": [
+            {
+              "角色": "user",
+              "内容": "读取 pytest.ini 并总结",
+              "id": "u-baseline-0001",
+              "状态": "sent",
+              "时间": "2026-12-16T00:00:00"
+            },
+            {
+              "角色": "assistant",
+              "内容": "配置已读取，基线完成。",
+              "状态": "completed",
+              "时间": "2026-12-16T00:00:00"
+            }
+          ],
+          "统计": {
+            "轮次数": 1,
+            "步数": 2,
+            "累计输入": 42,
+            "累计输出": 14,
+            "累计总": 56,
+            "结束原因": "completed",
+            "模式": "standard+default"
+          }
+        }
+      }
+    }
+  ],
+  "session_jsonl_snapshot": [
+    {
+      "角色": "user",
+      "内容": "读取 pytest.ini 并总结",
+      "状态": "sent"
+    },
+    {
+      "角色": "assistant",
+      "内容": "配置已读取，基线完成。",
+      "状态": "completed"
+    }
+  ],
+  "expected_invariants": {
+    "login_status": 200,
+    "login_contains_webui": true,
+    "create_session_status": 200,
+    "chat_stream_status": 200,
+    "chat_stream_content_type_prefix": "text/event-stream",
+    "sse_frame_count": 10,
+    "sse_kinds": [
+      "会话",
+      "assistant_delta",
+      "工具调用",
+      "工具状态",
+      "工具结果",
+      "统计",
+      "assistant_delta",
+      "统计",
+      "会话",
+      "[DONE]"
+    ],
+    "tool_name": "读文件",
+    "tool_args_path": "pytest.ini",
+    "session_message_roles": [
+      "user",
+      "assistant"
+    ],
+    "final_assistant_text": "配置已读取，基线完成。",
+    "done_frame_present": true
+  }
+}
