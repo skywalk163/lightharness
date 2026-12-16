@@ -454,6 +454,14 @@ lightharness 的部分测试用例依赖光明编译器的 O0（优化级别 0�
 - **CI 默认执行**：gitea CI（192.168.1.5）已预装 LLVM 工具链，O0 测试在 CI 上全量执行。
 - **如需本地安装**：推荐 `zig`（单文件、自带 libc 头文件、无系统级安装依赖），或 `clang`/`LLVM`。
 
+## 独立 EXE 发布现状
+
+- **当前可用**：源码运行 `python 运行.py examples/运行Web服务器.light`（需 Python 3.10+ 与平铺的 `light`/`lightplugin` 仓）。
+- **原生独立 EXE**：四平台构建矩阵与发布布局见 [docs/native_phase3_distribution.md](docs/native_phase3_distribution.md) 与 [docs/native_release_notes.md](docs/native_release_notes.md)；当前受 Gate 0（`YieldStmt` 等）阻断、尚未产出签名安装包，详见 [docs/独立EXE发布现状.md](docs/独立EXE发布现状.md)。
+- **平台与降级口径**：Windows 使用 Schannel；POSIX 按 D2a（入站明文 HTTP + 反代终止 TLS）/ D2b（出站经本机网关转 HTTP）；不引 mbedTLS/OpenSSL/asyncio；D1 路线 B 可回退 Nuitka 混合产物。
+- **安全默认（D3）**：默认拒绝写文件/命令工具，仅 `--unsafe-allow-tools` 放行，审计字段为时间/工具/降级原因/是否人工确认；运行时边界与能力清单见 [docs/native_runtime_boundaries.md](docs/native_runtime_boundaries.md)。
+- **诚实声明**：批 A（11/30）、批 B/C 阻断解除前不声称已有可用的签名独立 EXE；发布前检查见 [docs/native_release_checklist.md](docs/native_release_checklist.md)。
+
 ## 许可证与社区
 
 - **许可证**：[LICENSE](LICENSE)（MIT）
