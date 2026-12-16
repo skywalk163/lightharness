@@ -1,0 +1,39 @@
+# Gate 0 专用最小 ssl 桩（native_stubs/gate0/ssl.light）
+# 独立命名空间：只放在 native_stubs/gate0/ 子目录，不污染批 0 / src 腿。
+# 覆盖范围（诚实声明）：仅让 选择器.light / 流式.light 的导入与类型判断可编；
+# 只服务回环明文（不使用 TLS 的调用方）。任何真实 TLS 动作（create_default_context
+# 之后的握手/证书加载）都显式抛错，绝不伪装成 TLS 成功。
+# 零 Python 导入。
+
+类 SSLWantReadError 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+类 SSLWantWriteError 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+类 TLS不支持错误 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+段落 CERT_NONE():
+  返回 0
+
+段落 CERT_REQUIRED():
+  返回 2
+
+类 SSL上下文:
+  属性 check_hostname 等于 真
+  属性 verify_mode 等于 2
+
+  段落 load_verify_locations(路径们):
+    抛出 新建 TLS不支持错误("Gate0 ssl 最小桩仅覆盖回环明文，不支持加载证书")
+
+  段落 wrap_socket(套接字, server_hostname = ""):
+    抛出 新建 TLS不支持错误("Gate0 ssl 最小桩仅覆盖回环明文，不做 TLS 握手")
+
+段落 create_default_context(证书列表 = 空):
+  返回 新建 SSL上下文()
+
+导出 SSLWantReadError, SSLWantWriteError, TLS不支持错误, CERT_NONE, CERT_REQUIRED, create_default_context, SSL上下文

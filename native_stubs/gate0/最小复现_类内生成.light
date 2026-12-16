@@ -1,0 +1,18 @@
+# Gate 0 止损最小复现：类内生成方法（stdlib/流式.light 的核心阻塞点）
+# 复现命令（显式搜索路径）：
+#   compile_light_typed(native_stubs/gate0/最小复现_类内生成.light, out,
+#       search_paths=[lightharness/stdlib, light-merge/stdlib])
+# 当前原生后端 _gen_typed_method 不检查 生成 语句，类方法内的 生成 落到
+# YieldStmt，报：生成 只能用在段落体内，该段落会被编译为生成器；此处没有消费者。
+类 读体示例:
+  段落 read_body():
+    生成 b"a"
+    生成 b"b"
+
+段落 主():
+  设 示例 为 新建 读体示例()
+  设 数 为 0
+  遍历 块 之 示例.read_body():
+    设 数 为 数 + 长(块)
+  打印("BYTES=" + 转字符串(数))
+  返回 0
