@@ -1,0 +1,45 @@
+# 原生发布检查清单与配置兼容（T-0939）
+
+## 1. 产物与签名
+
+- [ ] 四平台产物齐备：`windows-x64`、`linux-x64`、`darwin-arm64`、`darwin-x64`（见 `docs/native_phase3_distribution.md`）；
+- [ ] Windows：PE 签名（代码签名证书，SHA-256 + 时间戳）；未签名时发布说明必须显式标注“未签名”；
+- [ ] macOS：`codesign` 签名 + `notarytool` 公证 + `stapler` 装订；无签名/公证身份时不得伪报已签名；
+- [ ] Linux：提供 SHA-256 校验和，按需提供 GPG 分离签名；
+- [ ] 每个平台产物附带 SHA-256 摘要并写入发布清单 `native-release-manifest.json`；
+- [ ] 构建机 ABI 基线：Windows x64 / Linux glibc≥2.28（x64）/ macOS arm64+x64（最低系统版本随构建机登记）；
+  交叉编译不具备条件时在对应平台原生构建机出包；
+- [ ] 产物目录包含 `webui/`、`profiles/`、`agents/`、门面规范文档与 `.env.example`，且不含 `.env`；
+- [ ] `sessions/`、`data/` 首次启动自建（或 `--prepare-layout` 预建）。
+
+## 2. 配置版本迁移
+
+- 配置文件带 `version` 字段；读取旧版本时按迁移函数升级到当前版本，迁移前备份原文件（`.bak`）；
+- 未知/未来版本必须拒绝启动并给出明确错误，不静默忽略；
+- `.env` 相对可执行文件所在目录读取，不读取当前工作目录的意外副本；
+- 配置迁移只做结构升级，不把 key 写入配置文件或迁移日志。
+
+## 3. 密钥与日志脱敏
+
+- API key **只能来自环境变量**：`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`LIGHTHARNESS_API_KEY`；
+  禁止写进源码、产物、`.env` 样例、日志、发布说明；
+- 日志与错误输出必须经过脱敏：`sk-*`、`sk-ant-*`、`ghp_*`、`Bearer *`、`x-api-key`、
+  `*_API_KEY=*` 一律替换为 `[REDACTED]`；
+- 仓库提供 `scripts/ci/check_log_redaction.py`，CI 与发布前必须运行：
+  - `python scripts/ci/check_log_redaction.py --self-test`
+  - `python scripts/ci/check_log_redaction.py --file <日志文件>`（发现泄露退出 1）；
+- 发布说明与截图不得包含真实 key、token、完整请求头。
+
+## 4. 发布前检查步骤
+
+1. 运行 `python scripts/build_native_release.py --check --json`，确认 `ok=true`；
+2. 运行 `python scripts/ci/check_log_redaction.py --self-test` 通过；
+3. 对候选日志/诊断文件执行脱敏检查，零命中方可发布；
+4. 运行批 D 边界验证与发布兼容门禁：
+   - `tests/unit/test_native_batchD_boundaries.py`
+   - `tests/unit/test_native_release_compat.py`
+5. 在发布说明中如实登记未验证项（例如当前无 API key 时的真实 LLM API 验收、未签名平台）。
+
+## 5. 当前状态
+
+本清单为流程与门禁文档；真实签名/公证需各平台证书与构建机执行，当前环境不伪报已签名。
