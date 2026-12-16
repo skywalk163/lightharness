@@ -48,7 +48,9 @@
 设 bwrap模式词汇 为 ["read-only", "workspace-write"]
 
 # 系统目录只读绑定清单（--ro-bind 源=目标，构造最小可用系统视图）
-设 系统只读绑定 为 ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt"]
+# /tmp 也在只读视图里：workspace-write 下工作区外路径必须“可见但不可写”，
+# 否则测试只能以“目录不存在”冒充拦截，分不清沙箱拒绝与路径缺失。
+设 系统只读绑定 为 ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt", "/tmp"]
 
 # 解析 bwrap 二进制路径（对齐 freebsdJailRunBin 解析序）：
 #   测试钩子 → 环境变量 DSH_BWRAP_BIN → 默认 /usr/bin/bwrap。
@@ -203,17 +205,23 @@
   # 网络隔离：--unshare-net（user namespace 下无特权断网，对齐沙箱无网络承诺）
   argv.追加("--unshare-net")
   如果 模式 == "read-only":
-    # workspace 只读绑定 + tmpfs 为唯一可写
+    # 顺序关键：先挂 tmpfs /tmp，再绑定工作区。测试/调用方的工作区常在
+    # /tmp 下；若先 --ro-bind 工作区再 --tmpfs /tmp，tmpfs 会把工作区只读
+    # 绑定遮住，而继承的 cwd 仍指向宿主可写挂载 → read-only 可被绕过。
+    argv.追加("--tmpfs")
+    argv.追加("/tmp")
     argv.追加("--ro-bind")
     argv.追加(根)
     argv.追加(根)
-    argv.追加("--tmpfs")
-    argv.追加("/tmp")
   否则:
-    # workspace-write：workspace 读写绑定
+    # workspace-write：workspace 读写绑定（/tmp 已在上方按只读系统视图绑定）
     argv.追加("--bind")
     argv.追加(根)
     argv.追加(根)
+  # 显式把 cwd 切到工作区：不依赖父进程继承的 cwd，避免挂载视图变化后
+  # cwd 仍指向宿主挂载；相对路径写入必须落在本次绑定的工作区上。
+  argv.追加("--chdir")
+  argv.追加(根)
   argv.追加("--")
   遍历 段 之 命令数组:
     argv.追加(段)

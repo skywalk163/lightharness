@@ -265,7 +265,7 @@ def test_example_exit_code(name, fpath):
         #   · 本轮绿 → pytest.skip()：显式标记「台账条目变绿，请复核销账」，
         #     同样可辨；不静默吞掉状态变化。
         # 记录实际失败情况，供 test_env_red_baseline_report 汇总报告。
-        # 仅 FreeBSD 启用：Linux/Windows 上这 3 条本就绿（走下方 else 硬判绿）。
+        # 仅 FreeBSD 启用：Linux/Windows 上台账条目本就绿（走下方 else 硬判绿）。
         eid = _ENV_RED_LEDGER_MAP.get(name, '?')
         if rc != 0:
             _ALL_FAILED.add(name)
@@ -296,10 +296,10 @@ def test_env_red_baseline_report():
 
     判据：回归红（失败但不属于环境红台账）必须 = 0。台账内条目即使失败也容忍
     （在 test_example_exit_code 中已显式 xfail，junitxml 可辨）。
-    Windows/Linux 上不启用台账（3 条本就绿），跳过本用例。
+    Windows/Linux 上不启用台账（台账条目本就绿），跳过本用例。
     """
     if not sys.platform.startswith('freebsd'):
-        pytest.skip('环境红台账仅 FreeBSD runner 适用（Windows/Linux 上 3 条本就绿）')
+        pytest.skip('环境红台账仅 FreeBSD runner 适用（Windows/Linux 上台账条目本就绿）')
     # 回归红 = 本轮失败集合 − 环境红台账 − flaky 登记豁免（R87-E，平台匹配）
     flaky_exempt = {n for n in _ALL_FAILED if _flaky_platform_hit(n)}
     new_reds = _ALL_FAILED - ENV_RED_LEDGER - flaky_exempt

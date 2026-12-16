@@ -38,6 +38,7 @@
 
 从 选择器 导入 新建选择器, 关闭选择器, 解析fd
 从 套接字 导入 新建套接字对
+从 内置核心字典 导入 字典键列表
 
 # 唤醒通道每次写入的哨兵字节；收到后清空通道并搬空 待执行队列
 设 唤醒字节 为 b"w"
@@ -203,26 +204,34 @@
       捕获 异常 e:
         # 极小窗口内 fd 被回调里注销导致的竞态：记一笔，下轮再来
         己.记录错误("select", e)
+    # selector 可能把同一 fd 的读/写拆成两个事件（Linux epoll 实测会返回
+    # [(fd, EVENT_WRITE), (fd, EVENT_READ)]）。先按 fd 聚合掩码，保证同一轮内
+    # 无论底层事件顺序如何，都固定「先读后写」；fd 顺序仍按首次出现顺序。
+    设 掩码表 为 {}
     遍历 项 之 事件们:
-      设 fd 为 项[0].data
-      设 掩码 为 项[1]
+      设 事件fd 为 项[0].data
+      设 事件掩码 为 项[1]
+      如果 事件fd 在 掩码表:
+        设 旧掩码 为 掩码表[事件fd]
+        如果 旧掩码 == 事件掩码:
+          掩码表[事件fd] 为 旧掩码
+        否则:
+          # 有效掩码只有 1/2/3；读、写两个不同事件合并成 3
+          掩码表[事件fd] 为 selectors.EVENT_READ + selectors.EVENT_WRITE
+      否则:
+        掩码表[事件fd] 为 事件掩码
+    遍历 fd 之 字典键列表(掩码表):
+      设 掩码 为 掩码表[fd]
       如果 fd == 己.唤醒fd:
         己.清空唤醒()
         派发数 为 派发数 + 己.搬运待执行()
         继续
-      如果 掩码 == selectors.EVENT_READ:
+      如果 掩码 == selectors.EVENT_READ 或 掩码 == selectors.EVENT_READ + selectors.EVENT_WRITE:
         如果 fd 在 己.读回调:
           己.运行回调(己.读回调[fd], fd)
           设 派发数 为 派发数 + 1
-      否则 如果 掩码 == selectors.EVENT_WRITE:
-        如果 fd 在 己.写回调:
-          己.运行回调(己.写回调[fd], fd)
-          设 派发数 为 派发数 + 1
-      否则 如果 掩码 == selectors.EVENT_READ + selectors.EVENT_WRITE:
-        # 读写同时就绪：先读后写（读侧常会 关闭 连接，写侧派发前再核对）
-        如果 fd 在 己.读回调:
-          己.运行回调(己.读回调[fd], fd)
-          设 派发数 为 派发数 + 1
+      如果 掩码 == selectors.EVENT_WRITE 或 掩码 == selectors.EVENT_READ + selectors.EVENT_WRITE:
+        # 读侧常会 关闭 连接，写侧派发前再核对一次回调是否还在
         如果 fd 在 己.写回调:
           己.运行回调(己.写回调[fd], fd)
           设 派发数 为 派发数 + 1

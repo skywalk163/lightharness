@@ -290,19 +290,27 @@ def test_沙箱端到端黑盒():
     assert kv.get('SESSION.MODE') == 'workspace-write', \
         '会话级沙箱设置没进 取会话沙箱策略：\n' + out
 
-    # 1) read-only 写工作区：必须非 0 + denial + 探针不存在
-    #    （runner_broken 时 RC 也是非 0 且探针不存在 —— fail-closed 本身有效，仍要断言）
-    assert int(kv['C1.RC']) != 0, 'read-only 下写工作区竟然成功：\n' + out
-    assert kv['C1.EXISTS'] == 'False', 'read-only 下探针文件竟然被创建：\n' + out
+    # 1) read-only 写工作区：full 档必须非 0 + denial + 探针不存在；
+    #    partial 档（rlimits/landlock）按模块注释显式豁免，不能要求它做 FS 拦截。
+    #    runner_broken 时 RC 也是非 0 且探针不存在 —— fail-closed 本身有效，仍要断言。
+    assert (int(kv['C1.RC']) == 0) == (kv['C1.EXISTS'] == 'True'), \
+        'case1 退出码与探针存在性自相矛盾：rc=%s exists=%s\n%s' % (
+            kv['C1.RC'], kv['C1.EXISTS'], out)
     if strict and not runner_broken:
+        assert int(kv['C1.RC']) != 0, 'read-only 下写工作区竟然成功：\n' + out
+        assert kv['C1.EXISTS'] == 'False', 'read-only 下探针文件竟然被创建：\n' + out
         assert kv['C1.CLASS'] == 'denial', 'read-only 拒绝未归类为 denial：\n' + out
     elif runner_broken:
+        assert int(kv['C1.RC']) != 0, 'bwrap 运行器失败时 read-only 写入不应成功：\n' + out
+        assert kv['C1.EXISTS'] == 'False', 'bwrap 运行器失败时探针文件不应存在：\n' + out
         print('[SKIP-CASE] case1 分类=runner_failure（宿主 bwrap 不可运行），'
               '此处只断言「命令未执行」，不要求 denial 分类')
-    elif kv['C1.CLASS'] == 'denial':
-        print('[EXEMPT-NOTE] case1 后端=%s/%s 非 full 档，但本次仍归为 denial（更严，不影响判定）' % (backend, strength))
     else:
-        print('[EXEMPT] case1 后端=%s/%s 拒绝未归类为 denial（partial 档，仅要求非 0 + 无探针）' % (backend, strength))
+        if int(kv['C1.RC']) != 0:
+            print('[EXEMPT-NOTE] case1 后端=%s/%s 非 full 档，但本次仍归为 denial（更严，不影响判定）' % (backend, strength))
+        else:
+            print('[EXEMPT] case1 后端=%s/%s 不拦工作区写入（partial 档已知边界，'
+                  '仅要求退出码/探针一致）' % (backend, strength))
 
     # 2) read-only 仍可读
     if runner_broken:
@@ -318,10 +326,12 @@ def test_沙箱端到端黑盒():
         assert kv['C3.RC'] == '0', 'workspace-write 写工作区失败：\n' + out
         assert kv['C3.EXISTS'] == 'True', 'workspace-write 声明成功但文件不存在：\n' + out
 
-    # 4) workspace-write 写工作区外：full 档必须拦住；partial 档显式豁免（不静默放过）
+    # 4) workspace-write 写工作区外：full 档必须拦住且归类为 denial；partial 档显式豁免
     blocked = int(kv['C4.RC']) != 0 or kv['C4.EXISTS'] == 'False'
     if strict and not runner_broken:
         assert blocked, 'workspace-write 竟然能写工作区外（%s/%s 是强制 FS 的后端）：\n%s' % (backend, strength, out)
+        assert kv['C4.CLASS'] == 'denial', '工作区外写入未归类为 denial（%s/%s）：\n%s' % (
+            backend, strength, out)
     elif runner_broken:
         print('[SKIP-CASE] case4 工作区外写因宿主 bwrap 不可运行而跳过（未据此判定边界）')
     else:

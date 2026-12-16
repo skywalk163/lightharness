@@ -6,6 +6,15 @@
 
 ## [未发布] — 2026-11-23
 
+### T-0916 GitHub Ubuntu 全量 4 红：事件循环读写序、套接字大载荷、进程树超时命令与 bwrap /tmp 挂载（2026-12-16）
+
+- **现场**：run #288（`770e21ef`）第 10 步 `4 failed, 3541 passed, 23 skipped, 1 xfailed`；本机逐条复现为 `test_事件循环.light`、`test_套接字.light`、`test_进程树接线.light`、`test_T0553_沙箱端到端.py`。
+- **事件循环**：Linux epoll 会把同一 fd 的读写拆成两个事件（实测 `[(fd, WRITE), (fd, READ)]`），旧实现只在单掩码 `READ+WRITE` 时保证先读后写。`stdlib/事件循环.light` 改为先按 fd 聚合掩码、再固定读→写派发；`examples/test_事件循环.light` 补回归锚点。
+- **套接字**：`examples/test_套接字.light` 的 200KB `发送全部` 改为发送线程与主线程接收并发，保留多轮 send + 完整载荷判据，消除接收端未读导致的 2s 自锁超时。
+- **进程树**：`examples/test_进程树接线.light` 的 `ping -n 30` 改为跨平台 `python -c "import time; time.sleep(30)"`，沙箱秒数上限走挂钟超时；`tests/ci_environment_reds.txt` 销掉 E-06。
+- **沙箱 T-0553**：`src/沙箱_bwrap.light` 把 `/tmp` 纳入只读系统视图；read-only 先 `--tmpfs /tmp` 再绑定工作区，并显式 `--chdir`，避免工作区在 `/tmp` 下被 tmpfs 遮住、cwd 仍指向宿主可写挂载。`tests/test_T0553_沙箱端到端.py` 对 partial 后端按文档显式豁免 C1，full 档同时要求 C4 归类为 denial。
+- **判据**：聚焦 `T0553 + T0547` 18 passed，三个 example 均 rc=0；全量 `python -m pytest tests` 与 `python scripts/ci_test.py` 见本卡 summary。未新增 skip/xfail，未改 `pytest.ini`。
+
 ### T-0903 main 全量 64 failed / 1 error 收口：认证收紧连带、纪律段计数、编译器 token 表基数与示例锚点（2026-12-15）
 
 - **现场**：run #287（`b2b9fa6`）第 10 步实跑 22m36s 后 exit 1；本机 `python3 -m pytest tests/ -q` 复现 `64 failed, 3466 passed, 20 skipped, 4 xfailed, 1 error`。按根因分 A–G 组收口，全部改动均有对应判据或反跑。
