@@ -1,0 +1,82 @@
+# 降级能力.light —— D3 等价能力接口（/health 语义）纯光明实现
+#
+# 原生降级腿启动时由最小驱动调用 启动能力清单() 打印能力清单，
+# 运行期可通过 健康响应() / 健康响应JSON() 查询当前能力与降级状态。
+# 环境变量：
+#   HARNESS_NATIVE_DEGRADED=1  → 处于原生降级模式
+#   HARNESS_UNSAFE_ALLOW_TOOLS=1 或命令行 --unsafe-allow-tools → 显式允许危险工具
+# 注：本模块零 Python 导入，不做网络监听；需要 HTTP 形态时由宿主把
+#     健康响应() 的 JSON 挂到 GET /health（或等价能力探针）。
+
+设 降级桩清单 为 ["沙箱统一", "沙箱探测", "沙箱_bwrap", "沙箱_freebsd",
+                  "沙箱_seatbelt", "沙箱_windows", "进程树"]
+
+段落 是降级模式():
+  如果 环境变量("HARNESS_NATIVE_DEGRADED", "") == "1":
+    返回 真
+  如果 环境变量("HARNESS_DEGRADED_MODE", "") == "1":
+    返回 真
+  返回 假
+
+段落 是不安全放行():
+  如果 环境变量("HARNESS_UNSAFE_ALLOW_TOOLS", "") == "1":
+    返回 真
+  遍历 项 之 参数列表():
+    如果 转字符串(项) == "--unsafe-allow-tools":
+      返回 真
+  返回 假
+
+段落 能力清单():
+  返回 ["sandbox: degraded_stub（无原生沙箱执行能力）",
+          "tools.bash: 默认拒绝；需 --unsafe-allow-tools",
+          "tools.write_file/edit_file: 默认拒绝；需 --unsafe-allow-tools",
+          "tools.read_only: 放行",
+          "audit: degraded_audit.jsonl（时间/工具/降级原因/是否人工确认）",
+          "health: 等价能力接口 健康响应()"]
+
+段落 启动能力清单():
+  设 结果 为 []
+  结果.追加("=== lightharness 原生降级模式启动能力清单 ===")
+  遍历 项 之 能力清单():
+    结果.追加("- " + 项)
+  如果 是降级模式() == 真:
+    结果.追加("当前状态: degraded（HARNESS_NATIVE_DEGRADED=1）")
+  否则:
+    结果.追加("当前状态: normal（未启用原生降级降级桩）")
+  如果 是不安全放行() == 真:
+    结果.追加("危险工具逃生口: 开（--unsafe-allow-tools）")
+  否则:
+    结果.追加("危险工具逃生口: 关（默认拒绝写与命令）")
+  返回 结果
+
+段落 启动能力清单文本():
+  设 行们 为 启动能力清单()
+  设 拼 为 ""
+  遍历 行 之 行们:
+    设 拼 为 拼 + 行 + "\n"
+  返回 拼
+
+段落 健康响应():
+  设 降级 为 是降级模式()
+  设 允许 为 是不安全放行()
+  返回 ["status": "ok",
+          "service": "lightharness-native-degraded",
+          "degraded": 降级,
+          "mode": "native-degraded-stub",
+          "capabilities": 能力清单(),
+          "stubs": 降级桩清单,
+          "sandbox": ["available": 假, "backend": "native-stub", "strength": "none"],
+          "unsafe_allow_tools": 允许,
+          "policies": ["read_only": "allow",
+                       "write_and_command": "deny_unless_unsafe_allow_tools",
+                       "audit_fields": ["时间", "工具", "降级原因", "是否人工确认"]],
+          "degradation_reason": "native_stubs: 原生编译降级模式（沙箱统一/探测/进程树等 7 模块为纯光明降级桩）"]
+
+段落 健康响应JSON():
+  返回 序列化JSON(健康响应())
+
+段落 能力摘要():
+  设 状态 为 "normal"
+  如果 是降级模式() == 真:
+    设 状态 为 "degraded"
+  返回 "health status=ok mode=" + 状态 + " stubs=7 sandbox=unavailable"
