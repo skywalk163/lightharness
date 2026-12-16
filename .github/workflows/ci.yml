@@ -108,6 +108,19 @@ jobs:
           LIGHTPLUGIN: ${{ github.workspace }}/../lightplugin
         run: python scripts/ci_test.py
 
+      - name: 日志脱敏自检（T-0939/T-0940）
+        run: python scripts/ci/check_log_redaction.py --self-test
+
+      - name: 原生双轨门禁与原生冒烟（T-0940/T-0941）
+        env:
+          LIGHT_MERGE: ${{ github.workspace }}/../light
+        run: |
+          python -m pytest -q -o addopts="" \
+            tests/unit/test_native_dual_track_gate.py \
+            tests/unit/test_native_native_smoke.py \
+            tests/unit/test_native_crash_diagnostics.py \
+            tests/unit/test_native_security_gate.py
+
       - name: 上传失败日志
         if: failure()
         uses: actions/upload-artifact@v4
