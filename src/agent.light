@@ -15,7 +15,7 @@
 #   环境变量：HARNESS_COMPACTION_THRESHOLD（默认 8000 token）、
 #   HARNESS_COMPACTION_KEEP_ROUNDS（默认 6）、HARNESS_MODEL_CONTEXT_WINDOW（默认 32768）。
 
-导入 time
+从 time 导入 time
 从 JSON 导入 序列化JSON
 从 压缩E5 导入 修剪工具结果, 滑动窗口压缩, 压缩配置
 从 权限 导入 权限管理器, 分类放行, 分类审批, 分类拒绝
@@ -268,9 +268,9 @@
         消息.追加(["角色": "tool", "工具调用id": 调用id, "内容": "工具被拒绝: " + 理由])
         继续
       # ---- 执行工具 ----
-      设 起始 为 time.time()
+      设 起始 为 time()
       设 执行结果 为 注册表.执行(工具名, 参数json)
-      设 耗时 为 time.time() - 起始
+      设 耗时 为 time() - 起始
       # 提取内容文本（dict → JSON，其它 → 字符串）
       设 内容 为 执行结果["content"]
       如果 type(内容) == dict:
