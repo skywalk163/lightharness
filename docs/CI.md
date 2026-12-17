@@ -203,3 +203,23 @@ examples/，门禁对它**零感知**，修复被回退/破坏时全量门不会
 - 0.86（Ubuntu 24.04 / Python 3.12.3）上 light-merge 与 lightharness 全量 pytest 均可跑通，venv 装 `pytest + pytest-xdist + pytest-timeout + psutil + antlr4-python3-runtime`。
 - 与 Windows / FreeBSD 的差异主要在**平台语义**（如 socket 系列），纯编译/解释链路一致；具体对照表见 `docs/多平台差异清单.md` 的 R85 Linux 段。
 - **沙箱**：0.86 未预装 `bwrap`/landlock 用户态工具且 ai 无 sudo，真后端不可用 → 按 fail-closed 记录（见交付报告批2）。
+
+
+## 纯光明别名 `_light_<名>` 双布局门禁（`_light_re` 防回归）
+
+背景：src 腿把 `从 re 导入 X` 编译为 `from _light_re import X`（`_PYTHON_LEG_PURE_LIGHT_ALIAS`）；
+宿主自包含 `lightharness/stdlib` 不含编译器侧 `re.light`，需由 `stdlib/_light_import_hook.py` 的
+`_alias_fallback_dirs()` 按 `$LIGHT_MERGE` / 已加载编译器模块 `__file__` / `_THIS_DIR` 窄兜底，
+且不得把编译器 stdlib 并入 `search_paths` 影响宿主优先序。支持布局：`fetch-deps` 平铺（同级 `light`）、
+开发机同级 `light-merge`、自定义 `LIGHT_MERGE` 路径。
+
+CI/本地固定门禁：
+
+```bash
+pytest -q tests/unit/test_light_re_alias_fallback.py
+# 期望：9 passed（覆盖 light / light-merge / 自定义目录名、模块路径反推、窄兜底不劫持普通模块、
+# 宿主优先、同名 .py 非纯光明不接管、真实运行.py 片段 `从 re 导入` 与宿主纯光明 stdlib 回归）
+```
+
+新增/改写任何 `.light` 使用 `从 re 导入` 时，必须保证上述门禁为绿；不要在业务子卡里私自复制
+`re.light` 到 `lightharness/stdlib` 或修改 `light-merge`。
