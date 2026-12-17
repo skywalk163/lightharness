@@ -9,6 +9,11 @@
 
 **结论：No-Go（止损根因已定位，未通过 Gate 0）。**
 
+> **最新复跑更新（2026-12-17，修复后）**：结论升级为 **Go**。7 对象全部原生编译
+> OK，`最小驱动.light` 真跑通过：`ECHO_COUNT=4`、
+> `ECHO_FIRST=[200, "echo:GET:/echo:0"]`、`SSE_STATUS=200`、`SSE_FRAMES=3`。
+> 详见 **§11「修复后复跑（Go）」**。
+
 > **复跑更新（2026-12-17，T-0972）**：结论仍为 **No-Go**。使用 light 提交
 > `dbe738718e0ff574c5a1cad9ac6a6df5325902cd`（T-0971；`task/T-0971` 分支，
 > light `main` 仍为 `b237f6cb` 尚未合入）复跑后，T-0958 的 elif 生成点预扫阻塞
@@ -464,3 +469,42 @@ rc=0
   因结论为 No-Go，未修改 `docs/独立EXE发布现状.md`。
 - verify：`python -m pytest -q tests/unit/test_native_gate0_vertical.py`
   → `9 passed in 77.90s`（LIGHT_MERGE 指向 `dbe738718`）。
+
+## 11. 修复后复跑（Go）
+
+日期：2026-12-17。基线：light `task/T-0971`（`dbe738718e`）之上的修复工作树 +
+lightharness `main`（`decd8df600`）之上的修复工作树。
+
+### 11.1 根因与修复
+
+1. **同名局部变量遮蔽类名**：`HTTP服务端.light` 的 `处理连接` 写
+   `设 流发送器 为 新建 流发送器(连接)`，局部变量名与类名相同；T-0956 的动态
+   变量类分派在赋值右值阶段把 `流发送器` 误判为变量值并读取未初始化槽，导致
+   `新建 流发送器(连接)` 卡死。`codegen_typed.py` 改为已知类名（含导入类）优先
+   走类实例化，仅未知类名才走变量值动态分派。
+2. **原生运行时/编译器补全**：补齐 `并发等待`/协程等待与恢复、`try/finally` 异常
+   标记条件重抛、协程帧 `try` 上下文保存/还原、共享容器载荷与容器局部槽释放保护、
+   `包含` 多态分派（dict/str/list）、poller 句柄序列化/释放解析、bytes 查找/切片、
+   类字段函数值往返序列化等。
+3. **lightharness `流式.light`**：修正 `read_body`/`协程读体` 在已有 `剩余体`
+   时把已读长度重置为 0 导致的重复读问题。
+
+### 11.2 真跑输出（最小驱动）
+
+```text
+COMPILE_OK
+RC= 0
+ECHO_COUNT=4
+ECHO_FIRST=[200, "echo:GET:/echo:0"]
+SSE_STATUS=200
+SSE_FRAMES=3
+```
+
+### 11.3 结论与验证
+
+**Go（7 对象编译 7/7 OK，最小驱动 HTTP 并发回声 + SSE 回环通过）。**
+
+- `tests/unit/test_native_gate0_vertical.py` 已升级为 Go 口径：
+  `test_gate0_compile_matrix_and_loopback_go` 验证 7 项编译 OK 且最小驱动真跑
+  输出 `ECHO_COUNT=4`、`SSE_STATUS=200`、`SSE_FRAMES>=3`。
+- 下一步：按 `docs/native_batchA_cards.md` 顺延发布批 A 30 张子卡（三泳道并行）。
