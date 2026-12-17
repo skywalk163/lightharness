@@ -21,7 +21,7 @@
 
 导入 subprocess
 导入 threading
-从 time 导入 time, time_ns, sleep, sleep_ms, localtime, strftime
+从 time 导入 sleep
 从 JSON 导入 解析JSON, 序列化JSON
 从 工具 导入 造工具定义
 从 HTTP 导入 HTTPPost
