@@ -36,6 +36,9 @@ import sys
 
 __all__ = ['install', 'uninstall', 'LightFinder', 'LightLoader']
 
+# 本模块物理位置（light-merge 版即 <编译器仓>/stdlib；宿主版即 lightharness/stdlib）。
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # 编译结果缓存：绝对路径 -> 生成的 Python 源码
 _CODE_CACHE: dict[str, str] = {}
 
@@ -139,6 +142,52 @@ def _exists_exact(base: str, name: str) -> bool:
         return name in os.listdir(base)
     except OSError:
         return False
+
+
+def _alias_fallback_dirs() -> list:
+    """`_light_<名>` 别名的编译器侧 stdlib 兜底目录（不写死仓目录名）。
+
+    宿主 `lightharness/stdlib/` 是自包含运行时 stdlib，只带走宿主需要的模块；
+    编译器的纯光明 `re.light` 等门面只存在于光明仓 `stdlib/`（仓目录名可能是
+    `light`（fetch-deps 平铺）或 `light-merge`（开发机），也可能是自定义路径）。
+    这里按实际已加载的编译器模块位置动态反推，不依赖目录名：
+      1. `$LIGHT_MERGE/stdlib`（若设置了环境变量）；
+      2. `sys.modules` 中编译器模块（`code_generator` / `light_parser_v3` /
+         `cli.light`）的 `__file__` → `<编译器仓>/stdlib`；
+      3. 本钩子自身目录 `_THIS_DIR`（若生效的是编译器仓里的钩子）。
+    仅用于 `_light_<名>` 别名在主 `search_paths` 全落空后的兜底，绝不写回
+    `LightFinder.search_paths`，避免兄弟仓 `.light` 反过来遮蔽宿主模块。
+    """
+    dirs: list = []
+
+    def _add(path: str) -> None:
+        if not path:
+            return
+        ap = os.path.abspath(path)
+        if os.path.isdir(ap) and ap not in dirs:
+            dirs.append(ap)
+
+    env_root = os.environ.get('LIGHT_MERGE')
+    if env_root:
+        _add(os.path.join(env_root, 'stdlib'))
+
+    for mod_name in ('code_generator', 'light_parser_v3', 'cli.light'):
+        mod = sys.modules.get(mod_name)
+        mod_file = getattr(mod, '__file__', None) if mod is not None else None
+        if not mod_file:
+            continue
+        try:
+            mod_dir = os.path.dirname(os.path.abspath(mod_file))
+        except Exception:
+            continue
+        parent = os.path.dirname(mod_dir)
+        # <root>/src/code_generator.py 或 <root>/cli/light.py → <root>/stdlib
+        _add(os.path.join(parent, 'stdlib'))
+        # 极端布局：模块与 stdlib 同级
+        _add(os.path.join(mod_dir, 'stdlib'))
+
+    _add(_THIS_DIR)
+    return dirs
 
 
 class LightLoader(importlib.abc.Loader):
@@ -245,6 +294,21 @@ class LightFinder(importlib.abc.MetaPathFinder):
         except Exception:
             # 钩子出问题绝不能影响正常 import
             return None
+        # ---- 别名兜底：只对 `_light_<名>` 生效，且只在宿主 search_paths 全落空后 ----
+        # 宿主自包含 stdlib 不含编译器侧纯光明门面（如 re.light）；按动态解析出的
+        # 编译器 stdlib 兜底，不把兜底目录并入 search_paths（保住宿主优先序）。
+        if fullname != realname:
+            try:
+                for base in _alias_fallback_dirs():
+                    light_file = os.path.join(base, realname + '.light')
+                    if not _exists_exact(base, realname + '.light'):
+                        continue
+                    if _exists_exact(base, realname + '.py') and not _is_pure_light(light_file):
+                        continue
+                    loader = LightLoader(fullname, light_file, self._stdlib_floor)
+                    return importlib.util.spec_from_loader(fullname, loader)
+            except Exception:
+                return None
         return None
 
 

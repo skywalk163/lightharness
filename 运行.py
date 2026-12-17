@@ -99,6 +99,12 @@ def _setup_paths():
     别名导入，宿主运行期解析不到 → lightharness examples 恒红。
     宿主运行期永远不该吃到兄弟仓的 .light stdlib，故本仓路径置前。
     """
+    # 导出实际定位到的编译器根（目录名可能是 light / light-merge / 自定义路径）：
+    # 纯光明别名 `_light_<名>`（如 `_light_re`）宿主 stdlib 里没有对应 .light 时，
+    # 导入钩子/子进程按 LIGHT_MERGE 兜底到编译器仓 stdlib；尊重调用方显式设置。
+    if LIGHT_MERGE:
+        os.environ.setdefault('LIGHT_MERGE', LIGHT_MERGE)
+
     # 先放 light-merge（编译器），再放 lightharness 自身——最终 sys.path 前部
     # 是 lightharness 的 SRC / ROOT / STDLIB，`import stdlib` 命中本仓 stdlib 包。
     for p in [os.path.join(LIGHT_MERGE, 'src'),
