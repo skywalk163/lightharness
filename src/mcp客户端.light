@@ -21,7 +21,7 @@
 
 导入 subprocess
 导入 threading
-导入 time
+从 time 导入 sleep
 从 JSON 导入 解析JSON, 序列化JSON
 从 工具 导入 造工具定义
 从 HTTP 导入 HTTPPost
@@ -149,7 +149,7 @@
       设 k 为 k + 1
     设 退避 为 己.重连退避秒 * 倍数
     己.关闭()
-    time.sleep(退避)
+    sleep(退避)
     # 重置状态后重新连接
     设 己.停止标志 为 假
     设 己.缓冲 为 ""
@@ -184,7 +184,7 @@
         返回 ["错误": "MCP 服务器已退出"]
       如果 时间戳() - 开始 > 超时:
         返回 ["错误": "MCP 请求超时: " 加上 转字符串(期望id)]
-      time.sleep(0.02)
+      sleep(0.02)
 
   # tools/list：返回工具数组（或错误字典）
   段落 列工具:
