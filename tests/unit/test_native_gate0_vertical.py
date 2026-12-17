@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
-"""T-0929/T-0958 门禁：原生编译 Gate 0 模块级竖切复跑（选择器 + 流式 + HTTP服务端
-+ 最小驱动 + Gate0 专用 ssl/codecs 最小桩），并固化复跑后的 Go/No-Go 证据。
+"""T-0929/T-0958/T-0972 门禁：原生编译 Gate 0 模块级竖切复跑（选择器 + 流式
++ HTTP服务端 + 最小驱动 + Gate0 专用 ssl/codecs 最小桩），并固化复跑后的 Go/No-Go 证据。
 
-最新复跑结论（T-0958，2026-12-17）：**No-Go（阻塞已收敛到编译器单点）**。
-四项编译器修复卡（T-0954 类内生成器 / T-0955 socket/selectors 对象式方法 /
-T-0956 可调用值与链式工厂 / T-0957 内建段落与自定义异常类）落地后：
+最新复跑结论（T-0972，2026-12-17）：**No-Go（T-0958 生成器阻塞已解除，剩余阻塞
+前移到异步内建 `并发等待` 缺失与最小驱动调用形态/运行时探针）。**
+T-0954/T-0955/T-0956/T-0957 四项修复合入后，T-0971（light 提交 `dbe738718`）解除
+`否则 如果`（elif）生成点预扫与类内异步生成器：
   1. Gate0 专用 ssl/codecs 最小桩纯光明（零 py-import）且可逐模块原生编译；
-  2. 选择器 / HTTP服务端 / 最小复现_类内生成 可原生编译；
-  3. 最小复现真跑输出 BYTES=2（T-0954 解除）；HTTP服务端 端口() 探针返回真实整数
-     （T-0955 解除）；Gate0 codecs 链式 `codecs.getincrementaldecoder("utf-8")()`
-     与 `ssl.CERT_NONE` 冒烟真跑通过（T-0955/T-0956/T-0957 解除证据）；
-  4. 仍阻塞：`stdlib/流式.light` 编译期报 RuntimeError
-     `生成器「HTTP客户端.按行读取」第 2 个 生成 超出预扫到的 1 个恢复点`，
-     根因是 light-merge `codegen_typed.py::_iter_ast_children` 不遍历
-     `IfStatement.elseif_bodies`（List[List[ASTNode]]）导致生成点预扫少算
-     `否则 如果` 分支里的 `生成`；最小驱动依赖流式，同一错误阻塞。
-     该根因在 light-merge 仓（不在本卡允许修改路径），详见
-     docs/native_gate0_report.md「复跑（T-0958）」章节。
+  2. 7 对象矩阵：`gate0/ssl`、`gate0/codecs`、`选择器`、`HTTP服务端`、`流式`、
+     `最小复现_类内生成` 原生编译 OK（6/7）；T-0958 的 `流式` RuntimeError
+     已解除，`流式` 自身产物 779264 字节；
+  3. `最小复现_类内生成` 真跑 `BYTES=2`；elif 最小复现编译并真跑输出 `零`/`一`；
+     HTTP服务端端口探针返回真实整数；Gate0 codecs/ssl 冒烟通过（无回归）；
+  4. 仍阻塞：`最小驱动.light` 编译期报 `NotImplementedError: 未定义的段落：
+     并发等待`（`并发等待` 在转译腿映射 `asyncio.gather`，原生 typed 后端
+     未提供对应内建映射）。临时旁路探针（不入库）另暴露同步 `主` 中 `等待`
+     不驱动协程、以及顺序等待后运行期 `0xC0000374` 堆损坏；因直属编译阻塞未过，
+     最小驱动回环仍未执行，故如实保持 No-Go，详见报告 §10。
 """
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def test_gate0_search_paths_isolated_from_batch0():
 
 
 def test_gate0_compile_matrix_and_remaining_blocker(tmp_path):
-    """复跑 7 对象编译矩阵：5 OK + 2 FAIL（同一编译器 elif 生成器预扫单点）。"""
+    """T-0972 复跑 7 对象编译矩阵：6 OK + 1 FAIL（剩余阻断为 并发等待 未定义）。"""
     items = (
         (os.path.join(GATE0_DIR, "ssl.light"), "gate0/ssl"),
         (os.path.join(GATE0_DIR, "codecs.light"), "gate0/codecs"),
@@ -120,28 +120,28 @@ def test_gate0_compile_matrix_and_remaining_blocker(tmp_path):
         ok, produced, err = _compile_outcome(src, tmp_path / (label.replace("/", "_") + ".exe"))
         matrix[label] = {"ok": ok, "produced": produced, "error": err}
 
-    # T-0954 已解除类内生成器编译：最小复现可编译并产出产物
-    for label in ("gate0/ssl", "gate0/codecs", "选择器", "HTTP服务端", "最小复现"):
+    # T-0971 已解除 elif 生成点预扫与类内异步生成器：前 6 项均应原生编译 OK
+    for label in ("gate0/ssl", "gate0/codecs", "选择器", "HTTP服务端", "流式", "最小复现"):
         assert matrix[label]["ok"], f"{label} 应可原生编译: {matrix[label]['error']}"
         assert os.path.isfile(matrix[label]["produced"])
         assert os.path.getsize(matrix[label]["produced"]) > 0
 
-    # 当前唯一编译阻塞（light-merge 编译器单点）：
-    # `否则 如果`（elif）分支里的 `生成` 未被 `_段内生成点` 预扫计入。
-    for label in ("流式", "最小驱动"):
-        entry = matrix[label]
-        assert entry["ok"] is False, (
-            f"{label} 意外可编：若编译器已修 elif 生成器预扫，请按 Go 路径升级断言与报告"
-        )
-        err = entry["error"]
-        assert err.startswith("RuntimeError: "), err
-        assert "生成器「HTTP客户端.按行读取」" in err, err
-        assert "第 2 个 `生成` 超出预扫到的 1 个恢复点" in err, err
-        assert "预扫与发射走了不同的分支遍历" in err, err
-        assert "YieldStmt" not in err, (
-            "T-0954 已解除 YieldStmt 缺口；不得再把旧根因当当前阻塞: " + err
-        )
-        assert "未定义的段落" not in err, err
+    # T-0972 复跑后的剩余编译阻塞（light-merge 编译器单点）：
+    # `等待 并发等待(任务们)` 的 `并发等待` 在原生 typed 后端无内建映射。
+    entry = matrix["最小驱动"]
+    assert entry["ok"] is False, (
+        "最小驱动意外可编：若编译器已补 并发等待，请按 Go 路径升级断言与报告"
+    )
+    err = entry["error"]
+    assert err.startswith("NotImplementedError: "), err
+    assert "未定义的段落：并发等待" in err, err
+    assert "原生后端暂不支持" in err, err
+    assert "YieldStmt" not in err, (
+        "T-0954 已解除 YieldStmt 缺口；不得再把旧根因当当前阻塞: " + err
+    )
+    assert "生成器「HTTP客户端.按行读取」" not in err, (
+        "T-0971 已解除 elif 生成点预扫缺口: " + err
+    )
 
 
 def test_gate0_minimal_repro_compiles_and_runs_bytes_2(tmp_path):
@@ -210,12 +210,11 @@ def test_gate0_ssl_codecs_stub_runtime_smoke(tmp_path):
 
 
 def test_gate0_elseif_generator_prescan_minimal_repro(tmp_path):
-    """当前剩余阻塞最小复现：类方法内 `如果`/`否则 如果` 各一个 `生成` 即触发。
+    """T-0971 回归：类方法内 `如果`/`否则 如果` 各一个 `生成` 编译通过并真跑。
 
-    根因：light-merge codegen_typed.py::_iter_ast_children 只下探 dataclass 直接
-    子节点，IfStatement.elseif_bodies 是 List[List[ASTNode]]（元素是 list 而非
-    dataclass）被跳过 → `_段内生成点` 预扫只数到 then_body 的 1 个生成点，发射时
-    却按 `否则 如果` 分支再发第 2 个 `生成` → `_gen_typed_yield` 编译期 RuntimeError。
+    T-0958 时 `_iter_ast_children` 不下探 `IfStatement.elseif_bodies`
+    （List[List[ASTNode]]）导致预扫少算恢复点；T-0971 修复嵌套列表遍历后，
+    本最小复现应编译通过，真跑输出 `零`、`一`。
     """
     src = tmp_path / "gate0_elif_yield.light"
     src.write_text(
@@ -241,11 +240,12 @@ def test_gate0_elseif_generator_prescan_minimal_repro(tmp_path):
         "  返回 0\n",
         encoding="utf-8",
     )
-    ok, _produced, err = _compile_outcome(str(src), tmp_path / "gate0_elif_yield.exe")
-    assert ok is False, "elif 生成器预扫缺口应仍复现；若已修请同步升级本断言与报告"
-    assert err.startswith("RuntimeError: "), err
-    assert "生成器「盒.取」" in err, err
-    assert "第 2 个 `生成` 超出预扫到的 1 个恢复点" in err, err
+    produced = _compile_ok(str(src), tmp_path / "gate0_elif_yield.exe")
+    p = dt.run_native(produced, cwd=str(tmp_path))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert [ln.strip() for ln in p.stdout.splitlines() if ln.strip()] == ["零", "一"], (
+        p.stdout + p.stderr
+    )
 
 
 def test_gate0_report_exists_and_records_rerun_no_go():
@@ -257,10 +257,14 @@ def test_gate0_report_exists_and_records_rerun_no_go():
     assert "ssl.light" in text and "codecs.light" in text
     assert "选择器" in text and "流式" in text and "HTTP服务端" in text
     assert "最小驱动" in text
-    # T-0958 复跑章节与精确剩余根因/下一步必须在报告里落盘
+    # T-0958/T-0972 复跑章节与精确剩余根因/下一步必须在报告里落盘
     assert "复跑（T-0958）" in text
+    assert "复跑（T-0972）" in text
+    assert "dbe738718" in text
     assert "b237f6cb" in text
     assert "elseif_bodies" in text and "_iter_ast_children" in text
     assert "HTTP客户端.按行读取" in text
+    assert "未定义的段落：并发等待" in text
+    assert "0xC0000374" in text
     assert "BYTES=2" in text
     assert "PORT=" in text

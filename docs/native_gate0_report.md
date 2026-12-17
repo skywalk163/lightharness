@@ -9,12 +9,15 @@
 
 **结论：No-Go（止损根因已定位，未通过 Gate 0）。**
 
-> **复跑更新（2026-12-17，T-0958）**：结论仍为 **No-Go**，但 T-0929 的三根因已由
-> T-0954/T-0955/T-0956/T-0957 解除（最小复现真跑 `BYTES=2`、端口探针真实整数、
-> codecs 链式/ssl 属性冒烟通过）；当前阻塞已收敛为编译器单个 `否则 如果`（elif）
-> 生成点预扫缺口（`stdlib/流式.light` 与 `最小驱动.light` 编译期 RuntimeError）。
-> 精确矩阵、复跑输出、根因与下一张卡建议见 **§9「复跑（T-0958）」**（以下 §1–§8 保留
-> 2026-12-16 T-0929 历史结论原文）。
+> **复跑更新（2026-12-17，T-0972）**：结论仍为 **No-Go**。使用 light 提交
+> `dbe738718e0ff574c5a1cad9ac6a6df5325902cd`（T-0971；`task/T-0971` 分支，
+> light `main` 仍为 `b237f6cb` 尚未合入）复跑后，T-0958 的 elif 生成点预扫阻塞
+> 已解除：`流式` 原生编译 OK（779264 字节），elif 最小复现编译并真跑输出
+> `零`/`一`，`最小复现_类内生成` 真跑 `BYTES=2`，端口探针 `PORT=49777`/
+> `IS_INT=真`，codecs/ssl 冒烟通过。剩余阻塞前移到下一编译单点：
+> `最小驱动.light` 编译期报 `NotImplementedError: 未定义的段落：并发等待`
+> （原生 typed 后端未映射 `并发等待`）；临时旁路探针另暴露同步 `主` 中 `等待`
+> 不驱动协程与运行期 `0xC0000374` 堆损坏。精确矩阵、证据与下一步见 **§10「复跑（T-0972）」**。
 
 - `选择器.light` 与 `HTTP服务端.light` 在 Gate 0 显式搜索路径下**可以原生编译**；Gate 0 专用 `ssl.light` / `codecs.light` 最小纯光明桩也可各自原生编译。
 - **`stdlib/流式.light` 原生编译失败**，稳定止损于原生后端的语句缺口：类方法内的 `生成`（YieldStmt）不被支持。最小驱动依赖 `流式`，同样在编译阶段被同一根因阻断；因此无法产出回环路由 / SSE / 并发回声的可运行输出。
@@ -328,3 +331,136 @@ RuntimeError: 生成器「HTTP客户端.按行读取」第 2 个 `生成` 超出
   T-0958 步骤 2 执行最小驱动回环并裁定 Go/No-Go。
 - 未发布/改动任何 Hive 批 A 卡片；未修改 `src/`、`stdlib/` 业务逻辑；未伪造或跳过失败断
   言（测试如实断言当前 5 OK + 2 FAIL 与精确 RuntimeError 文案）。
+
+## 10. 复跑（T-0972）
+
+日期：2026-12-17（Windows 本地，PowerShell 7.6.4 + light-merge venv Python；
+短 TMP/TEMP `G:\t`）。
+
+### 10.1 基线确认与复跑命令
+
+- 编译器仓 `light`：本地 `G:\dswork\duan-light-merge\light-merge` 的
+  `main`/`refs/remotes/origin/main` 仍为 `b237f6cbedb1692bebc136e17cf4237ff9995c75`
+  （T-0957），**尚未合入 T-0971**；T-0971 提交在分支 `task/T-0971`
+  （已推 origin/gitea/github/gitcode），commit
+  `dbe738718e0ff574c5a1cad9ac6a6df5325902cd`。
+- 本次复跑将 `LIGHT_MERGE` 显式指向该 T-0971 提交的 detached worktree
+  `G:\t\light_T0971`（`HEAD dbe738718`），未修改 light-merge 业务代码；
+  搜索路径仍固定为 `[native_stubs/gate0, lightharness/stdlib, light-merge/stdlib]`。
+- lightharness 工作树 base `main` = `e88344c`（T-0958）；只改 `docs/native_gate0_report.md`
+  与 `tests/unit/test_native_gate0_vertical.py`，未改 `native_stubs/gate0/*.light`。
+- 复跑命令：
+
+```powershell
+$env:TMP='G:\t'; $env:TEMP='G:\t'
+$env:LIGHT_MERGE='G:\t\light_T0971'
+python -m pytest -q tests/unit/test_native_gate0_vertical.py
+```
+
+### 10.2 7 对象编译矩阵（同 §4/§9 口径）
+
+```text
+OK	gate0/ssl	466432
+OK	gate0/codecs	467456
+OK	选择器	574976
+OK	HTTP服务端	792064
+OK	流式	779264
+OK	最小复现_类内生成	462336
+FAIL	最小驱动	NotImplementedError	未定义的段落：并发等待（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, CERT_NONE, CERT_REQUIRED, DefaultSelector, EACCES, EADDRINUSE, EAGAIN, EALREADY, ECONNABORTED 等共 123 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）
+```
+
+对比 T-0958：`流式` 已从 RuntimeError（`按行读取` 第 2 个 `生成` 超出预扫恢复点）
+转为编译 OK，最小驱动依赖的生成器阻塞已解除；`最小驱动` 本身在生成器之后的
+下一编译单点失败（`并发等待` 未定义）。除 `最小驱动` 外 6 个对象均产出非空产物。
+
+### 10.3 真跑输出（编译通过项）
+
+1. `最小复现_类内生成.exe`：
+
+```text
+rc=0
+BYTES=2
+```
+
+2. `HTTP服务端` 端口探针（临时源，`新建 HTTP服务端(空, 5.0, "127.0.0.1", 0)`）：
+
+```text
+rc=0
+PORT=49777
+IS_INT=真
+```
+
+3. Gate0 `codecs`/`ssl` 冒烟（无回归）：
+
+```text
+rc=0
+CHAIN=你好
+SPLIT=hi
+CERT=0
+MODE=2
+CTX=真
+```
+
+4. elif 生成点预扫最小复现（临时源，类方法内 `如果`/`否则 如果` 各一个 `生成`，
+   T-0971 回归）：
+
+```text
+rc=0
+零
+一
+```
+
+最小驱动 `最小驱动.exe` **未产出**（编译期被 10.5 的 `并发等待` 单点阻断），
+因此 `ECHO_COUNT=4`/`ECHO_FIRST`/`SSE_STATUS=200`/`SSE_FRAMES>=3` 的 Gate 0
+回环真跑仍未执行，不记为通过。
+
+### 10.4 补充诊断探针（未入库、不计入 Gate 0 通过）
+
+为给下一张卡精确定位，在仓库外临时副本做了三项诊断（不改仓库内桩）：
+
+- 临时副本 `G:\t\gate0_probe_driver.light`：保留原 `段落 主(): 等待 主异步()`
+  入口，仅把 `等待 并发等待(任务们)` 换成临时副本内的“顺序等待任务”helper：
+  编译 OK（1003008 字节），运行 `rc=0`，但 stdout 为空。
+- 独立最小入口探针：`异步 段落 主异步(): 打印("HI")` + `段落 主(): 等待 主异步()`
+  编译 `rc=0`、stdout 为空；改用 `异步 运行 主异步()。` 后输出 `HI`。说明同步
+  `段落 主` 内的 `等待` 不驱动协程（原生 typed 腿的入口调用形态问题）。
+- 临时副本 `G:\t\gate0_probe_driver2.light`：在上一副本基础上再将入口改为
+  `异步 运行 主异步()。`：编译 OK（1003008 字节），运行
+  `rc=3221226356`（`0xC0000374` 堆损坏），stdout 为空。该崩溃位于旁路
+  `并发等待` 之后，尚未确认是否由临时顺序等待 helper、HTTP 回环事件循环或
+  T-0971 运行时引发，不能当作 Gate 0 运行通过证据。
+
+### 10.5 剩余阻塞与下一步
+
+- 直属编译阻塞：`native_stubs/gate0/最小驱动.light` 第 52 行
+  `设 结果们 为 等待 并发等待(任务们)` 的 `并发等待` 在原生 typed 后端无定义/
+  无内建映射（转译腿在 `src/code_generator.py` / `code_generator_unified.py`
+  将其映射为 `asyncio.gather`；原生 `codegen_typed.py` 仅映射了 `异步睡眠`、
+  `创建任务` 等，未处理 `并发等待`）。
+- 该修复属 light 编译器仓，不在 T-0972 允许修改路径；按卡面禁止通过改
+  `最小驱动.light` 规避编译器缺口，故本轮如实判 No-Go。
+- 建议下一张 light 卡：
+  1. 在原生 typed 后端补齐 `并发等待`（对任务列表做 gather/等价等待，返回结果
+     列表），并加真跑回归；
+  2. 排查临时探针中同步 `主` 等待异步段不驱动协程的问题（或明确入口约定）；
+  3. 排查旁路 `并发等待` 后最小驱动运行期 `0xC0000374` 堆损坏（任务 create/await
+     生命周期、HTTP 回环事件循环或异步生成器状态机释放）。
+- 建议合入：将 light `task/T-0971`（`dbe738718`）合入 `main` 后，再将上述修复合入
+  并重跑本卡矩阵/最小驱动回环；若最小驱动入口确需改为 `异步 运行 主异步()。`，
+  在下一轮 lightharness 卡按探针调用形态最小改动并说明。
+
+### 10.6 本轮结论
+
+**No-Go（T-0958 的 elif 生成点预扫阻塞已由 T-0971 解除；剩余阻塞前移为
+`并发等待` 原生内建缺失，且旁路探针暴露入口调用形态与运行期 `0xC0000374`）。**
+
+- 已解除并实测：7 对象中 6 个编译 OK（含 `流式`）；`最小复现_类内生成` 真跑
+  `BYTES=2`；elif 最小复现真跑 `零`/`一`；端口探针 `PORT=49777`/`IS_INT=真`；
+  codecs/ssl 冒烟无回归。
+- 未通过：`最小驱动` 编译期报 `NotImplementedError: 未定义的段落：并发等待`，
+  故最小驱动回环运行未执行，未伪造/跳过断言。
+- 同步更新 `tests/unit/test_native_gate0_vertical.py` 为当前真实状态
+  （矩阵 6 OK + 1 FAIL、elif 最小复现转为编译+真跑通过、报告记录 T-0972）；
+  因结论为 No-Go，未修改 `docs/独立EXE发布现状.md`。
+- verify：`python -m pytest -q tests/unit/test_native_gate0_vertical.py`
+  → `9 passed in 77.90s`（LIGHT_MERGE 指向 `dbe738718`）。
