@@ -7,7 +7,7 @@
 #     minimum / maximum / minItems / maxItems / uniqueItems
 #   - 结果：["通过": 布尔, "错误": [["路径": JSON Pointer, "关键字": ..., "消息": ...]]]
 #   - 无裸捕获；错误路径为 JSON Pointer（"" 根，"/属性名" "/数组下标" 拼接）
-导入 re
+从 re 导入 re_搜索
 
 类 模式校验器:
   设 defs 等于 {}
@@ -107,7 +107,7 @@
         如果 长(d) > schema["maxLength"]:
           己.记错误(errs, path, "maxLength", "字符串长度大于最大值")
       如果 己.有键(schema, "pattern"):
-        如果 非 re.search(schema["pattern"], d):
+        如果 re_搜索(schema["pattern"], d) == 空:
           己.记错误(errs, path, "pattern", "不匹配正则 " 加上 schema["pattern"])
     # ---- 数值约束（仅当 d 是整数或小数）----
     如果 (type(d) == int) 或 (type(d) == float):
