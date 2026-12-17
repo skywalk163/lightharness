@@ -9,6 +9,13 @@
 
 **结论：No-Go（止损根因已定位，未通过 Gate 0）。**
 
+> **复跑更新（2026-12-17，T-0958）**：结论仍为 **No-Go**，但 T-0929 的三根因已由
+> T-0954/T-0955/T-0956/T-0957 解除（最小复现真跑 `BYTES=2`、端口探针真实整数、
+> codecs 链式/ssl 属性冒烟通过）；当前阻塞已收敛为编译器单个 `否则 如果`（elif）
+> 生成点预扫缺口（`stdlib/流式.light` 与 `最小驱动.light` 编译期 RuntimeError）。
+> 精确矩阵、复跑输出、根因与下一张卡建议见 **§9「复跑（T-0958）」**（以下 §1–§8 保留
+> 2026-12-16 T-0929 历史结论原文）。
+
 - `选择器.light` 与 `HTTP服务端.light` 在 Gate 0 显式搜索路径下**可以原生编译**；Gate 0 专用 `ssl.light` / `codecs.light` 最小纯光明桩也可各自原生编译。
 - **`stdlib/流式.light` 原生编译失败**，稳定止损于原生后端的语句缺口：类方法内的 `生成`（YieldStmt）不被支持。最小驱动依赖 `流式`，同样在编译阶段被同一根因阻断；因此无法产出回环路由 / SSE / 并发回声的可运行输出。
 - 另有第二层阻塞（即使修掉生成器仍会挡住）：`流式.light` / `HTTP服务端.light` 使用 Python 风格 socket 对象方法（`socket.socket(...)`、`.setsockopt`、`.getsockname`、`.settimeout`、`.connect(tuple)`、`.sendall`、`.setblocking`），而原生 `socket.light` 门面只暴露 fd 级内建函数；`HTTP服务端` 虽能编译，但 `getsockname()`/`setsockopt()` 落成通用 `dv_call_method`，原生探针运行 `端口()` 返回 `空`，无法完成真实监听端口流程。
@@ -189,3 +196,135 @@ python -m pytest -q tests/unit/test_native_gate0_vertical.py
 - `test_gate0_report_exists_and_declares_no_go`：本报告存在且记录 No-Go 与根因。
 
 结果：`6 passed`（见收尾回报）。
+## 9. 复跑（T-0958）
+
+日期：2026-12-17（本机 macOS，等价复跑命令按本机路径执行；Windows 路径口径同 §4/§8）。
+
+### 9.1 基线确认与范围
+
+- 编译器兄弟仓：`light-merge` 等价 checkout（本机 `light` 仓 `origin/main` worktree），HEAD
+  `b237f6cbedb1692bebc136e17cf4237ff9995c75`（T-0957）；已包含四项编译器修复合入提交：
+  - T-0954 `4a7cf7a0`（类方法/异步方法内 `生成` 支持：生成器状态机）
+  - T-0955 `b3ae4aa4`（socket/selectors 对象式方法与模块属性零参段求值）
+  - T-0956 `293c4dbf`（可调用值/一等类值/链式工厂调用 `codecs.getincrementaldecoder("utf-8")()`）
+  - T-0957 `b237f6cb`（裸名内建 `查找子串`/`最后索引`/`随机整数` + 本地异常类 `父.构造(消息)`）
+- lightharness 本卡工作树 base `main` = `5d22eea03f8b0ce8162e4a2bf94bd78588dde6ab`；
+  只改 `docs/native_gate0_report.md` 与 `tests/unit/test_native_gate0_vertical.py`；
+  `native_stubs/gate0/*.light`（含 `ssl.light`/`codecs.light`）不改，见 §9.4。
+- 复跑命令（本机等价；显式指定 `LIGHT_MERGE` 指向含四项修复的编译器 checkout）：
+
+```bash
+LIGHT_MERGE=/Users/skywalk/dswork/light-merge \
+PATH=/tmp/hive955/clangbin:/tmp/hive954/bin:$PATH \
+LIGHT_CLANG=/tmp/hive954/clang-shim PYTHONPATH=src \
+python3.12 -m pytest -q tests/unit/test_native_gate0_vertical.py
+```
+
+### 9.2 7 对象编译矩阵（显式搜索路径：gate0 → lightharness/stdlib → light-merge/stdlib）
+
+```text
+OK	gate0/ssl	263912
+OK	gate0/codecs	263680
+OK	选择器	366512
+OK	HTTP服务端	584496
+FAIL	流式	RuntimeError	生成器「HTTP客户端.按行读取」第 2 个 `生成` 超出预扫到的 1 个恢复点——预扫与发射走了不同的分支遍历，状态机编号已不可信
+OK	最小复现_类内生成	247264
+FAIL	最小驱动	RuntimeError	生成器「HTTP客户端.按行读取」第 2 个 `生成` 超出预扫到的 1 个恢复点——预扫与发射走了不同的分支遍历，状态机编号已不可信
+```
+
+对比 T-0929 基线：`流式`/`最小复现`/`最小驱动` 不再报 `YieldStmt` 或「未定义的段落」；
+`最小复现_类内生成` 已从 FAIL 转为 OK；`流式` 与依赖它的 `最小驱动` 现在命中一个新的、
+更靠后的编译期单点（见 §9.5）。编译产物未生成项：`流式`、`最小驱动`（仅此两项）。
+
+### 9.3 真跑输出（编译通过的竖切证据）
+
+1. `最小复现_类内生成.exe`（T-0954 证据）：
+
+```text
+rc=0
+BYTES=2
+```
+
+2. `HTTP服务端` 端口探针（临时源：`新建 HTTP服务端(空, 5.0, "127.0.0.1", 0)` → `服务.端口()`，
+   T-0955 证据；不再落 `dv_call_method` 返回空）：
+
+```text
+rc=0
+PORT=56264
+IS_INT=真
+```
+
+3. Gate0 `codecs`/`ssl` 桩真跑冒烟（T-0955/T-0956/T-0957 证据）：
+
+```text
+rc=0
+CHAIN=你好     # codecs.getincrementaldecoder("utf-8")() 链式构造 + UTF-8 decode
+SPLIT=hi       # 设 f 为 codecs.getincrementaldecoder; f("utf-8")() 拆步调用
+CERT=0         # ssl.CERT_NONE 模块零参段属性读取不再为空
+MODE=2         # ssl.CERT_REQUIRED()
+CTX=真         # ssl.create_default_context() 返回非空对象
+```
+
+说明：`流式` 与 `最小驱动` 仍在**编译阶段**被 §9.5 单点阻断，因此最小驱动的回环明文运行
+（`ECHO_COUNT=4`/`ECHO_FIRST`/`SSE_STATUS=200`/`SSE_FRAMES>=3`）本轮尚不能执行，未伪造
+或跳过；原 T-0929 的三根因（YieldStmt / socket 对象方法 / codecs 链式与可调用值）已分别
+由 T-0954/T-0955/T-0956/T-0957 解除并由上述真跑输出验证。本机与 Windows 差异：`sockets`
+句柄/选择器实现按 POSIX 路径工作，端口探针取到内核分配端口 `56264`（每次运行为随机空闲端口）。
+
+### 9.4 Gate0 桩调整说明（native_stubs/gate0/ssl.light、codecs.light）
+
+本轮**未修改** `native_stubs/gate0/` 下任何桩文件（`ssl.light`、`codecs.light` 保持基线；
+曾试加 `SSL上下文.初始化()`，因不在本卡允许路径已回退，且冒烟仅断言 `CTX=真` 不依赖字段
+默认值）。已登记的已知边界：原生腿类字段默认值当前不会自动写入 `新建` 实例（T-0954/T-0956
+边界，默认值需在 `初始化` 设置）；因此 Gate0 `SSL上下文` 经 `create_default_context()`
+构造后 `check_hostname`/`verify_mode` 若在原生运行时读取会依赖后续卡补齐，这不是当前
+Gate0 竖切的编译阻塞。`load_verify_locations`/`wrap_socket` 仍显式抛 `TLS不支持错误`。
+
+### 9.5 当前剩余阻塞（精确根因、归属与下一步）
+
+- 失败对象：`stdlib/流式.light`（首报方法 `HTTP客户端.按行读取`，源码约第 154–197 行）；
+  `native_stubs/gate0/最小驱动.light` 因 `从 流式 导入 HTTP客户端` 被同一错误连带阻断。
+- 错误类型/文本：
+
+```text
+RuntimeError: 生成器「HTTP客户端.按行读取」第 2 个 `生成` 超出预扫到的 1 个恢复点——
+预扫与发射走了不同的分支遍历，状态机编号已不可信
+```
+
+- 精确根因（编译器/light-merge，非运行时、非 lightharness 业务）：
+  - `_gen_typed_yield` 的恢复标签数来自发射前预扫 `_段内生成点`（`src/llvm/codegen_typed.py`
+    `codegen_typed.py:7269`），而预扫靠 `_iter_ast_children`（同文件 `:7238`）遍历 AST；
+  - `_iter_ast_children` 对 list 字段只 yield「元素本身是 dataclass」的直接节点
+    （`if is_dataclass(x): yield x`），**不下探嵌套 list**；
+  - `IfStatement` 的 `elseif_bodies` 字段类型是 `List[List[ASTNode]]`（`src/ast_nodes.py:471`），
+    元素是 list 而非 dataclass，于是 `否则 如果 ...:` 分支体内的 `生成` 在预扫中被跳过；
+  - `按行读取` 的 `如果 字符 == "\n": 生成 行 ... 否则 如果 字符 == "\r": 生成 行 ...`
+    因此预扫只数到 then 分支 1 个恢复点；实际发射遍历 `elseif_bodies` 生成第 2 个 `生成`
+    时，在 `_gen_typed_yield`（`:9299-9303`）触发上述 RuntimeError。
+  - 该缺陷位于 `_段内生成点`/`_iter_ast_children` 公共路径，模块级 `_gen_generator_segment`、
+    类方法 `_gen_generator_method` 以及异步生成器同样受影响。
+- 最小复现（已加入测试 `test_gate0_elseif_generator_prescan_minimal_repro`，临时文件）：
+  类方法内循环中写 `如果 x == 0: 生成 "零"` + `否则 如果 x == 1: 生成 "一"`，同样报
+  `生成器「盒.取」第 2 个 生成 超出预扫到的 1 个恢复点`；无需导入 流式/选择器/任何业务模块。
+- 根因归属：**light-merge 编译器**（`src/llvm/codegen_typed.py` 的 AST 子节点遍历/生成点预扫）。
+  T-0958 允许路径仅 lightharness（docs/tests/gate0 桩），不可改 light-merge 或 stdlib 业务代码。
+- 建议下一张卡（不发布，仅建议）：仓库 `light-merge`，id 建议 T-0959；
+  - paths：`src/llvm/codegen_typed.py`、`tests/test_llvm_typed_yield_method.py`（补 elif
+    分支 `生成` 的类方法/模块级生成器用例）、`docs/原生腿能力边界.md`；
+  - 修复：`_段内生成点` 改为显式递归遍历嵌套列表（或 `_iter_ast_children` 对 list 元素
+    递归展开，同时保持 `TryStatement.catch_body/catch_clauses` 去重与嵌套段落/类跳过），
+    确保预扫生成点数 == 发射生成点数；加 `否则 如果` 多分支 `生成` 回归测试；完成后交回
+    lightharness 复跑 T-0958 矩阵并可执行最小驱动回环（`ECHO_COUNT=4`、SSE 帧数等）。
+
+### 9.6 本轮结论
+
+**No-Go（编译矩阵未全通过；阻塞已从 T-0929 的三根因收敛为编译器单个 elif 生成点预扫缺口）。**
+
+- 编译已解除（实测证据）：Gate0 `ssl`/`codecs` 桩、`选择器`、`HTTP服务端`、
+  `最小复现_类内生成` 均原生编译 OK；`最小复现` 真跑 `BYTES=2`；端口探针 `PORT=56264`；
+  codecs 链式/拆步调用与 `ssl.CERT_NONE` 冒烟真跑通过。
+- 仍阻塞（编译期）：`流式` 与 `最小驱动` 被 §9.5 单点阻断，最小驱动运行阶段尚未开始
+  （非运行期阻塞）；待 light-merge 修复 elif 生成点预扫后重跑本报告矩阵，若全部编译通过再按
+  T-0958 步骤 2 执行最小驱动回环并裁定 Go/No-Go。
+- 未发布/改动任何 Hive 批 A 卡片；未修改 `src/`、`stdlib/` 业务逻辑；未伪造或跳过失败断
+  言（测试如实断言当前 5 OK + 2 FAIL 与精确 RuntimeError 文案）。
