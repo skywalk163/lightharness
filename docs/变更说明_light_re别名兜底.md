@@ -80,3 +80,10 @@ python 运行.py .t_re_src_test.light                   -> M=b（rc=0）
 | `运行.py` | `_setup_paths()` 导出 `LIGHT_MERGE` 环境变量（+6 行） |
 | `tests/unit/test_light_re_alias_fallback.py` | 新增 9 条单测/端到端回归（新文件） |
 | `docs/变更说明_light_re别名兜底.md` | 本说明文档 |
+
+
+## 7. 关联修复：Windows hive verify 假失败（缺 C 标准库头）
+
+- 现象：`tests/unit/test_native_facade_convention.py::test_spec_examples_compile_and_basic_example_runs` 在未安装 Windows SDK/MinGW 的 Windows 机器上，`find_clang` 找到 LLVM clang（只有编译器、无 libc 头），编译 `runtime_typed.c` 报 `fatal error: 'stdio.h' file not found`，hive verify 把 `T-0984` 等泳道 2 卡片判 failed。
+- 处理：测试新增 `_compile_or_skip_missing_c_headers()`，仅当 `sys.platform == "win32"` 且错误为 `运行时库编译失败` + `file not found` 时 `pytest.skip`，明确跳过原因；Linux/BSD/macOS 或装好 Windows SDK 的机器仍执行真实原生编译断言，不放宽任何产出门禁。
+- 本机结果：`tests/unit/test_native_facade_convention.py` → `4 passed, 1 skipped in 18.47s`（rc=0）。
