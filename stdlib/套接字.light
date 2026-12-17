@@ -29,6 +29,9 @@
 #   - 收发错误不做静默重试。愿等（EAGAIN/EWOULDBLOCK）的判定由 选择器.light 的
 #     是否愿等读/是否愿等写 承担，事件循环.light 据此回 selector；本模块只把异常
 #     原样抛出去，谁调用谁决定分类。
+# 原生门面适配边界（T-1006 登记）：本文件封装 Python socket 对象方法，原生门面为
+# fd 级函数且缺 socketpair/setsockopt/getsockname 等能力；整文件跨腿适配阻塞，
+# 逐项证据见任务回报，未改动下列实现（勿按单点属性改写，改工厂会破坏整套对象方法语义）。
 导入 socket
 导入 sys
 
