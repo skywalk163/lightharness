@@ -241,6 +241,9 @@ def http_server():
 
 def test_native_network_roundtrip(http_server, tmp_path):
     dl_path = tmp_path / "downloaded.txt"
+    # .light 源码字符串把反斜杠当转义（Windows 的 `\t` 会变 TAB），统一用正斜杠嵌入；
+    # Windows CRT 与 light 运行时都接受正斜杠路径，HTTP下载文件 原样返回 保存路径。
+    dl_str = dl_path.as_posix()
     probe = f'''从 HTTP 导入 HTTP获取, HTTPPost, HTTP发送JSON, HTTPPut, HTTPDelete, HTTP下载文件, HTTPPost流式, HTTP检查状态码
 
 设 收帧表 为 新建列表()
@@ -267,7 +270,7 @@ def test_native_network_roundtrip(http_server, tmp_path):
   打印("PUT " + 转字符串(p["状态码"]) + "|" + p["响应体"])
   设 d 为 HTTPDelete(基 + "/del")
   打印("DEL " + 转字符串(d["状态码"]) + "|" + d["响应体"])
-  设 下载路径 为 HTTP下载文件(基 + "/file", "{dl_path}")
+  设 下载路径 为 HTTP下载文件(基 + "/file", "{dl_str}")
   打印("DL " + 下载路径)
   设 流 为 HTTPPost流式(基 + "/sse", ["x": 1], 30, 空, 收帧)
   打印("SSE " + 转字符串(流["帧数"]) + "|" + 转字符串(长(收帧表)))
@@ -295,7 +298,7 @@ def test_native_network_roundtrip(http_server, tmp_path):
     assert out[6].startswith("PUT 200|"), out
     assert "put" in out[6]
     assert out[7] == "DEL 200|DELETE:ok", out
-    assert out[8] == "DL " + str(dl_path), out
+    assert out[8] == "DL " + dl_str, out
     assert dl_path.read_bytes() == b"file-content", dl_path.read_bytes()
     assert out[9] == "SSE 2|2", out
     assert out[10] == "  帧0=one", out
