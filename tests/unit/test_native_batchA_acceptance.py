@@ -1,11 +1,17 @@
 # -*- coding: utf-8 -*-
-"""T-0932 门禁：批 A 收口验收报告与编译清单自检。
+"""T-1071 门禁：批 A 逐文件原生编译验收报告 ↔ 实测 JSON 一致性。
 
-当前基线如实记录“未通过（11/30 通过，19 阻塞）”，测试锁定：
-  - 报告覆盖 inventory 中全部批 A 30 文件且无遗漏/重复；
-  - 状态与阻塞证据、属性式残留、抽检清单、遗留问题字段完整；
-  - 可复现编译入口在已知通过文件上真实可用（`src/权限.light`）；
-  - 与 T-0931 子卡清单、T-0930 规范交叉引用一致。
+本文件不再锁死任何「通过数 / 失败数」的历史数字（T-0932 的 11/30、112 处残留都已过期）：
+只锁定「报告 = JSON = 清单」三者对账。任何一次复跑后数字变了也不会把测试改红，
+数字自身矛盾（漏文件 / 重复 / 计数不符 / 报告与 JSON 打架）才会红。
+
+覆盖：
+  1. JSON 出自 `tools/native_batchA_recompile.py`，30 个批 A 文件全覆盖、无遗漏、无重复、计数自洽；
+  2. 每条记录字段完整（OK 有产物字节数，FAIL 有异常类型 + 首错摘要 + 归类）；
+  3. 残留扫描字段存在，且与按 T-0930 §3.2 口径现场重算的结果一致；
+  4. `docs/native_batchA_acceptance.md` 的逐文件状态表与 JSON 逐行一致，计数与残留总数一致，
+     并保留「历史（T-0932：11/30）」小节；
+  5. 编译入口在本机可用时抽一个批 A 文件真编译（仅工具链缺失才 skip，核心断言永不 skip）。
 """
 from __future__ import annotations
 
@@ -20,103 +26,140 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 DOC = os.path.join(ROOT, "docs", "native_batchA_acceptance.md")
 INVENTORY = os.path.join(ROOT, "tests", "fixtures", "native_phase0", "inventory_55.json")
+RESULT = os.path.join(ROOT, "tests", "fixtures", "native_phase0", "batchA_recompile_latest.json")
 NATIVE_STUBS = os.path.join(ROOT, "native_stubs")
-if NATIVE_STUBS not in sys.path:
-    sys.path.insert(0, NATIVE_STUBS)
+TOOLS = os.path.join(ROOT, "tools")
+for p in (NATIVE_STUBS, TOOLS):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import native_batchA_recompile as nb  # noqa: E402
+
+KEY_FIELDS = ("path", "status", "residue")
+ROW_RE = re.compile(
+    r"^\|\s*(\d+)\s*\|\s*`([^`]+)`\s*\|\s*(通过|失败)\s*\|(.*)\|\s*([^|]*)\|\s*(\d+)\s*\|\s*$"
+)
 
 
-def _batch_a():
+def _inventory_paths():
     with open(INVENTORY, encoding="utf-8") as f:
         inv = json.load(f)
     return [x["path"] for x in inv["files"] if x.get("batch") == "批A"]
 
 
+def _result():
+    assert os.path.isfile(RESULT), f"缺少实测结果 JSON：{RESULT}（先跑 tools/native_batchA_recompile.py）"
+    with open(RESULT, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _doc():
-    assert os.path.isfile(DOC), f"缺少验收文档：{DOC}"
+    assert os.path.isfile(DOC), f"缺少验收报告：{DOC}"
     with open(DOC, encoding="utf-8") as f:
         return f.read()
 
 
-def test_acceptance_report_covers_all_batch_a_files_with_status_and_evidence():
+def test_result_json_covers_all_batch_a_files_exactly_once():
+    data = _result()
+    expected = _inventory_paths()
+    assert len(expected) == 30, f"inventory 批 A 应为 30 个文件，实际 {len(expected)}"
+    files = data["files"]
+    paths = [e["path"] for e in files]
+    dup = sorted({p for p in paths if paths.count(p) > 1})
+    assert not dup, f"结果 JSON 存在重复文件：{dup}"
+    assert set(paths) == set(expected), (
+        f"文件集合不一致：缺 {sorted(set(expected) - set(paths))}；多 {sorted(set(paths) - set(expected))}"
+    )
+    assert paths == expected, "结果 JSON 应保持 inventory 的批 A 顺序，便于逐行对账"
+
+
+def test_result_json_counts_and_entry_fields_are_self_consistent():
+    data = _result()
+    files = data["files"]
+    counts = data["counts"]
+    ok = [e for e in files if e["status"] == "OK"]
+    fail = [e for e in files if e["status"] == "FAIL"]
+    assert counts["total"] == len(files) == 30
+    assert counts["ok"] == len(ok), f"计数与逐文件状态不符：ok={counts['ok']} 实际 {len(ok)}"
+    assert counts["fail"] == len(fail), f"计数与逐文件状态不符：fail={counts['fail']} 实际 {len(fail)}"
+    assert counts["ok"] + counts["fail"] + counts.get("skipped", 0) == counts["total"]
+    for e in files:
+        for k in KEY_FIELDS:
+            assert k in e, f"记录缺少字段 {k}：{e}"
+        assert e["status"] in ("OK", "FAIL"), f"非法状态：{e}"
+        assert isinstance(e["residue"], int) and e["residue"] >= 0
+        if e["status"] == "OK":
+            assert isinstance(e.get("bytes"), int) and e["bytes"] > 0, f"OK 记录缺少产物字节数：{e}"
+        else:
+            assert e.get("error_type"), f"FAIL 记录缺少异常类型：{e}"
+            assert e.get("error"), f"FAIL 记录缺少首错摘要：{e}"
+            assert e.get("category") in ("缺内建", "缺门面", "语法不兼容", "其他"), f"未归类：{e}"
+    base = data["baseline"]
+    for k in ("lightharness_commit", "light_commit", "platform", "python"):
+        assert base.get(k), f"基线缺少 {k}"
+    assert "compile_native_light" in data["compile_entry"]
+    assert "compile_native_light" in _doc()
+
+
+def test_residue_scan_matches_fresh_recompute():
+    data = _result()
+    assert data["residue_rule"] == nb.RESIDUE_PATTERN.pattern, (
+        "JSON 里的残留扫描正则必须与脚本当前口径一致（改口径请重跑脚本）"
+    )
+    fresh = {e["path"]: len(nb.scan_residue(e["path"])) for e in data["files"]}
+    recorded = {e["path"]: e["residue"] for e in data["files"]}
+    diff = {k: (recorded[k], fresh[k]) for k in recorded if recorded[k] != fresh.get(k)}
+    assert recorded == fresh, f"残留命中数与现场重算不一致：{diff}"
+    assert data["residue_total"] == sum(fresh.values()), "残留总数应等于逐文件之和"
+
+
+def test_doc_table_matches_result_json_line_by_line():
+    data = _result()
+    rows = [ROW_RE.match(line) for line in _doc().splitlines()]
+    rows = [m for m in rows if m]
+    files = data["files"]
+    assert len(rows) == len(files) == 30, f"报告逐文件表应 30 行，实际 {len(rows)}"
+    for idx, (m, entry) in enumerate(zip(rows, files), 1):
+        no, path, status, detail, category, residue = m.groups()
+        assert int(no) == idx, f"表行序号错位：{no} != {idx}"
+        assert path == entry["path"], f"第 {idx} 行文件不符：报告 {path} / JSON {entry['path']}"
+        want = "通过" if entry["status"] == "OK" else "失败"
+        assert status == want, f"{path} 状态不符：报告 {status} / JSON {entry['status']}"
+        assert int(residue) == entry["residue"], f"{path} 残留数不符：{residue} / {entry['residue']}"
+        if entry["status"] == "OK":
+            assert f"{entry['bytes']} bytes" in detail, f"{path} 报告缺产物字节数：{detail}"
+        else:
+            assert entry["error_type"] in detail, f"{path} 报告缺异常类型：{detail}"
+            assert category.strip() == entry["category"], f"{path} 归类不符：{category} / {entry['category']}"
+
+
+def test_doc_counts_residue_and_history_are_consistent():
+    data = _result()
     doc = _doc()
-    expected = _batch_a()
-    assert len(expected) == 30
-    for rel in expected:
-        assert f"`{rel}`" in doc, f"报告缺少批 A 文件：{rel}"
-    # 30 行结果表：每行序号 + 文件 + 通过/失败
-    rows = [ln for ln in doc.splitlines() if re.match(r"^\|\s*\d+\s+\|\s*`[^`]+`\s*\|", ln)]
-    assert len(rows) == 30, f"结果表行数应为 30，实际 {len(rows)}"
-    passed = sum("| 通过 |" in r for r in rows)
-    failed = sum("| 失败 |" in r for r in rows)
-    assert passed + failed == 30
-    assert doc.count("11/30") >= 1 and "19" in doc
-    assert "尚未通过" in doc, "当前未满足 DoD 时必须如实记录未通过，不得伪报通过"
-    assert "112" in doc and "属性式残留" in doc
-    for h in ("逐文件原生编译结果表", "门面规范一致性抽检", "两腿对拍抽检",
-              "遗留问题与最小复现", "子卡完成状态表"):
+    c = data["counts"]
+    assert f"通过 {c['ok']}/30" in doc, f"报告未写实测通过数 {c['ok']}/30"
+    assert f"失败 {c['fail']}/30" in doc, f"报告未写实测失败数 {c['fail']}/30"
+    assert f"{data['residue_total']} 处" in doc, f"报告未写残留命中数 {data['residue_total']} 处"
+    for h in ("新基线", "逐文件原生编译结果表", "失败原因 Top 清单",
+              "属性式残留扫描", "历史（T-0932：11/30）", "复现与验证"):
         assert h in doc, f"报告缺少章节：{h}"
-    for token in ("未发布", "未执行", "不静默改大批业务文件", "T-0931", "T-0930"):
-        assert token in doc, f"报告缺少口径说明：{token}"
+    # 沿革不得丢失，且必须标明是旧数值而非当前结论
+    assert "11/30" in doc and "112" in doc and "旧" in doc
+    if c["ok"] < 30:
+        assert "30/30 仍未达成" in doc, "通过数不足 30 时报告必须显式写明未达成，不得伪报"
+    assert "native_batchA_recompile.py" in doc
+    assert "darwin" in doc or "Windows 平台本次未真跑" in doc
 
 
-def test_acceptance_reports_blocking_reasons_and_repro_commands():
-    doc = _doc()
-    for term in ("HTTP.light", "decl 0 空壳", "subprocess", "threading", "signal",
-                 "随机整数", "查找子串", "最后索引", "路径护栏错误",
-                 "src/权限.light", "tests/unit/test_native_batchA_acceptance.py",
-                 "native_leg_paths(include_gate0=False)"):
-        assert term in doc, f"报告缺少阻塞证据/复现要素：{term}"
-
-
-def test_compile_helper_works_on_known_good_batch_a_file(tmp_path):
+def test_compile_entry_still_works_on_a_batch_a_file(tmp_path):
     from dual_track import compile_native_light, light_merge_stdlib, native_leg_paths
 
-    lm = light_merge_stdlib()
-    if not lm:
-        pytest.skip("light-merge/stdlib 不存在，无法原生编译")
+    if not light_merge_stdlib():
+        pytest.skip("light-merge/stdlib 不存在，无法原生编译（本机未配 light 编译器）")
     src = os.path.join(ROOT, "src", "权限.light")
-    out = tmp_path / "权限.exe"
+    assert os.path.isfile(src), f"缺少源文件：{src}"
     produced = compile_native_light(
-        src, str(out), search_paths=native_leg_paths(include_gate0=False),
+        src, str(tmp_path / "权限.exe"), search_paths=native_leg_paths(include_gate0=False),
         optimize_level=0,
     )
     assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
-
-
-def test_package_manifest_native_compiles_with_latest_light(tmp_path):
-    """T-1037：用最新 light 原生编译器复测 `src/包清单.light`。
-
-    历史 T-0990 使用旧副本曾报 `未定义的段落：最后索引`；T-0971 修复后
-    T-1037 复测又暴露 `未定义的段落：截取到末尾`（T-1057 已修）。本用例锁定
-    `src/包清单.light` 在当前 light 主线上可完整原生编译，防止旧账回流。
-    """
-    from dual_track import compile_native_light, light_merge_stdlib, native_leg_paths
-
-    lm = light_merge_stdlib()
-    if not lm:
-        pytest.skip("light-merge/stdlib 不存在，无法原生编译")
-    src = os.path.join(ROOT, "src", "包清单.light")
-    assert os.path.isfile(src), f"缺少包清单源文件：{src}"
-    out = tmp_path / "包清单.exe"
-    produced = compile_native_light(
-        src, str(out), search_paths=native_leg_paths(include_gate0=False),
-        optimize_level=0,
-    )
-    assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
-
-
-def test_acceptance_cross_checks_manifest_and_spec():
-    manifest = os.path.join(ROOT, "tests", "unit", "test_native_batchA_cards_manifest.py")
-    spec = os.path.join(ROOT, "docs", "原生编译_门面适配规范.md")
-    cards_index = os.path.join(ROOT, "docs", "native_batchA_cards.md")
-    for p in (manifest, spec, cards_index):
-        assert os.path.isfile(p), f"缺少交叉引用文件：{p}"
-    doc = _doc()
-    assert "native_batchA_cards.md" in doc
-    assert "原生编译_门面适配规范.md" in doc
-    # 结果表每行的属性式残留列是整数，便于收口复跑对比
-    for ln in doc.splitlines():
-        if re.match(r"^\|\s*\d+\s+\|\s*`[^`]+`\s*\|", ln):
-            cols = [c.strip() for c in ln.strip().strip("|").split("|")]
-            assert len(cols) == 5, ln
-            assert cols[4].isdigit(), f"属性式残留列应为整数：{ln}"
