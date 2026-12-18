@@ -83,6 +83,28 @@ def test_compile_helper_works_on_known_good_batch_a_file(tmp_path):
     assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
 
 
+def test_package_manifest_native_compiles_with_latest_light(tmp_path):
+    """T-1037：用最新 light 原生编译器复测 `src/包清单.light`。
+
+    历史 T-0990 使用旧副本曾报 `未定义的段落：最后索引`；T-0971 修复后
+    T-1037 复测又暴露 `未定义的段落：截取到末尾`（T-1057 已修）。本用例锁定
+    `src/包清单.light` 在当前 light 主线上可完整原生编译，防止旧账回流。
+    """
+    from dual_track import compile_native_light, light_merge_stdlib, native_leg_paths
+
+    lm = light_merge_stdlib()
+    if not lm:
+        pytest.skip("light-merge/stdlib 不存在，无法原生编译")
+    src = os.path.join(ROOT, "src", "包清单.light")
+    assert os.path.isfile(src), f"缺少包清单源文件：{src}"
+    out = tmp_path / "包清单.exe"
+    produced = compile_native_light(
+        src, str(out), search_paths=native_leg_paths(include_gate0=False),
+        optimize_level=0,
+    )
+    assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
+
+
 def test_acceptance_cross_checks_manifest_and_spec():
     manifest = os.path.join(ROOT, "tests", "unit", "test_native_batchA_cards_manifest.py")
     spec = os.path.join(ROOT, "docs", "原生编译_门面适配规范.md")
