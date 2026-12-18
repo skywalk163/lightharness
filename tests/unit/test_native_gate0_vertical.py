@@ -2,8 +2,9 @@
 """T-0929/T-0958/T-0972 门禁：原生编译 Gate 0 模块级竖切复跑（选择器 + 流式
 + HTTP服务端 + 最小驱动 + Gate0 专用 ssl/codecs 最小桩），并固化复跑后的 Go/No-Go 证据。
 
-最新复跑结论（T-0972，2026-12-17）：**No-Go（T-0958 生成器阻塞已解除，剩余阻塞
-前移到异步内建 `并发等待` 缺失与最小驱动调用形态/运行时探针）。**
+最新复跑结论（2026-12-17，修复后）：**Go（7 对象全部原生编译 OK，最小驱动
+HTTP 并发回声 + chunked SSE 回环真跑通过：ECHO_COUNT=4、SSE_STATUS=200、
+SSE_FRAMES=3）。**
 T-0954/T-0955/T-0956/T-0957 四项修复合入后，T-0971（light 提交 `dbe738718`）解除
 `否则 如果`（elif）生成点预扫与类内异步生成器：
   1. Gate0 专用 ssl/codecs 最小桩纯光明（零 py-import）且可逐模块原生编译；
@@ -104,8 +105,8 @@ def test_gate0_search_paths_isolated_from_batch0():
             name, resolved)
 
 
-def test_gate0_compile_matrix_and_remaining_blocker(tmp_path):
-    """T-0972 复跑 7 对象编译矩阵：6 OK + 1 FAIL（剩余阻断为 并发等待 未定义）。"""
+def test_gate0_compile_matrix_and_loopback_go(tmp_path):
+    """修复后 Gate 0 复跑：7 对象编译全 OK，最小驱动回环真跑通过（Go）。"""
     items = (
         (os.path.join(GATE0_DIR, "ssl.light"), "gate0/ssl"),
         (os.path.join(GATE0_DIR, "codecs.light"), "gate0/codecs"),
@@ -120,28 +121,22 @@ def test_gate0_compile_matrix_and_remaining_blocker(tmp_path):
         ok, produced, err = _compile_outcome(src, tmp_path / (label.replace("/", "_") + ".exe"))
         matrix[label] = {"ok": ok, "produced": produced, "error": err}
 
-    # T-0971 已解除 elif 生成点预扫与类内异步生成器：前 6 项均应原生编译 OK
-    for label in ("gate0/ssl", "gate0/codecs", "选择器", "HTTP服务端", "流式", "最小复现"):
+    for label in ("gate0/ssl", "gate0/codecs", "选择器", "HTTP服务端", "流式", "最小复现", "最小驱动"):
         assert matrix[label]["ok"], f"{label} 应可原生编译: {matrix[label]['error']}"
         assert os.path.isfile(matrix[label]["produced"])
         assert os.path.getsize(matrix[label]["produced"]) > 0
 
-    # T-0972 复跑后的剩余编译阻塞（light-merge 编译器单点）：
-    # `等待 并发等待(任务们)` 的 `并发等待` 在原生 typed 后端无内建映射。
-    entry = matrix["最小驱动"]
-    assert entry["ok"] is False, (
-        "最小驱动意外可编：若编译器已补 并发等待，请按 Go 路径升级断言与报告"
-    )
-    err = entry["error"]
-    assert err.startswith("NotImplementedError: "), err
-    assert "未定义的段落：并发等待" in err, err
-    assert "原生后端暂不支持" in err, err
-    assert "YieldStmt" not in err, (
-        "T-0954 已解除 YieldStmt 缺口；不得再把旧根因当当前阻塞: " + err
-    )
-    assert "生成器「HTTP客户端.按行读取」" not in err, (
-        "T-0971 已解除 elif 生成点预扫缺口: " + err
-    )
+    # 最小驱动真跑：HTTP 并发回声 + chunked SSE 回环（Gate 0 Go 口径）
+    p = dt.run_native(matrix["最小驱动"]["produced"], cwd=str(tmp_path), timeout=20)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "ECHO_COUNT=4" in p.stdout, p.stdout + p.stderr
+    assert 'ECHO_FIRST=[200, "echo:GET:/echo:0"]' in p.stdout, p.stdout + p.stderr
+    assert "SSE_STATUS=200" in p.stdout, p.stdout + p.stderr
+    sse_frames = [
+        ln.split("=", 1)[1].strip()
+        for ln in p.stdout.splitlines() if ln.startswith("SSE_FRAMES=")
+    ]
+    assert sse_frames and int(sse_frames[0]) >= 3, p.stdout + p.stderr
 
 
 def test_gate0_minimal_repro_compiles_and_runs_bytes_2(tmp_path):
