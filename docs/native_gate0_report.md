@@ -507,4 +507,7 @@ SSE_FRAMES=3
 - `tests/unit/test_native_gate0_vertical.py` 已升级为 Go 口径：
   `test_gate0_compile_matrix_and_loopback_go` 验证 7 项编译 OK 且最小驱动真跑
   输出 `ECHO_COUNT=4`、`SSE_STATUS=200`、`SSE_FRAMES>=3`。
-- 下一步：按 `docs/native_batchA_cards.md` 顺延发布批 A 30 张子卡（三泳道并行）。
+- 2026-12-18 合入主线后复跑（`LIGHT_MERGE` 指向 light main `92af51706`）：
+  `loopback_go` 通过（66.81s），其余 8 项通过（65.87s），Gate0 竖切共 9 项全绿。
+- 下一步：按 `docs/批A剩余阻塞_收口清单.md` 发布并推进阻塞收口卡，随后重跑批 A
+  逐文件编译与门禁；批 A 30/30 子卡已关闭，但收口验收仍以真实编译结果为准。

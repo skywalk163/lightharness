@@ -1,15 +1,15 @@
 # lightharness 独立 EXE 发布现状
 
-> 更新时间：2026-12-16（T-0943）。本文件记录历史实测结论与当前原生编译发布状态；
-> 未验证/被阻断项一律如实标注，不伪报已有可用独立 EXE。
+> 更新时间：2026-12-18（Gate 0 修复与批 A 子卡落地后）。本文件记录历史实测结论与当前
+> 原生编译发布状态；未验证/被阻断项一律如实标注，不伪报已有可用独立 EXE。
 
-## 1. 当前结论（2026-12-16）
+## 1. 当前结论（2026-12-18）
 
 | 方案 | 状态 | 说明 |
 | --- | --- | --- |
 | 源码运行 `python 运行.py ...` | ✅ 当前可用 | 需 Python 3.10+ 与兄弟目录 `light`、`lightplugin` |
 | 光明原生编译纯计算程序 | ✅ 已验证 | 最小 Light 程序可原生编译为 EXE 并运行（T-0940 smoke） |
-| 光明原生编译完整 Web/Agent 服务 | ⛔ 阻断（Gate 0 No-Go） | 类方法内 `生成`（YieldStmt）、对象式 socket/selectors、`codecs` 工厂未支持；批 A 11/30 编译通过，批 B 异步组件依赖 asyncio |
+| 光明原生编译完整 Web/Agent 服务 | 🟡 Gate 0 已 Go，批 A 收口未完成 | Gate 0 最小驱动回环真跑通过（`ECHO_COUNT=4`、`SSE_STATUS=200`、`SSE_FRAMES=3`）；批 A 30/30 子卡已执行关闭，但剩余门面/空壳/原生缺陷待按 `docs/批A剩余阻塞_收口清单.md` 收口，批 B/C 异步组件与发布签名仍未完成 |
 | Nuitka 混合 / 回退（D1 路线 B） | ⚠️ 备用路线 | 保留同一 CLI 与 health 契约，原生止损时回退，不静默切换 |
 | PyInstaller 打包中文模块 | ⚠️ 受阻（历史） | Windows GBK 下中文模块名乱码；launcher UTF-8 部分通但 asyncio 依赖未打全 |
 
@@ -27,15 +27,13 @@
 
 ## 3. 为什么 Web 服务器暂时不能编译成独立 exe（当前根因）
 
-1. **原生后端能力边界**：Gate 0（T-0929）确认类方法内 `生成`（YieldStmt）不被支持，
-   `stdlib/流式.light` 直接阻断；对象式 socket/selector 方法链与
-   `codecs.getincrementaldecoder("utf-8")()` 链式工厂不支持；
+1. **批 A 收口未完成**：30 张批 A 子卡已执行并关闭，但逐文件原生编译仍受
+   `docs/批A剩余阻塞_收口清单.md` 所列缺口阻断：`threading`/`subprocess` 与
+   `os.replace`/`os.getpid` 门面、传递依赖空壳模块 `随机`/`字符串处理`/`外部命令`，
+   以及 `open().readline()`、模式校验器等原生运行时缺陷；
 2. **异步组件依赖**：`src/重试.light`、`src/中止.light`、`src/异步代理.light` 等仍
    导入 Python `asyncio`，`异步子进程`/`异步PTY` 依赖 `进程树`/`伪终端`；
-3. **批 A 门面未收口**：30 个批 A 文件中 11 个可原生编译，19 个失败（空壳模块
-   `HTTP`/`字符串处理`/`外部命令`/`随机`，未处理 Python 导入 `subprocess`/`signal`/
-   `threading`/`locale`/`math`/`ssl`，以及“未定义的段落”等），详见
-   `docs/native_batchA_acceptance.md`；
+3. **发布收尾**：批 B/C 原生重写、双轨对拍与四平台构建签名/公证尚未完成；
 4. **中文模块名与 stdlib 依赖链**：历史 PyInstaller 问题仍作为发布打包注意事项保留。
 
 ## 4. 发布路线与定档（D1 / D2a / D2b / D3）
