@@ -1,22 +1,22 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-18T21:38:42",
-  "duration_seconds": 93.1,
+  "generated_at": "2026-12-18T23:54:08",
+  "duration_seconds": 195.3,
   "baseline": {
-    "lightharness_commit": "fa2b0ea",
-    "light_commit": "abaf9646",
-    "light_root": "/Users/skywalk/dswork/light-merge",
-    "light_merge_stdlib": "/Users/skywalk/dswork/light-merge/stdlib",
-    "platform": "darwin",
-    "python": "3.12.9",
-    "light_clang": "/Users/skywalk/tools/native-clang/clang",
+    "lightharness_commit": "db17ea2",
+    "light_commit": "d58358fd1",
+    "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
+    "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
+    "platform": "win32",
+    "python": "3.13.14",
+    "light_clang": "C:/Program Files/LLVM/bin/clang.exe",
     "native_leg_paths": [
-      "/Users/skywalk/.hive/wt/doubao-mac/T-1071/native_stubs",
-      "/Users/skywalk/.hive/wt/doubao-mac/T-1071/src",
-      "/Users/skywalk/.hive/wt/doubao-mac/T-1071/stdlib",
-      "/Users/skywalk/dswork/light-merge/stdlib",
-      "/Users/skywalk/.hive/wt/doubao-mac/T-1071/src",
-      "/Users/skywalk/.hive/wt/doubao-mac/T-1071/stdlib"
+      "G:\\dswork\\duan-light-merge\\lightharness\\native_stubs",
+      "G:\\dswork\\duan-light-merge\\lightharness\\src",
+      "G:\\dswork\\duan-light-merge\\lightharness\\stdlib",
+      "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
+      "G:\\dswork\\duan-light-merge\\lightharness\\src",
+      "G:\\dswork\\duan-light-merge\\lightharness\\stdlib"
     ]
   },
   "compile_entry": "native_stubs.dual_track.compile_native_light(search_paths=native_leg_paths(include_gate0=False) + [src, stdlib], optimize_level=0)",
@@ -24,8 +24,8 @@
   "residue_total": 19,
   "counts": {
     "total": 30,
-    "ok": 13,
-    "fail": 17,
+    "ok": 15,
+    "fail": 15,
     "skipped": 0
   },
   "files": [
@@ -40,10 +40,10 @@
     {
       "path": "src/mcp客户端.light",
       "status": "FAIL",
-      "error_type": "NativeImportError",
-      "error": "模块 'HTTP' 的 'stdlib/HTTP.light' 是 decl 0 空壳（实现在同名 'stdlib/HTTP.py'）。原生腿不加载 Python 实现，请在 .light 里提供真实实现后再导入。 【诊断】源码文本级粗数：段落 0 / 类 0（确为无声明清单）。",
+      "error_type": "NotImplementedError",
+      "error": "未定义的段落：造资源请求（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64编码, Base64解码, HTML编码, HTML解码, HTTPDelete, HTTPPost, HTTPPost流式 等共 402 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
-      "category": "缺门面"
+      "category": "语法不兼容"
     },
     {
       "path": "src/web服务器.light",
@@ -63,28 +63,26 @@
     },
     {
       "path": "src/会话存储.light",
-      "status": "FAIL",
-      "error_type": "NativeImportError",
-      "error": "模块 '线程' 的 'stdlib/线程.light' 是 decl 0 空壳（实现在同名 'stdlib/线程.py'）。原生腿不加载 Python 实现，请在 .light 里提供真实实现后再导入。 【诊断】源码文本级粗数：段落 0 / 类 0（确为无声明清单）。",
-      "residue": 2,
-      "category": "缺门面"
+      "status": "OK",
+      "bytes": 1435648,
+      "residue": 2
     },
     {
       "path": "src/公共地址.light",
       "status": "OK",
-      "bytes": 1157432,
+      "bytes": 1391616,
       "residue": 0
     },
     {
       "path": "src/前置元数据.light",
       "status": "OK",
-      "bytes": 1056840,
+      "bytes": 1285632,
       "residue": 0
     },
     {
       "path": "src/包清单.light",
       "status": "OK",
-      "bytes": 1239928,
+      "bytes": 1474048,
       "residue": 0
     },
     {
@@ -98,16 +96,14 @@
     {
       "path": "src/审批.light",
       "status": "OK",
-      "bytes": 780696,
+      "bytes": 989184,
       "residue": 0
     },
     {
       "path": "src/工具.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：取可选（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64编码, Base64解码, HTML编码, HTML解码, JSONSchema验证, JSON合并, JSON提取值 等共 333 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 3241472,
+      "residue": 0
     },
     {
       "path": "src/工具_bash.light",
@@ -121,7 +117,7 @@
       "path": "src/工具_搜索文件.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：取可选（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64编码, Base64解码, HTML编码, HTML解码, JSONSchema验证, JSON合并, JSON提取值 等共 381 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
+      "error": "未定义的段落：主目录（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64编码, Base64解码, HTML编码, HTML解码, JSONSchema验证, JSON合并, JSON提取值 等共 381 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
       "category": "语法不兼容"
     },
@@ -137,15 +133,15 @@
       "path": "src/总入口.light",
       "status": "FAIL",
       "error_type": "NativeImportError",
-      "error": "模块 'HTTP' 的 'stdlib/HTTP.light' 是 decl 0 空壳（实现在同名 'stdlib/HTTP.py'）。原生腿不加载 Python 实现，请在 .light 里提供真实实现后再导入。 【诊断】源码文本级粗数：段落 0 / 类 0（确为无声明清单）。",
+      "error": "'任务控制' 导入了 Python 生态/标准库模块 'signal'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'signal' 提供同",
       "residue": 0,
-      "category": "缺门面"
+      "category": "缺内建"
     },
     {
       "path": "src/技能目录.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：取可选（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码, Base64URL编码, Base64URL解码, Base64编码 等共 544 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified ",
+      "error": "未定义的段落：排序列表（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码, Base64URL编码, Base64URL解码, Base64编码 等共 544 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified",
       "residue": 0,
       "category": "语法不兼容"
     },
@@ -160,7 +156,7 @@
     {
       "path": "src/权限.light",
       "status": "OK",
-      "bytes": 549496,
+      "bytes": 747520,
       "residue": 0
     },
     {
@@ -174,13 +170,13 @@
     {
       "path": "stdlib/JSONL.light",
       "status": "OK",
-      "bytes": 581856,
+      "bytes": 788992,
       "residue": 0
     },
     {
       "path": "stdlib/事件总线.light",
       "status": "OK",
-      "bytes": 383992,
+      "bytes": 576512,
       "residue": 2
     },
     {
@@ -202,37 +198,37 @@
     {
       "path": "stdlib/套接字.light",
       "status": "OK",
-      "bytes": 403112,
+      "bytes": 588288,
       "residue": 10
     },
     {
       "path": "stdlib/字符串工具轻量.light",
       "status": "OK",
-      "bytes": 1124392,
+      "bytes": 1358336,
       "residue": 0
     },
     {
       "path": "stdlib/度量.light",
       "status": "OK",
-      "bytes": 1106536,
+      "bytes": 1340416,
       "residue": 0
     },
     {
       "path": "stdlib/插件.light",
       "status": "OK",
-      "bytes": 466896,
+      "bytes": 667648,
       "residue": 0
     },
     {
       "path": "stdlib/日期时间轻量.light",
       "status": "OK",
-      "bytes": 350936,
+      "bytes": 533504,
       "residue": 0
     },
     {
       "path": "stdlib/模式校验.light",
       "status": "OK",
-      "bytes": 1188320,
+      "bytes": 1426432,
       "residue": 0
     },
     {
