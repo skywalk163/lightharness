@@ -101,6 +101,8 @@ def test_native_system_interface_facade(tmp_path):
     target = tmp_path / "sysif_dir"
     target.mkdir()
     real = os.path.realpath(str(target))
+    # 嵌入 .light 字符串字面量：Windows 路径含反斜杠，需转义（否则 \t 等被当转义序列）
+    real_src = real.replace("\\", "\\\\")
     probe = tmp_path / "probe_sysif.light"
     probe.write_text(
         '从 系统接口 导入 切换工作目录, 是绝对路径\n\n'
@@ -114,7 +116,7 @@ def test_native_system_interface_facade(tmp_path):
         '  打印("C1=" + 转字符串(当前目录() == "%s"))\n'
         '  切换工作目录(原)\n'
         '  打印("C2=" + 转字符串(当前目录() == 原))\n\n'
-        '主()\n' % (real, real),
+        '主()\n' % (real_src, real_src),
         encoding="utf-8", newline="\n",
     )
     exe = _compile(str(probe), str(tmp_path / "probe_sysif.exe"))
@@ -123,9 +125,13 @@ def test_native_system_interface_facade(tmp_path):
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     assert lines == ["A1=真", "A2=假", "A3=假", "A4=真", "C1=真", "C2=真"], lines
     # POSIX 三例与 os.path.isabs 对拍（`C:/x` 的平台差异见文件头说明）
-    assert os.path.isabs("/tmp") is True
-    assert os.path.isabs("tmp/x") is False
-    assert os.path.isabs("") is False
+    if os.name != "nt":
+        assert os.path.isabs("/tmp") is True
+        assert os.path.isabs("tmp/x") is False
+        assert os.path.isabs("") is False
+    else:
+        assert os.path.isabs("C:/x") is True
+        assert os.path.isabs("tmp/x") is False
 
 
 # ---------------------------------------------------------------------------

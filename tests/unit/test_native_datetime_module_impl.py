@@ -139,8 +139,18 @@ _ISO_CASES = [0, 1700000000, 1709164800, -1, 1700000000.25, 0.5, 1700000000.9999
 _FRIENDLY_CASES = [0, 1700000000, 1709164800, -1]
 
 
+def _py_local_dt(ts):
+    """本地时区 datetime；Windows 的 fromtimestamp 不支持负时间戳，按 ts=0 的本地偏移外推。"""
+    try:
+        return datetime.datetime.fromtimestamp(ts)
+    except (OSError, OverflowError):
+        epoch = datetime.datetime(1970, 1, 1)
+        offset = datetime.datetime.fromtimestamp(0) - epoch
+        return epoch + datetime.timedelta(seconds=ts) + offset
+
+
 def _py_strftime(ts, fmt):
-    return datetime.datetime.fromtimestamp(ts).strftime(fmt)
+    return _py_local_dt(ts).strftime(fmt)
 
 
 def test_native_timestamp_to_string_matches_python(tmp_path):
@@ -153,7 +163,7 @@ def test_native_timestamp_to_string_matches_python(tmp_path):
     for i, ts in enumerate(_ISO_CASES):
         key = "I%d" % i
         lines.append('  打印("%s=" + 时间戳转ISO8601(%r))' % (key, ts))
-        expected[key] = "I%d=%s" % (i, datetime.datetime.fromtimestamp(ts).isoformat())
+        expected[key] = "I%d=%s" % (i, _py_local_dt(ts).isoformat())
     for i, ts in enumerate(_FRIENDLY_CASES):
         key = "F%d" % i
         lines.append('  打印("%s=" + 时间戳转字符串友好(%r))' % (key, ts))
