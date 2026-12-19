@@ -1,10 +1,10 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-19T21:07:57",
-  "duration_seconds": 501.3,
+  "generated_at": "2026-12-20T01:12:34",
+  "duration_seconds": 1101.5,
   "baseline": {
-    "lightharness_commit": "088ad70",
-    "light_commit": "a5a40eeb1",
+    "lightharness_commit": "bdb1e3c",
+    "light_commit": "a70514c34",
     "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
     "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
     "platform": "win32",
@@ -24,77 +24,75 @@
   "residue_total": 16,
   "counts": {
     "total": 30,
-    "ok": 28,
-    "fail": 2,
+    "ok": 30,
+    "fail": 0,
     "skipped": 0
   },
   "files": [
     {
       "path": "src/agent.light",
       "status": "OK",
-      "bytes": 2531328,
+      "bytes": 2533376,
       "residue": 0
     },
     {
       "path": "src/mcp客户端.light",
       "status": "OK",
-      "bytes": 4178432,
+      "bytes": 4180480,
       "residue": 0
     },
     {
       "path": "src/web服务器.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 36246528,
+      "residue": 0
     },
     {
       "path": "src/任务控制.light",
       "status": "OK",
-      "bytes": 1322496,
+      "bytes": 1324032,
       "residue": 0
     },
     {
       "path": "src/会话存储.light",
       "status": "OK",
-      "bytes": 1454080,
+      "bytes": 1456128,
       "residue": 2
     },
     {
       "path": "src/公共地址.light",
       "status": "OK",
-      "bytes": 1411072,
+      "bytes": 1413120,
       "residue": 0
     },
     {
       "path": "src/前置元数据.light",
       "status": "OK",
-      "bytes": 1305088,
+      "bytes": 1307136,
       "residue": 0
     },
     {
       "path": "src/包清单.light",
       "status": "OK",
-      "bytes": 1493504,
+      "bytes": 1495552,
       "residue": 0
     },
     {
       "path": "src/压缩E5.light",
       "status": "OK",
-      "bytes": 1890816,
+      "bytes": 1892864,
       "residue": 0
     },
     {
       "path": "src/审批.light",
       "status": "OK",
-      "bytes": 1008640,
+      "bytes": 1010176,
       "residue": 0
     },
     {
       "path": "src/工具.light",
       "status": "OK",
-      "bytes": 3260928,
+      "bytes": 3262464,
       "residue": 0
     },
     {
@@ -106,22 +104,20 @@
     {
       "path": "src/工具_搜索文件.light",
       "status": "OK",
-      "bytes": 3770880,
+      "bytes": 3772416,
       "residue": 0
     },
     {
       "path": "src/工具_路径安全.light",
       "status": "OK",
-      "bytes": 904192,
+      "bytes": 906240,
       "residue": 0
     },
     {
       "path": "src/总入口.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 27394048,
+      "residue": 0
     },
     {
       "path": "src/技能目录.light",
@@ -138,7 +134,7 @@
     {
       "path": "src/权限.light",
       "status": "OK",
-      "bytes": 766464,
+      "bytes": 768512,
       "residue": 0
     },
     {
@@ -150,67 +146,67 @@
     {
       "path": "stdlib/JSONL.light",
       "status": "OK",
-      "bytes": 807936,
+      "bytes": 809984,
       "residue": 0
     },
     {
       "path": "stdlib/事件总线.light",
       "status": "OK",
-      "bytes": 595456,
+      "bytes": 597504,
       "residue": 2
     },
     {
       "path": "stdlib/代理工具集.light",
       "status": "OK",
-      "bytes": 1864192,
+      "bytes": 1866240,
       "residue": 0
     },
     {
       "path": "stdlib/代理运行时.light",
       "status": "OK",
-      "bytes": 2915840,
+      "bytes": 2917376,
       "residue": 0
     },
     {
       "path": "stdlib/套接字.light",
       "status": "OK",
-      "bytes": 607232,
+      "bytes": 609280,
       "residue": 10
     },
     {
       "path": "stdlib/字符串工具轻量.light",
       "status": "OK",
-      "bytes": 1377792,
+      "bytes": 1379840,
       "residue": 0
     },
     {
       "path": "stdlib/度量.light",
       "status": "OK",
-      "bytes": 1359872,
+      "bytes": 1361920,
       "residue": 0
     },
     {
       "path": "stdlib/插件.light",
       "status": "OK",
-      "bytes": 687104,
+      "bytes": 689152,
       "residue": 0
     },
     {
       "path": "stdlib/日期时间轻量.light",
       "status": "OK",
-      "bytes": 590336,
+      "bytes": 592384,
       "residue": 0
     },
     {
       "path": "stdlib/模式校验.light",
       "status": "OK",
-      "bytes": 1445376,
+      "bytes": 1447424,
       "residue": 0
     },
     {
       "path": "stdlib/路径护栏.light",
       "status": "OK",
-      "bytes": 682496,
+      "bytes": 684032,
       "residue": 0
     }
   ]
