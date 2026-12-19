@@ -20,7 +20,8 @@
 
 从 re 导入 re_替换
 # T-1083：移除 Python 生态导入 math；nextafter 改为下方纯光明 ULP 等价实现。
-导入 datetime
+# T-1094：移除 Python 生态导入 datetime；epoch 毫秒 → UTC ISO 改走 日期时间轻量.格式化UTC时间。
+从 日期时间轻量 导入 格式化UTC时间
 从 JSON 导入 解析JSON, 序列化JSON
 从 会话查询 导入 头取字段, 抽取事件文本
 
@@ -399,10 +400,8 @@
 
 # 格式化时间：epoch 毫秒 → UTC ISO 8601（对齐 new Date(value).toISOString）
 段落 格式化时间(值):
-  # T-0930 §4 缺口登记(T-1001)：datetime 无原生门面，暂保留原调用
-  设 时刻对象 为 datetime.datetime.fromtimestamp(值 / 1000, datetime.timezone.utc)
-  设 毫秒文本 为 截取(时刻对象.strftime("%f"), 0, 3)
-  返回 时刻对象.strftime("%Y-%m-%dT%H:%M:%S") + "." + 毫秒文本 + "Z"
+  # T-1094：去 datetime；纯光明算术换算（口径与 fromtimestamp(ms/1000, timezone.utc) 对齐）
+  返回 格式化UTC时间(值)
 
 # 可用性文本（对齐 availabilityText：live/persisted 子集，空 → unavailable）
 段落 可用性文本(记录):
