@@ -1,10 +1,10 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-19T19:27:01",
-  "duration_seconds": 560.7,
+  "generated_at": "2026-12-19T21:07:57",
+  "duration_seconds": 501.3,
   "baseline": {
-    "lightharness_commit": "fc7123d",
-    "light_commit": "b40e1f8b4",
+    "lightharness_commit": "088ad70",
+    "light_commit": "a5a40eeb1",
     "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
     "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
     "platform": "win32",
@@ -45,7 +45,7 @@
       "path": "src/web服务器.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：读取行（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
+      "error": "未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
       "category": "语法不兼容"
     },
@@ -119,7 +119,7 @@
       "path": "src/总入口.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：字典值列表（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
+      "error": "未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run",
       "residue": 0,
       "category": "语法不兼容"
     },

@@ -8,9 +8,9 @@
 
 | 项 | 值 |
 | --- | --- |
-| 仓库 | `lightharness`，`HEAD` = `fc7123d` |
-| light 编译器 | `b40e1f8b4` |
-| 日期 | 2026-12-19（采集 `2026-12-19T19:27:01`，全量真编译耗时 560.7s） |
+| 仓库 | `lightharness`，`HEAD` = `088ad70` |
+| light 编译器 | `a5a40eeb1` |
+| 日期 | 2026-12-19（采集 `2026-12-19T21:07:57`，全量真编译耗时 501.3s） |
 | 平台 | `win32`，Python `3.13.14`，`LIGHT_CLANG` = `C:/Program Files/LLVM/bin/clang.exe` |
 | 编译入口 | `native_stubs.dual_track.compile_native_light(search_paths=native_leg_paths(include_gate0=False) + [src, stdlib], optimize_level=0)` |
 | 文件清单 | `tests/fixtures/native_phase0/inventory_55.json` 中 `batch == "批A"` 的 30 个文件 |
@@ -20,13 +20,13 @@
 
 - 逐文件原生真编译：**通过 28/30，失败 2/30**（0 跳过、0 伪造）。
 - 属性式残留扫描（T-0930 §3.2 同正则、同跳过规则）：**16 处**。
-- 相对上一轮（2026-12-19 傍晚 Windows 25/30、残留 16 处）：**通过 25 → 28（+3），残留 16 → 16**；
-  上一轮 5 个失败中 3 个转通过（`stdlib/路径护栏.light`、`stdlib/代理工具集.light`、`stdlib/代理运行时.light`），其余 2 个首错继续前移；**30/30 仍未达成**，不宣称“批 A 通过”。
-- 本轮落地（T-1108/T-1113 light：捕获块 `跳过` 终止、类方法无前缀兄弟调用、`路径存在` 内建、`在/不在/包含` 成员判断、`repr`、`字符串截取`、`是负零` + 一元负号 fneg；T-1109/T-1114 lightharness：`stdlib/日期时间.light` 真实实现、`stdlib/系统接口.light` 门面、`stdlib/环境.light` 真实实现；并在 Windows 本机补宽字符路径/空值环境变量三态/负时间戳格式化兜底）：
-  旧首错已全部消除：`路径护栏` LLVM IR 验证失败、`总入口` 造工具调用帧/是负零、`代理运行时` 类型是字符串、`代理工具集` 路径存在、`web服务器` 日期时间/环境 空壳均不再复现。旧通过 25 个全部仍通过，**无回归**。
-- 新首错（下一层，仅剩 2 个）：`src/web服务器.light` → `未定义的段落：读取行`（缺原生内建，Python 腿 `builtins.py:453`）；
-  `src/总入口.light` → `未定义的段落：字典值列表`（`src/总入口.light:63` 从 内置核心字典 只导入 字典键列表/字典包含键/字典获取，`src/代理团队.light:188` 等调用 字典值列表；`.light:32` 已有实现但未进导入链）。
-- 本次在 **Windows（win32）** 上以 LLVM clang 真编译全量 30 文件（light `b40e1f8b4`，lightharness `fc7123d`），非 macOS。
+- 相对上一轮（2026-12-19 晚间 Windows 28/30、残留 16 处）：**通过 28 → 28（持平），残留 16 → 16**；
+  上一轮 2 个失败的旧首错已消除（`读取行` / `字典值列表`），首错继续前移到同一处新缺口 `未定义的段落：字符串对齐右`；**30/30 仍未达成**，不宣称“批 A 通过”。
+- 本轮落地（T-1115 light：原生内建 `读取行()` 复用 `dv_input` 处理 LF/CRLF/空行/无换行/EOF/中文；T-1116 lightharness：`src/总入口.light:63` 从 内置核心字典 导入补 `字典值列表`）：
+  旧首错已消除：`src/web服务器.light` 不再报 `读取行`；`src/总入口.light` 不再报 `字典值列表`。旧通过 28 个全部仍通过，**无回归**。
+- 新首错（下一层，2 个失败现在卡在同一处）：`src/web服务器.light` 与 `src/总入口.light` → `未定义的段落：字符串对齐右`。
+  （`stdlib/内置核心字符串.light:83` 已实现并导出 `字符串对齐右`，`src/定时.light:95` / `src/字符串替换编辑器.light:89` / `src/字符串增强.light:69` 等调用方未从 内置核心字符串 导入；另需确认 `文本.rjust` 原生方法支持。）
+- 本次在 **Windows（win32）** 上以 LLVM clang 真编译全量 30 文件（light `a5a40eeb1`，lightharness `088ad70`），非 macOS。
 
 ## 3. 逐文件原生编译结果表（30/30 覆盖）
 
@@ -34,7 +34,7 @@
 | ---: | --- | --- | --- | --- | ---: |
 | 1 | `src/agent.light` | 通过 | 2531328 bytes | — | 0 |
 | 2 | `src/mcp客户端.light` | 通过 | 4178432 bytes | — | 0 |
-| 3 | `src/web服务器.light` | 失败 | NotImplementedError: 未定义的段落：读取行（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run） | 语法不兼容 | 0 |
+| 3 | `src/web服务器.light` | 失败 | NotImplementedError: 未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run） | 语法不兼容 | 0 |
 | 4 | `src/任务控制.light` | 通过 | 1322496 bytes | — | 0 |
 | 5 | `src/会话存储.light` | 通过 | 1454080 bytes | — | 2 |
 | 6 | `src/公共地址.light` | 通过 | 1411072 bytes | — | 0 |
@@ -46,7 +46,7 @@
 | 12 | `src/工具_bash.light` | 通过 | 10509824 bytes | — | 2 |
 | 13 | `src/工具_搜索文件.light` | 通过 | 3770880 bytes | — | 0 |
 | 14 | `src/工具_路径安全.light` | 通过 | 904192 bytes | — | 0 |
-| 15 | `src/总入口.light` | 失败 | NotImplementedError: 未定义的段落：字典值列表（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run） | 语法不兼容 | 0 |
+| 15 | `src/总入口.light` | 失败 | NotImplementedError: 未定义的段落：字符串对齐右（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run | 语法不兼容 | 0 |
 | 16 | `src/技能目录.light` | 通过 | 4474368 bytes | — | 0 |
 | 17 | `src/插件安装.light` | 通过 | 2350080 bytes | — | 0 |
 | 18 | `src/权限.light` | 通过 | 766464 bytes | — | 0 |
@@ -73,8 +73,8 @@
 
 | # | 归类 | 首错 | 命中文件 | 最小复现 | 建议去向 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | 语法不兼容 | `未定义的段落：读取行` | `src/web服务器.light` | 见 JSON `files[].error`（`stdlib/总入口` 链路 `总入口.light:954` / `cli外壳.light:172` 调用） | light 原生内建补 `读取行`（stdin 读取一行，Python 腿 `stdlib/builtins.py:453`） |
-| 2 | 语法不兼容 | `未定义的段落：字典值列表` | `src/总入口.light` | 见 JSON `files[].error`（`src/代理团队.light:188` 等） | lightharness 消费方导入缺口：`src/总入口.light:63` 只导入 字典键列表/字典包含键/字典获取，补上 `字典值列表`（`stdlib/内置核心字典.light:32` 已有实现） |
+| 1 | 语法不兼容 | `未定义的段落：字符串对齐右` | `src/web服务器.light` | 见 JSON `files[].error`（导入链：`src/定时.light:95` / `src/字符串替换编辑器.light:89` / `src/字符串增强.light:69`） | lightharness 消费方导入缺口：`stdlib/内置核心字符串.light:14` 已导出、`:83` 已实现 `字符串对齐右`，调用方补 `从 内置核心字符串 导入 字符串对齐右`；并核验 `文本.rjust` 原生方法支持 |
+| 2 | 语法不兼容 | `未定义的段落：字符串对齐右` | `src/总入口.light` | 同上 | 同上（两文件共享同一导入链缺口） |
 
 ## 5. 属性式残留扫描（T-0930 §3.2 口径）
 
@@ -110,6 +110,8 @@ T-0932（2026-12-16，基线 `lightharness main=2f2b680`，Windows 机器）结�
 2026-12-19 傍晚 Windows 复跑：通过 25/30、失败 5/30、残留 16 处（T-1102/1103/1104 落地后新增 `src/工具_bash.light`）；本轮 25/30 的上一轮基线即此（本轮失败集合已整体前移到下一层首错）。
 
 2026-12-19 晚间 Windows 复跑：通过 28/30、失败 2/30、残留 16 处（T-1108/1109/1113/1114 落地并补 Windows 宽字符路径/空值环境变量/负时间戳兜底后，新增 `stdlib/路径护栏.light`、`stdlib/代理工具集.light`、`stdlib/代理运行时.light`）。
+
+2026-12-19 夜间 Windows 复跑：通过 28/30、失败 2/30、残留 16 处（T-1115/1116 落地后 `读取行`/`字典值列表` 首错消除，`web服务器` 与 `总入口` 同时前移到 `未定义的段落：字符串对齐右`）。
 
 ## 7. 复现与验证
 
