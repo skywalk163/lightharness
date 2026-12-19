@@ -19,6 +19,8 @@
 # 判据见 examples/test_共享协议.light（对齐上游 tests/frames/{v1,unknown}/*.json 与
 # protocol-frames / protocol-utilities / share-access-state / ipc-token / viewer-carrier 用例）。
 
+从 内置核心判型 导入 字符串全数字
+
 导出 共享协议版本 共享协议能力表 共享协议观看全局名 共享协议观看态表 共享协议观看可达性
 导出 共享隧道解析网关帧 共享隧道解析中继帧 共享隧道解析准入态 共享隧道拒答帧 共享隧道请求字段
 导出 共享隧道拒令分享号 共享隧道解析工令 共享隧道解析工事 共享隧道校验分享规格 共享隧道校验行为者
