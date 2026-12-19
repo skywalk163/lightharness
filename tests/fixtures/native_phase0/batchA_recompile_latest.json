@@ -1,10 +1,10 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-19T09:34:26",
-  "duration_seconds": 350.3,
+  "generated_at": "2026-12-19T13:03:36",
+  "duration_seconds": 363.8,
   "baseline": {
-    "lightharness_commit": "3063cba",
-    "light_commit": "ba884338d",
+    "lightharness_commit": "48fd8fa",
+    "light_commit": "1ae80ebc9",
     "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
     "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
     "platform": "win32",
@@ -21,18 +21,18 @@
   },
   "compile_entry": "native_stubs.dual_track.compile_native_light(search_paths=native_leg_paths(include_gate0=False) + [src, stdlib], optimize_level=0)",
   "residue_rule": "(os|sys|time|re|socket|selectors|errno|inspect|json|base64|JSON|Base64|HTTP)\\.[A-Za-z_\\u4e00-\\u9fff]",
-  "residue_total": 17,
+  "residue_total": 16,
   "counts": {
     "total": 30,
-    "ok": 22,
-    "fail": 8,
+    "ok": 24,
+    "fail": 6,
     "skipped": 0
   },
   "files": [
     {
       "path": "src/agent.light",
       "status": "OK",
-      "bytes": 2518528,
+      "bytes": 2519040,
       "residue": 0
     },
     {
@@ -45,9 +45,9 @@
       "path": "src/web服务器.light",
       "status": "FAIL",
       "error_type": "NativeImportError",
-      "error": "'选择器' 导入了 Python 生态/标准库模块 'ssl'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'ssl' 提供同名纯光明门面（",
+      "error": "模块 '生产挂载' 未找到：原生腿编译需要其 .light 源文件（由 '总入口' 导入）。 搜索路径（已去重，最多列 8 条）: - native_stubs - src - stdlib - G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
       "residue": 0,
-      "category": "缺内建"
+      "category": "其他"
     },
     {
       "path": "src/任务控制.light",
@@ -64,25 +64,25 @@
     {
       "path": "src/公共地址.light",
       "status": "OK",
-      "bytes": 1398272,
+      "bytes": 1399296,
       "residue": 0
     },
     {
       "path": "src/前置元数据.light",
       "status": "OK",
-      "bytes": 1293312,
+      "bytes": 1293824,
       "residue": 0
     },
     {
       "path": "src/包清单.light",
       "status": "OK",
-      "bytes": 1481728,
+      "bytes": 1482240,
       "residue": 0
     },
     {
       "path": "src/压缩E5.light",
       "status": "OK",
-      "bytes": 1878528,
+      "bytes": 1879040,
       "residue": 0
     },
     {
@@ -101,14 +101,14 @@
       "path": "src/工具_bash.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：连接文本（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64URL编码, Base64URL解码, Base64编码, Base64解码, DNS命名空间, EACCES, EADDRINUSE 等共 1017 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
+      "error": "未定义的段落：会话沙箱读取器（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转字符, Base32编码, Base32解码, Base64URL编码, Base64URL解码, Base64编码, Base64解码, DNS命名空间, EACCES, EADDRINUSE 等共 1017 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified ru",
       "residue": 2,
       "category": "语法不兼容"
     },
     {
       "path": "src/工具_搜索文件.light",
       "status": "OK",
-      "bytes": 3759104,
+      "bytes": 3759616,
       "residue": 0
     },
     {
@@ -121,17 +121,15 @@
       "path": "src/总入口.light",
       "status": "FAIL",
       "error_type": "NativeImportError",
-      "error": "'核心工具' 导入了 Python 生态/标准库模块 'urllib.request'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'url",
+      "error": "模块 '生产挂载' 未找到：原生腿编译需要其 .light 源文件（由 '总入口' 导入）。 搜索路径（已去重，最多列 8 条）: - native_stubs - src - stdlib - G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
       "residue": 0,
-      "category": "缺内建"
+      "category": "其他"
     },
     {
       "path": "src/技能目录.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：解析技能文件（源码行 未知（适配层未保留行号））。本模块已定义：ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码, Base64URL编码, Base64URL解码, Base64编码 等共 544 个。原生后端暂不支持，请用转译后端（python -m cli.light_unifi",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 4462592,
+      "residue": 0
     },
     {
       "path": "src/插件安装.light",
@@ -147,11 +145,9 @@
     },
     {
       "path": "src/查询工具.light",
-      "status": "FAIL",
-      "error_type": "NativeImportError",
-      "error": "'查询工具' 导入了 Python 生态/标准库模块 'datetime'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'datetime'",
-      "residue": 1,
-      "category": "缺内建"
+      "status": "OK",
+      "bytes": 3304448,
+      "residue": 0
     },
     {
       "path": "stdlib/JSONL.light",
@@ -168,16 +164,16 @@
     {
       "path": "stdlib/代理工具集.light",
       "status": "FAIL",
-      "error_type": "NativeImportError",
-      "error": "'代理工具集' 导入了 Python 生态/标准库模块 'locale'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'locale' 提供",
+      "error_type": "NotImplementedError",
+      "error": "未定义的段落：低级打开（源码行 未知（适配层未保留行号））。本模块已定义：__nested_0__实现读取, __nested_1__实现写入, __nested_2__实现编辑, __nested_3__实现列目录, __nested_4__遍历层, __nested_5__实现搜索, __nested_6__搜索文件, __nested_7__遍历目录, __nested_8__实现命令, _",
       "residue": 0,
-      "category": "缺内建"
+      "category": "语法不兼容"
     },
     {
       "path": "stdlib/代理运行时.light",
       "status": "FAIL",
       "error_type": "NativeImportError",
-      "error": "'大模型客户端' 导入了 Python 生态/标准库模块 'json'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'json' 提供同名纯",
+      "error": "'流式' 导入了 Python 生态/标准库模块 'ssl'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。 可选路径： 1) 改用 --backend src（解释后端，支持导入 Python 模块）； 2) 为 'ssl' 提供同名纯光明门面（.",
       "residue": 0,
       "category": "缺内建"
     },
@@ -190,7 +186,7 @@
     {
       "path": "stdlib/字符串工具轻量.light",
       "status": "OK",
-      "bytes": 1365504,
+      "bytes": 1366016,
       "residue": 0
     },
     {
@@ -202,26 +198,26 @@
     {
       "path": "stdlib/插件.light",
       "status": "OK",
-      "bytes": 675328,
+      "bytes": 675840,
       "residue": 0
     },
     {
       "path": "stdlib/日期时间轻量.light",
       "status": "OK",
-      "bytes": 541184,
+      "bytes": 578048,
       "residue": 0
     },
     {
       "path": "stdlib/模式校验.light",
       "status": "OK",
-      "bytes": 1433088,
+      "bytes": 1433600,
       "residue": 0
     },
     {
       "path": "stdlib/路径护栏.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：二进制（源码行 未知（适配层未保留行号））。本模块已定义：分量表, 分隔符, 在目录树内, 子项表, 子项详表, 归一分隔符, 归一大小写, 是绝对, 是视窗, 本机平台。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
+      "error": "未定义的段落：低级打开（源码行 未知（适配层未保留行号））。本模块已定义：分量表, 分隔符, 在目录树内, 子项表, 子项详表, 归一分隔符, 归一大小写, 是绝对, 是视窗, 本机平台。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
       "category": "语法不兼容"
     }
