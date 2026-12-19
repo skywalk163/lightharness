@@ -18,12 +18,14 @@
 #
 # 注意：
 #   - `导入 selectors` / `导入 errno` 属于「导入」，不增加 stdlib 的「引 Python」计数。
+#   - TLS 非阻塞异常按异常类型名判定（不导入 ssl）：原生腿是纯 C，没有 Python
+#     ssl 模块；Python 腿的 ssl.SSLWantReadError / SSLWantWriteError 与原生腿同名
+#     异常类经 `类型名(e)` 都能识别，口径一致。
 #   - errno 用常量 errno.EAGAIN / errno.EWOULDBLOCK，不写数字（第二轮踩过跨平台坑）。
 #   - Windows 上对空 selector select 会抛 WinError 10022，等待 前先短路返回 []。
 #   - 不用 位与/位或 运算符（该方言里不被当作二元运算符）；「读写」用
 #     EVENT_READ 与 EVENT_WRITE 的位恰好不重叠（1 与 2），相加等价于按位或。
 导入 selectors
-导入 ssl
 导入 errno
 导入 time
 
@@ -137,7 +139,7 @@
   返回 假
 
 段落 是否愿等读(e):
-  如果 type(e) == ssl.SSLWantReadError:
+  如果 类型名(e) == "SSLWantReadError":
     返回 真
   返回 是否EAGAIN(e)
 
@@ -156,7 +158,7 @@
 # tests/test_stream_light.py:88 看守，不在这里再写一臂 ——
 # 多写一行 `ssl.` 会让 Python 直调门禁的计数无谓地涨一笔。
 段落 是否愿等写(e):
-  如果 type(e) == ssl.SSLWantWriteError:
+  如果 类型名(e) == "SSLWantWriteError":
     返回 真
   返回 是否EAGAIN(e)
 
