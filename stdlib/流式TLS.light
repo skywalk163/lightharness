@@ -1,0 +1,60 @@
+# 流式TLS.light —— 流式 HTTP 传输层的 TLS 边界（纯光明门面）
+#
+# 目标（T-1104）：让 stdlib/流式.light 不再出现 Python ssl 的静态导入，
+# 同时保持 Python 腿真实 TLS 语义（校验证书 / 自定义 CA / SNI / 关闭校验）。
+#
+# 两条腿的分工（如实声明，不伪装成功）：
+# - Python 腿：经「运行时注入点」取 CPython 的 ssl 模块——不写任何静态
+#   导入语句，而是从已导入的 socket 模块命名空间取 __builtins__ 里的
+#   __import__ 再取 ssl；随后按原逻辑 create_default_context /
+#   check_hostname / verify_mode=CERT_NONE / load_verify_locations /
+#   wrap_socket(server_hostname=...)。行为与 T-1104 之前的 流式.light 完全一致。
+# - 原生腿：纯光明 socket.light 没有 __builtins__（getattr 缺省返回 空），
+#   因此 取SSL模块 返回 空；真正请求 TLS 时由 升级TLS连接 抛出明确的
+#   TLS不可用错误，绝不静默降级为明文、也不返回原 socket 装成握手成功。
+#   原生运行时虽然已有 tls_* 原语，但流式.light 的 Python socket 对象方法
+#   语义与原生 fd 级 socket.light 尚不一致，接入原生 TLS 留给后续卡。
+#
+# 依赖：仅 导入 socket（Python 腿解析为 CPython socket；原生腿解析为
+# light-merge/stdlib/socket.light 纯光明模块）。零 Python 生态静态导入。
+
+导入 socket
+
+类 TLS不可用错误 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+# 运行时注入点：Python 腿从 socket 模块的 __builtins__ 取 __import__ 加载 ssl 模块；
+# 原生腿 getattr(socket, "__builtins__", 空) 命中默认值 空（已实测），返回 空。
+段落 取SSL模块():
+  设 命名空间 为 getattr(socket, "__builtins__", 空)
+  如果 命名空间 == 空:
+    返回 空
+  设 导入器 为 命名空间["__import__"]
+  如果 导入器 == 空:
+    返回 空
+  返回 导入器("ssl")
+
+# 是否具备真实 TLS 能力（Python 腿 真；原生腿 假）。
+段落 是否支持TLS():
+  返回 取SSL模块() != 空
+
+# 升级一个已连接的 TCP 套接字为 TLS 套接字。
+# s: 已连接的 socket；目标: SNI/hostname；校验证书: 布尔；证书列表: CA 路径或列表或 空。
+# 失败由调用方（流式.light）统一包装成 连接错误("TLS 握手失败: ...")。
+段落 升级TLS连接(s, 目标, 校验证书, 证书列表):
+  设 模块 为 取SSL模块()
+  如果 模块 == 空:
+    抛出 新建 TLS不可用错误("流式TLS：原生腿当前不提供 TLS 握手（Python 腿走运行时注入的 ssl；原生腿待接入 runtime TLS 原语）")
+  设 ctx 为 模块.create_default_context()
+  如果 非 校验证书:
+    ctx.check_hostname 为 假
+    ctx.verify_mode 为 模块.CERT_NONE
+  否则 如果 证书列表 != 空:
+    ctx.load_verify_locations(证书列表)
+  返回 ctx.wrap_socket(s, server_hostname=目标)
+
+导出 TLS不可用错误
+导出 取SSL模块
+导出 是否支持TLS
+导出 升级TLS连接
