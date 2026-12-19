@@ -1,10 +1,10 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-19T17:31:18",
-  "duration_seconds": 486.7,
+  "generated_at": "2026-12-19T19:27:01",
+  "duration_seconds": 560.7,
   "baseline": {
-    "lightharness_commit": "54da469",
-    "light_commit": "d4ed49994",
+    "lightharness_commit": "fc7123d",
+    "light_commit": "b40e1f8b4",
     "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
     "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
     "platform": "win32",
@@ -24,200 +24,194 @@
   "residue_total": 16,
   "counts": {
     "total": 30,
-    "ok": 25,
-    "fail": 5,
+    "ok": 28,
+    "fail": 2,
     "skipped": 0
   },
   "files": [
     {
       "path": "src/agent.light",
       "status": "OK",
-      "bytes": 2524160,
+      "bytes": 2531328,
       "residue": 0
     },
     {
       "path": "src/mcp客户端.light",
       "status": "OK",
-      "bytes": 4172288,
+      "bytes": 4178432,
       "residue": 0
     },
     {
       "path": "src/web服务器.light",
       "status": "FAIL",
-      "error_type": "NativeImportError",
-      "error": "模块 '日期时间' 的 'stdlib\\日期时间.light' 是 decl 0 空壳（实现在同名 'stdlib\\日期时间.py'）。原生腿不加载 Python 实现，请在 .light 里提供真实实现后再导入。 【诊断】源码文本级粗数：段落 0 / 类 0（确为无声明清单）。",
+      "error_type": "NotImplementedError",
+      "error": "未定义的段落：读取行（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码 等共 3280 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
-      "category": "缺门面"
+      "category": "语法不兼容"
     },
     {
       "path": "src/任务控制.light",
       "status": "OK",
-      "bytes": 1316352,
+      "bytes": 1322496,
       "residue": 0
     },
     {
       "path": "src/会话存储.light",
       "status": "OK",
-      "bytes": 1448448,
+      "bytes": 1454080,
       "residue": 2
     },
     {
       "path": "src/公共地址.light",
       "status": "OK",
-      "bytes": 1404928,
+      "bytes": 1411072,
       "residue": 0
     },
     {
       "path": "src/前置元数据.light",
       "status": "OK",
-      "bytes": 1299456,
+      "bytes": 1305088,
       "residue": 0
     },
     {
       "path": "src/包清单.light",
       "status": "OK",
-      "bytes": 1486848,
+      "bytes": 1493504,
       "residue": 0
     },
     {
       "path": "src/压缩E5.light",
       "status": "OK",
-      "bytes": 1884672,
+      "bytes": 1890816,
       "residue": 0
     },
     {
       "path": "src/审批.light",
       "status": "OK",
-      "bytes": 1001984,
+      "bytes": 1008640,
       "residue": 0
     },
     {
       "path": "src/工具.light",
       "status": "OK",
-      "bytes": 3254272,
+      "bytes": 3260928,
       "residue": 0
     },
     {
       "path": "src/工具_bash.light",
       "status": "OK",
-      "bytes": 10504192,
+      "bytes": 10509824,
       "residue": 2
     },
     {
       "path": "src/工具_搜索文件.light",
       "status": "OK",
-      "bytes": 3764224,
+      "bytes": 3770880,
       "residue": 0
     },
     {
       "path": "src/工具_路径安全.light",
       "status": "OK",
-      "bytes": 898048,
+      "bytes": 904192,
       "residue": 0
     },
     {
       "path": "src/总入口.light",
       "status": "FAIL",
       "error_type": "NotImplementedError",
-      "error": "未定义的段落：造工具调用帧（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run",
+      "error": "未定义的段落：字典值列表（源码行 未知（适配层未保留行号））。本模块已定义：ASCII字母, ASCII字母数字, ASCII数字, ASCII转Unicode, ASCII转字符, BIG5转UTF8, Base16编码, Base16解码, Base32编码, Base32解码 等共 2624 个。原生后端暂不支持，请用转译后端（python -m cli.light_unified run）",
       "residue": 0,
       "category": "语法不兼容"
     },
     {
       "path": "src/技能目录.light",
       "status": "OK",
-      "bytes": 4468736,
+      "bytes": 4474368,
       "residue": 0
     },
     {
       "path": "src/插件安装.light",
       "status": "OK",
-      "bytes": 2343936,
+      "bytes": 2350080,
       "residue": 0
     },
     {
       "path": "src/权限.light",
       "status": "OK",
-      "bytes": 760320,
+      "bytes": 766464,
       "residue": 0
     },
     {
       "path": "src/查询工具.light",
       "status": "OK",
-      "bytes": 3310080,
+      "bytes": 3315712,
       "residue": 0
     },
     {
       "path": "stdlib/JSONL.light",
       "status": "OK",
-      "bytes": 801792,
+      "bytes": 807936,
       "residue": 0
     },
     {
       "path": "stdlib/事件总线.light",
       "status": "OK",
-      "bytes": 589312,
+      "bytes": 595456,
       "residue": 2
     },
     {
       "path": "stdlib/代理工具集.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：路径存在（源码行 未知（适配层未保留行号））。本模块已定义：__nested_0__实现读取, __nested_1__实现写入, __nested_2__实现编辑, __nested_3__实现列目录, __nested_4__遍历层, __nested_5__实现搜索, __nested_6__搜索文件, __nested_7__遍历目录, __nested_8__实现命令, _",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 1864192,
+      "residue": 0
     },
     {
       "path": "stdlib/代理运行时.light",
-      "status": "FAIL",
-      "error_type": "NotImplementedError",
-      "error": "未定义的段落：类型是字符串（源码行 未知（适配层未保留行号））。本模块已定义：AF_INET, AF_INET6, DefaultSelector, EACCES, EADDRINUSE, EAGAIN, EALREADY, ECONNABORTED, ECONNRESET, EINPROGRESS 等共 196 个。原生后端暂不支持，请用转译后端（python -m cli.light_unif",
-      "residue": 0,
-      "category": "语法不兼容"
+      "status": "OK",
+      "bytes": 2915840,
+      "residue": 0
     },
     {
       "path": "stdlib/套接字.light",
       "status": "OK",
-      "bytes": 601088,
+      "bytes": 607232,
       "residue": 10
     },
     {
       "path": "stdlib/字符串工具轻量.light",
       "status": "OK",
-      "bytes": 1371648,
+      "bytes": 1377792,
       "residue": 0
     },
     {
       "path": "stdlib/度量.light",
       "status": "OK",
-      "bytes": 1353216,
+      "bytes": 1359872,
       "residue": 0
     },
     {
       "path": "stdlib/插件.light",
       "status": "OK",
-      "bytes": 681472,
+      "bytes": 687104,
       "residue": 0
     },
     {
       "path": "stdlib/日期时间轻量.light",
       "status": "OK",
-      "bytes": 583168,
+      "bytes": 590336,
       "residue": 0
     },
     {
       "path": "stdlib/模式校验.light",
       "status": "OK",
-      "bytes": 1438720,
+      "bytes": 1445376,
       "residue": 0
     },
     {
       "path": "stdlib/路径护栏.light",
-      "status": "FAIL",
-      "error_type": "RuntimeError",
-      "error": "LLVM IR 验证失败，发现 2 个问题: - 函数 _method_f16_f41: 基本块 'catch_0_420' 缺少终止指令 - 函数 _method_f16_f45: 基本块 'catch_0_454' 缺少终止指令",
-      "residue": 0,
-      "category": "其他"
+      "status": "OK",
+      "bytes": 682496,
+      "residue": 0
     }
   ]
 }
