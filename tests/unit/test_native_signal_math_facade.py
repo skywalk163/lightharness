@@ -84,6 +84,11 @@ def _env():
     env["PYTHONIOENCODING"] = "utf-8"
     lm = _setup_light()
     env["LIGHT_MERGE"] = lm
+    # 平台标记：信号门面用 环境变量("OS") 判 win32/posix。hive verify 的干净
+    # 环境可能不含 OS，导致门面误判 posix、SIGKILL 从 空 变 9；这里显式注入
+    # 与 os.name 一致的标记，保证被测程序与测试断言同口径（不伪造业务结果）。
+    if os.name == "nt":
+        env.setdefault("OS", "Windows_NT")
     if os.name == "nt" and not env.get("INCLUDE"):
         cands = []
         lc = env.get("LIGHT_CLANG", "")
