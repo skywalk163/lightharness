@@ -29,6 +29,10 @@ def 解析JSON(text: str) -> Any:
         raise RuntimeError(f"JSON 解析失败: {e}")
 
 
+# T-1133：兼容 JSON.light 门面此前暴露的短名（examples/冒烟.light 使用 从 JSON 导入 解析）
+解析 = 解析JSON
+
+
 def 序列化JSON(value: Any, 缩进: Optional[int] = None) -> str:
     """
     将光明值序列化为 JSON 字符串
