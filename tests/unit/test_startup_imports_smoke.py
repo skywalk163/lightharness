@@ -144,7 +144,7 @@ print("EXT_OK", r)
 
 
 def test_smoke_example_runs():
-    r = _run([sys.executable, str(_RUN), r"examples\冒烟.light"], timeout=120)
+    r = _run([sys.executable, str(_RUN), str(_REPO / "examples" / "冒烟.light")], timeout=120)
     assert r.returncode == 0, f"stdout={r.stdout[-3000:]}\nstderr={r.stderr[-3000:]}"
     out = r.stdout + r.stderr
     assert out.strip()
@@ -162,7 +162,7 @@ def test_web_server_example_starts_http_200():
             "HARNESS_PORT_FILE": str(port_file),
         })
         proc = subprocess.Popen(
-            [sys.executable, str(_RUN), r"examples\运行Web服务器.light"],
+            [sys.executable, str(_RUN), str(_REPO / "examples" / "运行Web服务器.light")],
             cwd=str(_REPO),
             env=env,
             stdin=subprocess.DEVNULL,
@@ -236,7 +236,7 @@ def test_cli_example_without_api_key_exits_friendly():
             "HARNESS_API_KEY": None,
             "OPENAI_API_KEY": None,
         }
-        r = _run([sys.executable, str(_RUN), r"examples\运行CLI.light"], timeout=120, extra_env=extra)
+        r = _run([sys.executable, str(_RUN), str(_REPO / "examples" / "运行CLI.light")], timeout=120, extra_env=extra)
         out = r.stdout + r.stderr
         assert r.returncode == 0, f"stdout={r.stdout[-3000:]}\nstderr={r.stderr[-3000:]}"
         assert "API 密钥" in out or "密钥" in out

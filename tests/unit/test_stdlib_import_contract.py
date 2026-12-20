@@ -371,6 +371,64 @@ print("BODY=%s" % res["响应体"])
         t.join(timeout=5)
 
 
+def test_dual_implementation_light_files_do_not_shadow_python_leg():
+    """T-1133：同名 .py 与 .light 并存时，.light 前两行不得声明「纯光明实现」魔数。
+
+    导入钩子规则（_light_import_hook._is_pure_light）：.light 前两行含魔数会优先于
+    同名 .py 加载。历史事故：字符串处理.light（编码返回整数列表）遮蔽 字符串处理.py
+    （返回 bytes）导致 web服务器 解码报 list found；外部命令.light（原生 system 内建）
+    遮蔽 外部命令.py 导致 Python 腿 NameError。
+    """
+    offenders = []
+    duals = []
+    for lp in sorted((ROOT / "stdlib").glob("*.light")):
+        py = lp.with_suffix(".py")
+        if not py.exists():
+            continue
+        duals.append(lp.name)
+        head = "".join(lp.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)[:2])
+        if "纯光明实现" in head:
+            offenders.append(f"stdlib/{lp.name}")
+    assert len(duals) >= 5, f"双实现 stdlib 模块数量异常: {duals}"
+    assert not offenders, (
+        "以下双实现 .light 前两行含「纯光明实现」魔数，会遮蔽同名 .py 劫持 Python 腿："
+        + ", ".join(offenders)
+    )
+
+
+def test_python_leg_uses_py_for_dual_stdlib_modules_and_basic_semantics():
+    """T-1133：五个双实现模块在 Python 腿必须落到 .py，且关键语义正常。"""
+    code = r'''
+import os, sys, tempfile
+import 运行
+运行._setup_paths()
+import 字符串处理, 外部命令, 文件系统, JSON, 列表工具
+for m in (字符串处理, 外部命令, 文件系统, JSON, 列表工具):
+    f = os.path.abspath(getattr(m, "__file__", "")).replace("\\", "/")
+    print("MODFILE|%s|%s" % (m.__name__, f), flush=True)
+    assert f.endswith("/stdlib/%s.py" % m.__name__), f
+enc = 字符串处理.编码("你好")
+assert isinstance(enc, (bytes, bytearray)), type(enc)
+assert 字符串处理.解码(bytes(enc)) == "你好"
+assert JSON.解析JSON('{"a": 1}') == {"a": 1}
+assert 列表工具.求和([1, 2, 3]) == 6
+assert 外部命令.命令存在("sh") in (True, False)
+with tempfile.TemporaryDirectory(prefix="_t1133_fs_") as td:
+    fp = os.path.join(td, "a.txt")
+    文件系统.写入文件(fp, "你好")
+    assert 文件系统.读取文件(fp) == "你好"
+print("PY_LEG_DUAL_OK")
+'''
+    proc = _run_python_child(code, timeout=120)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, f"rc={proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "PY_LEG_DUAL_OK" in out
+    for name in ("字符串处理", "外部命令", "文件系统", "JSON", "列表工具"):
+        line = [ln for ln in out.splitlines() if ln.startswith(f"MODFILE|{name}|")]
+        assert line, f"缺少模块文件输出: {name}\n{out}"
+        assert line[0].endswith(f"/stdlib/{name}.py"), line[0]
+
+
 def _run_python_child(code: str, timeout: int = 240):
     proc = subprocess.run(
         [sys.executable, "-c", code],

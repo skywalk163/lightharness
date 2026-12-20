@@ -1,5 +1,6 @@
-# 纯光明实现 —— stdlib/JSON.py 的光明门面：真段落转发 JSON核心 纯光明实现，取代同名 .py。
+# 原生腿实现 —— stdlib/JSON.light：真段落转发 JSON核心；Python 腿走同名 JSON.py。
 # 门面承诺：examples/tests/benchmarks 实际使用的导出名（解析JSON/序列化JSON/写入JSON文件/生成JSON 等）一个不少；
+# T-1133：本文件与同名 .py 并存，前两行不得含「纯光明实现」魔数，否则 Python 腿会被导入钩子优先加载本 .light 而劫持正常语义；原生腿仍按搜索路径优先使用 .light。
 # 语义对齐 JSON.py：ensure_ascii=False 保中文原样；写入JSON文件(美化=真) → 2 空格缩进，假 → 紧凑。
 # 全部核心逻辑委托 JSON核心.light（纯光明递归下降解析/序列化），本文件只做 API 对齐层。
 
