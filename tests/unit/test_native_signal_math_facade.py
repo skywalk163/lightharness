@@ -42,10 +42,14 @@ SIG_FACADE = os.path.join(ROOT, "stdlib", "信号.light")
 TASK_CTRL = os.path.join(ROOT, "src", "任务控制.light")
 QUERY_TOOL = os.path.join(ROOT, "src", "查询工具.light")
 
-if NATIVE_STUBS not in sys.path:
-    sys.path.insert(0, NATIVE_STUBS)
+for _p in (NATIVE_STUBS, HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 EXPECTED_EXPORTS = [
     "注册信号处理器", "恢复信号处理器", "忽略信号", "发送信号",
@@ -117,9 +121,10 @@ def _compile(src: Path, exe: Path, timeout=300):
     proc = subprocess.run(
         [sys.executable, "-c",
          "import sys,os;"
-         "sys.path.insert(0,%r);import dual_track as dt;"
-         "exe=dt.compile_native_light(%r,%r,search_paths=%r,optimize_level=0);"
-         "print('OK',os.path.getsize(exe))" % (NATIVE_STUBS, str(src), str(exe), _search_paths())],
+         "sys.path.insert(0,%r);sys.path.insert(0,%r);"
+         "import native_compile_cache as ncc;"
+         "exe=ncc.compile_cached(%r,%r,search_paths=%r,optimize_level=0);"
+         "print('OK',os.path.getsize(exe))" % (NATIVE_STUBS, HERE, str(src), str(exe), _search_paths())],
         capture_output=True, timeout=timeout, env=env, cwd=ROOT,
     )
     assert proc.returncode == 0, (
@@ -351,32 +356,29 @@ def test_nextafter_python_reference():
 # ---------------------------------------------------------------------------
 # 3. 4 个消费方文件复测
 # ---------------------------------------------------------------------------
+@pytest.mark.timeout(600)
 def test_consumer_files_recompile_first_error_moved(ascii_tmp):
-    env = _env()
-    sp = _search_paths()
+    _setup_light()
     results = {}
     for f in ("src/任务控制.light", "src/查询工具.light",
               "src/工具_bash.light", "src/总入口.light"):
         src = Path(ROOT) / f
         exe = ascii_tmp / (os.path.basename(f).replace(".light", ".exe"))
-        proc = subprocess.run(
-            [sys.executable, "-c",
-             "import sys,os;"
-             "sys.path.insert(0,%r);import dual_track as dt;"
-             "exe=dt.compile_native_light(%r,%r,search_paths=%r,optimize_level=0);"
-             "print('OK',os.path.getsize(exe))" % (NATIVE_STUBS, str(src), str(exe), sp)],
-            capture_output=True, timeout=300, env=env, cwd=ROOT,
-        )
-        if proc.returncode == 0:
-            results[f] = ("OK", exe.stat().st_size if exe.exists() else 0)
-        else:
-            err = (proc.stderr.decode("utf-8", "replace") +
-                   proc.stdout.decode("utf-8", "replace"))
-            results[f] = ("FAIL", err[:400])
+        try:
+            produced = ncc.compile_cached(
+                str(src), str(exe), search_paths=_search_paths(), optimize_level=0,
+            )
+            size = exe.stat().st_size if exe.exists() else 0
+            results[f] = ("OK", str(size))
+            assert produced
+        except Exception as exc:  # noqa: BLE001 - 如实记录首错
+            results[f] = ("FAIL", " ".join(str(exc).split())[:400])
     # 任务控制：signal 导入已消除 → 转通过
     assert results["src/任务控制.light"][0] == "OK", results["src/任务控制.light"]
-    # 其余三个：首错不得再是 signal/math（前移）
+    # 其余三个：若仍失败，首错不得再是 signal/math（前移）；若已通过也接受
     for f in ("src/查询工具.light", "src/工具_bash.light", "src/总入口.light"):
         st, detail = results[f]
+        if st == "OK":
+            continue
         assert "'math'" not in detail and "'signal'" not in detail, \
             "%s 首错仍是 signal/math: %s" % (f, detail)

@@ -41,6 +41,9 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 ENV_LIGHT = os.path.join(ROOT, "stdlib", "环境.light")
 
@@ -135,7 +138,7 @@ _PROBE = '''从 环境 导入 获取环境变量, 设置环境变量, 环境变�
 
 
 def test_native_env_module(tmp_path):
-    produced = dt.compile_native_light(
+    produced = ncc.compile_cached(
         ENV_LIGHT, str(tmp_path / "环境.exe"),
         search_paths=_native_paths(), optimize_level=0,
     )
@@ -143,7 +146,7 @@ def test_native_env_module(tmp_path):
 
     src = tmp_path / "probe_env.light"
     src.write_text(_PROBE, encoding="utf-8", newline="\n")
-    exe = dt.compile_native_light(
+    exe = ncc.compile_cached(
         str(src), str(tmp_path / "probe_env.exe"),
         search_paths=_native_paths(), optimize_level=0,
     )
@@ -197,7 +200,7 @@ def test_python_leg_backing_module_is_py():
 def test_web_server_no_longer_blocked_by_env_shell(tmp_path):
     out = tmp_path / "web服务器.exe"
     try:
-        produced = dt.compile_native_light(
+        produced = ncc.compile_cached(
             os.path.join(ROOT, "src", "web服务器.light"), str(out),
             search_paths=_native_paths(), optimize_level=0,
         )

@@ -25,14 +25,18 @@ from pathlib import Path
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
 NATIVE_STUBS = os.path.join(ROOT, "native_stubs")
 TOOLS = os.path.join(ROOT, "tools")
-for _p in (NATIVE_STUBS, TOOLS):
+for _p in (NATIVE_STUBS, TOOLS, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 FACADE = os.path.join(ROOT, "src", "_动态加载.light")
 PLUGIN_TOGGLE = os.path.join(ROOT, "src", "插件启停.light")
@@ -63,7 +67,7 @@ def _native_paths():
 
 
 def _compile(src, out):
-    return dt.compile_native_light(
+    return ncc.compile_cached(
         src, out, search_paths=_native_paths(), optimize_level=0,
     )
 
@@ -126,6 +130,7 @@ def test_native_plugin_toggle_and_production_mount_compile(tmp_path):
         assert os.path.getsize(got) > 100 * 1024, rel + " 原生可执行体过小"
 
 
+@pytest.mark.timeout(600)
 def test_native_entries_no_longer_blocked_by_dynamic_import(tmp_path):
     for rel in ("src/总入口.light", "src/web服务器.light"):
         kind, got = _compile_rel(rel, tmp_path)

@@ -42,6 +42,9 @@ for _p in (NATIVE_STUBS, HERE):
         sys.path.insert(0, _p)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 ENTRY_LIGHT = os.path.join(ROOT, "src", "总入口.light")
 TEAM_LIGHT = os.path.join(ROOT, "src", "代理团队.light")
@@ -121,7 +124,7 @@ def test_structure_import_exports_and_lf():
 def test_native_compile_totalentry_dict_values_gap_closed(tmp_path):
     out = str(tmp_path / "总入口.exe")
     try:
-        produced = dt.compile_native_light(
+        produced = ncc.compile_cached(
             ENTRY_LIGHT, out, search_paths=_native_paths(), optimize_level=0,
         )
     except Exception as exc:  # noqa: BLE001 - 如实断言首错前移
@@ -224,7 +227,7 @@ def test_native_probe_dict_values_import_compiles(tmp_path):
     """
     src = tmp_path / "probe_dict_values.light"
     src.write_text(_PROBE, encoding="utf-8", newline="\n")
-    exe = dt.compile_native_light(
+    exe = ncc.compile_cached(
         str(src), str(tmp_path / "probe_dict_values.exe"),
         search_paths=_native_paths(), optimize_level=0,
     )
@@ -239,7 +242,7 @@ def test_native_probe_dict_values_import_compiles(tmp_path):
 def test_native_compile_web_server_no_dict_values_error(tmp_path):
     out = str(tmp_path / "web服务器.exe")
     try:
-        produced = dt.compile_native_light(
+        produced = ncc.compile_cached(
             WEB_LIGHT, out, search_paths=_native_paths(), optimize_level=0,
         )
     except Exception as exc:  # noqa: BLE001

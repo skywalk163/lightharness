@@ -40,7 +40,10 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
 from test_support import run_light_source  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 SELECTOR = os.path.join(ROOT, "stdlib", "选择器.light")
 CORE_TOOL = os.path.join(ROOT, "src", "核心工具.light")
@@ -67,7 +70,7 @@ def _compile_and_run(tmp_path, name, probe_src, timeout=120):
     src_path = tmp_path / (name + ".light")
     out_path = tmp_path / (name + ".exe")
     src_path.write_text(probe_src, encoding="utf-8", newline="\n")
-    produced = dt.compile_native_light(
+    produced = ncc.compile_cached(
         str(src_path), str(out_path), search_paths=paths, optimize_level=0,
     )
     assert produced and os.path.isfile(produced)
@@ -321,6 +324,7 @@ def test_core_web_block_python_leg_compiles():
 # ---------------------------------------------------------------------------
 # 4. 消费方首错前移
 # ---------------------------------------------------------------------------
+@pytest.mark.timeout(600)
 def test_consumer_files_first_error_moved(tmp_path):
     paths = _native_paths()
     results = {}
@@ -328,7 +332,7 @@ def test_consumer_files_first_error_moved(tmp_path):
         src = os.path.join(ROOT, rel)
         out = tmp_path / (os.path.basename(rel).replace(".light", ".exe"))
         try:
-            produced = dt.compile_native_light(
+            produced = ncc.compile_cached(
                 src, str(out), search_paths=paths, optimize_level=0,
             )
             results[rel] = ("OK", os.path.getsize(produced) if produced and os.path.exists(produced) else 0)

@@ -29,14 +29,18 @@ from pathlib import Path
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
 NATIVE_STUBS = os.path.join(ROOT, "native_stubs")
 TOOLS = os.path.join(ROOT, "tools")
-for _p in (NATIVE_STUBS, TOOLS):
+for _p in (NATIVE_STUBS, TOOLS, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import dual_track as dt  # noqa: E402
+import native_compile_cache as ncc  # noqa: E402
+
+pytestmark = pytest.mark.timeout(300)
 
 
 def _sibling(key, leaf):
@@ -115,7 +119,7 @@ def _compile_rel(rel, tmp_path):
     src = os.path.join(ROOT, rel)
     out = os.path.join(str(tmp_path), os.path.basename(rel).replace(".light", ".exe"))
     try:
-        produced = dt.compile_native_light(
+        produced = ncc.compile_cached(
             src, out, search_paths=_native_paths(), optimize_level=0,
         )
     except Exception as exc:  # noqa: BLE001
@@ -172,7 +176,7 @@ def test_native_probe_no_longer_blocked_by_production_mount(tmp_path):
         os.environ.setdefault("LIGHT_MERGE", lm)
     out = str(tmp_path / "probe_t1103.exe")
     try:
-        produced = dt.compile_native_light(
+        produced = ncc.compile_cached(
             str(probe), out, search_paths=_native_paths(), optimize_level=0,
         )
     except Exception as exc:  # noqa: BLE001
@@ -206,12 +210,25 @@ def test_native_compile_web_server_production_mount_decoupled(tmp_path):
     _assert_entry_progress("src/web服务器.light", tmp_path)
 
 
+@pytest.mark.timeout(600)
 def test_batchA_script_paths_compile_entry_progress(tmp_path):
     import native_batchA_recompile as nb
     lm = _sibling("LIGHT_MERGE", "light-merge")
     if lm:
         os.environ.setdefault("LIGHT_MERGE", lm)
-    entry = nb.compile_one("src/总入口.light", str(tmp_path), nb.search_paths())
+    orig_compile = nb.dt.compile_native_light
+
+    def _cached(src, out, search_paths=None, optimize_level=0):
+        return ncc.compile_cached(
+            src, out, search_paths=search_paths or nb.search_paths(),
+            optimize_level=optimize_level, compile_fn=orig_compile,
+        )
+
+    nb.dt.compile_native_light = _cached
+    try:
+        entry = nb.compile_one("src/总入口.light", str(tmp_path), nb.search_paths())
+    finally:
+        nb.dt.compile_native_light = orig_compile
     if entry["status"] == "OK":
         assert entry["bytes"] > 100000
     else:
