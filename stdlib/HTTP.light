@@ -1,4 +1,8 @@
-# 光明标准库 - HTTP 请求封装模块（纯光明实现 / 原生腿）
+# 光明标准库 - HTTP 请求封装模块（原生腿实现；Python 腿走同名 HTTP.py）
+#
+# T-1131：本文件是原生腿专用实现，使用原生 socket_* 内建；因此**不**在首两行
+# 声明「纯光明实现」魔数，避免 _light_import_hook 在 Python 腿优先加载它而报
+# `name 'socket_create' is not defined`。Python 腿由 urllib 版 HTTP.py 提供，导出面一致。
 #
 # 用法：
 #   从《HTTP》导入《HTTP获取》《HTTP发送》。
