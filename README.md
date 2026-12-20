@@ -173,8 +173,11 @@ $env:HARNESS_MSG='你好'; python 运行.py examples/运行CLI.light
 ## 命令行使用
 
 ```bash
-# 冒烟测试（验证环境）
+# 冒烟测试（验证环境，无需 API Key）
 python 运行.py examples/冒烟.light
+
+# 第一个 Agent（需配置 DEEPSEEK_API_KEY 或 HARNESS_API_KEY；未配置会给中文指引）
+python 运行.py examples/你好.light
 
 # CLI 交互模式
 python 运行.py examples/运行CLI.light

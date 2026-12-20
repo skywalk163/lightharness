@@ -1,0 +1,67 @@
+# 你好.light —— 第一个 Agent 示例（lightharness 快速开始）
+#
+# 用法：
+#   Windows PowerShell:
+#     $env:DEEPSEEK_API_KEY = "sk-你的密钥"
+#     python 运行.py examples\你好.light
+#   Linux / macOS / FreeBSD（bash/zsh）:
+#     export DEEPSEEK_API_KEY="sk-你的密钥"
+#     python 运行.py examples/你好.light
+#
+# 可选环境变量：
+#   HARNESS_API_KEY   替代 DEEPSEEK_API_KEY
+#   HARNESS_ENDPOINT  API 端点（默认 https://api.deepseek.com/chat/completions）
+#   HARNESS_MODEL     模型名（默认 deepseek-chat）
+#
+# 未提供密钥时只打印中文配置指引并正常退出，不发起网络请求。
+
+从 客户端 导入 客户端
+从 代理 导入 代理循环
+从 会话 导入 新建会话
+从 工具 导入 工具注册表
+
+段落 主:
+  # 1. 读取 API 密钥（DEEPSEEK_API_KEY / HARNESS_API_KEY / OPENAI_API_KEY）
+  设 密钥 为 环境变量("DEEPSEEK_API_KEY", "")
+  如果 密钥 == "":
+    设 密钥 为 环境变量("HARNESS_API_KEY", "")
+  如果 密钥 == "":
+    设 密钥 为 环境变量("OPENAI_API_KEY", "")
+
+  如果 密钥 == "":
+    打印 "错误: 未提供 API 密钥。请先配置密钥再运行："
+    打印 "  Windows PowerShell: $env:DEEPSEEK_API_KEY = \"sk-你的密钥\"; python 运行.py examples\\你好.light"
+    打印 "  Linux/macOS/FreeBSD: export DEEPSEEK_API_KEY=\"sk-你的密钥\"; python 运行.py examples/你好.light"
+    打印 "也可以在项目根目录 .env 写入 DEEPSEEK_API_KEY=sk-你的密钥。"
+    返回
+
+  # 2. 端点与模型（环境变量可覆盖，默认与快速开始一致）
+  设 端点 为 环境变量("HARNESS_ENDPOINT", "")
+  如果 端点 == "":
+    设 端点 为 "https://api.deepseek.com/chat/completions"
+
+  设 模型 为 环境变量("HARNESS_MODEL", "")
+  如果 模型 == "":
+    设 模型 为 "deepseek-chat"
+
+  # 3. 创建 LLM 客户端（端点/密钥/模型）
+  设 客户端对象 为 新建 客户端(端点, 密钥, 模型)
+
+  # 4. 创建会话（append-only 事件日志）
+  设 会话对象 为 新建会话("demo_001", ".")
+
+  # 5. 创建工具注册表（可继续注册自定义工具）
+  设 注册表 为 新建 工具注册表()
+
+  # 6. 创建代理循环并驱动一轮对话
+  设 代理 为 新建 代理循环(会话对象, 客户端对象, 注册表, {})
+  打印 "发送消息: 用一句话介绍光明语言"
+  设 结果 为 代理.驱动("用一句话介绍光明语言")
+
+  # 7. 打印轮次结果
+  打印 "轮次结束: " 加上 结果["种类"]
+  如果 结果["种类"] == "error" 且 结果.包含("失败"):
+    打印 "失败原因: " 加上 转字符串(结果["失败"])
+  返回
+
+主()
