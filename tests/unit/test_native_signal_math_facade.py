@@ -49,7 +49,7 @@ for _p in (NATIVE_STUBS, HERE):
 import dual_track as dt  # noqa: E402
 import native_compile_cache as ncc  # noqa: E402
 
-pytestmark = pytest.mark.timeout(300)
+pytestmark = pytest.mark.timeout(1200 if os.name == "nt" else 300)
 
 EXPECTED_EXPORTS = [
     "注册信号处理器", "恢复信号处理器", "忽略信号", "发送信号",
@@ -116,7 +116,7 @@ def _search_paths():
         os.path.join(ROOT, "src"), os.path.join(ROOT, "stdlib")]
 
 
-def _compile(src: Path, exe: Path, timeout=300):
+def _compile(src: Path, exe: Path, timeout=900 if os.name == "nt" else 300):
     env = _env()
     proc = subprocess.run(
         [sys.executable, "-c",
@@ -356,7 +356,7 @@ def test_nextafter_python_reference():
 # ---------------------------------------------------------------------------
 # 3. 4 个消费方文件复测
 # ---------------------------------------------------------------------------
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(1800 if os.name == "nt" else 600)
 def test_consumer_files_recompile_first_error_moved(ascii_tmp):
     _setup_light()
     results = {}

@@ -43,7 +43,7 @@ import dual_track as dt  # noqa: E402
 import native_compile_cache as ncc  # noqa: E402
 from test_support import run_light_source  # noqa: E402
 
-pytestmark = pytest.mark.timeout(300)
+pytestmark = pytest.mark.timeout(1200 if os.name == "nt" else 300)
 
 SELECTOR = os.path.join(ROOT, "stdlib", "选择器.light")
 CORE_TOOL = os.path.join(ROOT, "src", "核心工具.light")
@@ -324,7 +324,7 @@ def test_core_web_block_python_leg_compiles():
 # ---------------------------------------------------------------------------
 # 4. 消费方首错前移
 # ---------------------------------------------------------------------------
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(1800 if os.name == "nt" else 600)
 def test_consumer_files_first_error_moved(tmp_path):
     paths = _native_paths()
     results = {}

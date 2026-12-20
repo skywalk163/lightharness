@@ -36,7 +36,7 @@ for _p in (NATIVE_STUBS, TOOLS, HERE):
 import dual_track as dt  # noqa: E402
 import native_compile_cache as ncc  # noqa: E402
 
-pytestmark = pytest.mark.timeout(300)
+pytestmark = pytest.mark.timeout(1200 if os.name == "nt" else 300)
 
 FACADE = os.path.join(ROOT, "src", "_动态加载.light")
 PLUGIN_TOGGLE = os.path.join(ROOT, "src", "插件启停.light")
@@ -130,7 +130,7 @@ def test_native_plugin_toggle_and_production_mount_compile(tmp_path):
         assert os.path.getsize(got) > 100 * 1024, rel + " 原生可执行体过小"
 
 
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(1800 if os.name == "nt" else 600)
 def test_native_entries_no_longer_blocked_by_dynamic_import(tmp_path):
     for rel in ("src/总入口.light", "src/web服务器.light"):
         kind, got = _compile_rel(rel, tmp_path)

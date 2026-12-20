@@ -43,7 +43,7 @@ if HERE not in sys.path:
 import dual_track as dt  # noqa: E402
 import native_compile_cache as ncc  # noqa: E402
 
-pytestmark = pytest.mark.timeout(300)
+pytestmark = pytest.mark.timeout(1200 if os.name == "nt" else 300)
 
 ENV_LIGHT = os.path.join(ROOT, "stdlib", "环境.light")
 

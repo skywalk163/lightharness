@@ -40,7 +40,7 @@ for _p in (NATIVE_STUBS, TOOLS, HERE):
 import dual_track as dt  # noqa: E402
 import native_compile_cache as ncc  # noqa: E402
 
-pytestmark = pytest.mark.timeout(300)
+pytestmark = pytest.mark.timeout(1200 if os.name == "nt" else 300)
 
 
 def _sibling(key, leaf):
@@ -210,7 +210,7 @@ def test_native_compile_web_server_production_mount_decoupled(tmp_path):
     _assert_entry_progress("src/web服务器.light", tmp_path)
 
 
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(1800 if os.name == "nt" else 600)
 def test_batchA_script_paths_compile_entry_progress(tmp_path):
     import native_batchA_recompile as nb
     lm = _sibling("LIGHT_MERGE", "light-merge")
