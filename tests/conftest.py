@@ -79,16 +79,24 @@ if os.name == "nt":
 
 
 def pytest_collection_modifyitems(config, items):
-    """Windows 上未显式声明超时的用例放宽到 180s。
+    """并行分组 + Windows 超时护栏（两个钩子合成一个，避免后者覆盖前者）。
 
-    普通用例的全局护栏仍是 pytest.ini 的 --timeout=60；但 Windows 本机 4 worker
-    并行时，Light/服务器用例冷启动会比 Linux 慢（例如 test_R41_真实IO端到端 单跑
-    51s、test_T0884 loopback setup 单跑 50s），60s 会误杀 worker 导致 xdist
-    node down。显式 @pytest.mark.timeout(...) 的用例保持自己的预算，不覆盖。
+    1) loadgroup 下给除 test_回归.py 外的文件挂文件级 xdist_group，保留 loadscope
+       同文件共用进程内状态的语义（T-0570 等）；test_回归.py 的 600+ 参数化
+       examples 在非 FreeBSD 平台逐条分发到 4 worker（FreeBSD 仍同组，供
+       test_env_red_baseline_report 读模块级 _ALL_FAILED）。
+    2) Windows 上未显式声明超时的普通用例放宽到 180s（POSIX 仍是 pytest.ini 全局 60s）；
+       test_R41/loopback 等冷启动 50s 的用例在 4 worker 并行下不被 60s 误杀。
+       显式 @pytest.mark.timeout(...) 的用例保持自己的预算。
     """
-    if os.name != "nt":
-        return
     import pytest
+    skip_split = sys.platform.startswith("freebsd")
     for item in items:
-        if item.get_closest_marker("timeout") is None:
+        if os.name == "nt" and item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(180))
+        if item.get_closest_marker("xdist_group") is not None:
+            continue
+        mod = item.nodeid.split("::", 1)[0]
+        if mod.endswith("test_回归.py") and not skip_split:
+            continue
+        item.add_marker(pytest.mark.xdist_group(name=mod))
