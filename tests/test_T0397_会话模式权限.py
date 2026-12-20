@@ -70,7 +70,7 @@ def _env():
 
 def _run(src, tmp_path):
     f = tmp_path / 'driver.light'
-    f.write_text(src + '\n打印("' + DONE_MARK + '")\n', encoding='utf-8')
+    f.write_text(src + '\n打印("' + DONE_MARK + '")\n', encoding='utf-8', newline='\n')
     proc = subprocess.Popen(
         [sys.executable, RUNNER, str(f)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

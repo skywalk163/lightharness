@@ -48,7 +48,7 @@ def _find_sibling(name):
 
 def _run(src: str, tmp_path, cwd=None):
     f = tmp_path / 'driver.light'
-    f.write_text(src + '\n打印("' + DONE_MARK + '")\n', encoding='utf-8')
+    f.write_text(src + '\n打印("' + DONE_MARK + '")\n', encoding='utf-8', newline='\n')
     env = {k: v for k, v in os.environ.items() if k not in ('HARNESS_ROOT', 'HARNESS_CWD')}
     # 本卡只碰后端会话目录，但 Web服务端 间接依赖 lightplugin 的 生产挂载；
     # worker 的 worktree 在 .hive/wt（无 ../lightplugin），必须显式给路径，
