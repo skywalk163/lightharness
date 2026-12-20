@@ -85,6 +85,27 @@ def 发送信号(进程PID: int, 信号编号: int):
         raise RuntimeError(f"发送信号失败: {e}")
 
 
+def 发送组信号(进程组号: int, 信号编号: int):
+    """
+    向进程组发送信号（POSIX killpg 语义）
+
+    参数:
+        进程组号: 目标进程组号
+        信号编号: 信号编号
+    """
+    import os
+    if not hasattr(os, "killpg"):
+        raise RuntimeError("发送组信号在当前平台不可用（无 killpg 语义）")
+    try:
+        os.killpg(进程组号, 信号编号)
+    except ProcessLookupError:
+        raise RuntimeError(f"进程组 {进程组号} 不存在")
+    except PermissionError:
+        raise RuntimeError(f"无权限向进程组 {进程组号} 发送信号")
+    except Exception as e:
+        raise RuntimeError(f"发送组信号失败: {e}")
+
+
 def 信号名称(信号编号: int) -> str:
     """
     获取信号编号对应的名称
@@ -193,6 +214,6 @@ def 取消超时信号():
 
 __all__ = [
     '注册信号处理器', '恢复信号处理器', '忽略信号',
-    '发送信号', '信号名称', '信号编号', '可用信号',
+    '发送信号', '发送组信号', '信号名称', '信号编号', '可用信号',
     '设置超时信号', '取消超时信号',
 ]
