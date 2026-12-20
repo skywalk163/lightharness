@@ -29,29 +29,37 @@
 #   - 收发错误不做静默重试。愿等（EAGAIN/EWOULDBLOCK）的判定由 选择器.light 的
 #     是否愿等读/是否愿等写 承担，事件循环.light 据此回 selector；本模块只把异常
 #     原样抛出去，谁调用谁决定分类。
-# 原生门面适配边界（T-1006 登记）：本文件封装 Python socket 对象方法，原生门面为
-# fd 级函数且缺 socketpair/setsockopt/getsockname 等能力；整文件跨腿适配阻塞，
-# 逐项证据见任务回报，未改动下列实现（勿按单点属性改写，改工厂会破坏整套对象方法语义）。
+# 原生门面适配（T-1126 / T-1127 更新）：Python 腿走真 socket 模块；原生腿由 light
+# socket 门面 + runtime 提供运行期常量、socket 对象方法、socketpair/选项/超时读写。
+# 本文件经 取属性值 助手兼容两腿的属性值与零参段函数值，不再写死平台常量数字。
 导入 socket
 导入 sys
 
+# ---- 取值助手：Python 腿属性值 / 原生腿零参段函数值 两兼容 ----
+段落 取属性值(候选):
+  如果 类型(候选) == 类型(取属性值):
+    返回 候选()
+  返回 候选
+
 # ---- 地址族 / 类型 / 选项常量（只转发，不自造数字）----
-设 AF_INET 为 socket.AF_INET
-设 AF_INET6 为 socket.AF_INET6
-设 AF_UNIX 为 getattr(socket, "AF_UNIX", 空)
-设 SOCK_STREAM 为 socket.SOCK_STREAM
-设 SOCK_DGRAM 为 socket.SOCK_DGRAM
-设 SOL_SOCKET 为 socket.SOL_SOCKET
-设 SO_REUSEADDR 为 socket.SO_REUSEADDR
-设 SO_RCVBUF 为 socket.SO_RCVBUF
-设 SO_SNDBUF 为 socket.SO_SNDBUF
-设 TCP_NODELAY 为 getattr(socket, "TCP_NODELAY", 空)
-设 IPPROTO_TCP 为 getattr(socket, "IPPROTO_TCP", 空)
+设 AF_INET 为 取属性值(getattr(socket, "AF_INET", 空))
+设 AF_INET6 为 取属性值(getattr(socket, "AF_INET6", 空))
+设 AF_UNIX 为 取属性值(getattr(socket, "AF_UNIX", 空))
+设 SOCK_STREAM 为 取属性值(getattr(socket, "SOCK_STREAM", 空))
+设 SOCK_DGRAM 为 取属性值(getattr(socket, "SOCK_DGRAM", 空))
+设 SOL_SOCKET 为 取属性值(getattr(socket, "SOL_SOCKET", 空))
+设 SO_REUSEADDR 为 取属性值(getattr(socket, "SO_REUSEADDR", 空))
+设 SO_RCVBUF 为 取属性值(getattr(socket, "SO_RCVBUF", 空))
+设 SO_SNDBUF 为 取属性值(getattr(socket, "SO_SNDBUF", 空))
+设 TCP_NODELAY 为 取属性值(getattr(socket, "TCP_NODELAY", 空))
+设 IPPROTO_TCP 为 取属性值(getattr(socket, "IPPROTO_TCP", 空))
 
 # ---- 工厂 ----
 # 统一入口：新建套接字(地址族, 类型)。常规 TCP/UDP 用下面两个便捷段落。
+设 造套接字 为 getattr(socket, "socket")
+
 段落 新建套接字(地址族, 类型):
-  设 原始 为 socket.socket(地址族, 类型)
+  设 原始 为 造套接字(地址族, 类型)
   返回 新建 套接字(原始)
 
 段落 新建TCP套接字():
@@ -63,7 +71,7 @@
 # ---- 平台自适应（R86：POSIX 上 socketpair(AF_INET/AF_INET6) 直接 EOPNOTSUPP）----
 # 平台是否Windows()：win32 判定。用 getattr 兜底，sys 被裁剪时不炸。
 段落 平台是否Windows():
-  返回 getattr(sys, "platform", "") == "win32"
+  返回 取属性值(getattr(sys, "platform", "")) == "win32"
 
 # 套接字对可用族(地址族) → 本平台上确实能建 socketpair 的地址族
 #   * 传 空                       → 平台默认（win32 = AF_INET；POSIX = AF_UNIX）
@@ -81,9 +89,11 @@
 
 # 新建套接字对(地址族, 是否非阻塞) → [甲端, 乙端]
 # 返回的是两个 套接字 实例；任何一端写出字节，另一端可读。
+设 造套接字对 为 getattr(socket, "socketpair")
+
 段落 新建套接字对(地址族, 是否非阻塞):
   设 用族 为 套接字对可用族(地址族)
-  设 对 为 socket.socketpair(用族, socket.SOCK_STREAM)
+  设 对 为 造套接字对(用族, SOCK_STREAM)
   设 甲 为 新建 套接字(对[0])
   设 乙 为 新建 套接字(对[1])
   如果 是否非阻塞:
