@@ -74,7 +74,9 @@ def test_静态契约_Enter走排队且插入有唯一入口():
 
     # 6) 服务端：包装只进上下文 + 消息层落原文 + 回落不覆盖
     assert '段落 包装插话文本(原文)' in light
-    assert 'os.environ.get("LH_STEER_PREFIX"' in light, '包装前缀必须可覆盖（LH_STEER_PREFIX）'
+    assert ('getenv("LH_STEER_PREFIX"' in light
+            or 'os.environ.get("LH_STEER_PREFIX"' in light), \
+        '包装前缀必须可覆盖（LH_STEER_PREFIX）'
     assert '"原文": 文本' in light, '收件项必须带原文（消息层用原话，不用包装文本）'
     assert '段落 插话取用决策(当轮文本, 插入文本, 已跑首轮)' in light
     assert '设 忽略回插 为 插入项提示(排队键, 插入文本, 当轮插入id)' in light, \
@@ -352,7 +354,7 @@ def _find_sibling(name):
 
 def _run(src, tmp_path, name, timeout=TIMEOUT_SEC):
     f = tmp_path / name
-    f.write_text(src, encoding='utf-8')
+    f.write_text(src, encoding='utf-8', newline='\n')
     env = {k: v for k, v in os.environ.items()
            if k not in ('HARNESS_ROOT', 'HARNESS_CWD', 'HARNESS_TOOL_ROOTS',
                         'HARNESS_MAX_STEPS', 'LH_STEER_PREFIX')}

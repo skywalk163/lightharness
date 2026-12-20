@@ -61,3 +61,18 @@ if _LM:
 else:
     # 一个都不中：保持沉默，让用例自己报「找不到光明编译器」，比在这里 sys.exit 好排查
     pass
+
+
+# Windows CI/本地：测试临时写 .light 驱动时默认 UTF-8 文本模式会落成 CRLF，
+# 而光明编译器按原始字节解析（不剥离行尾 \r），类体「属性 X 等于 Y」会误判语法错误。
+# 仅在 Windows 且调用方未显式 newline 时，对 .light 临时文件统一用 LF，保持四平台一致。
+if os.name == "nt":
+    from pathlib import Path as _Path
+    _orig_write_text = _Path.write_text
+
+    def _write_text_lf(self, data, encoding=None, errors=None, newline=None):
+        if newline is None and self.suffix.lower() == ".light":
+            newline = "\n"
+        return _orig_write_text(self, data, encoding=encoding, errors=errors, newline=newline)
+
+    _Path.write_text = _write_text_lf

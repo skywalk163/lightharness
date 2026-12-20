@@ -202,7 +202,7 @@ def _env():
 def _run_driver(src, tmp_path):
     """driver 末尾统一追加结束标记行；子进程见标记即 kill（T-0523 D1：唤醒线程挡退出）。"""
     f = tmp_path / 'driver.light'
-    f.write_text(src + f'\n打印("{DONE_MARK}")\n', encoding='utf-8')
+    f.write_text(src + f'\n打印("{DONE_MARK}")\n', encoding='utf-8', newline='\n')
     proc = subprocess.Popen(
         [sys.executable, str(RUNNER), str(f)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

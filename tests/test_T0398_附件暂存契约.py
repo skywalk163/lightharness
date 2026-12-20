@@ -84,7 +84,7 @@ def _run(src: str, tmp_path):
     _run 见到标记即 kill（排队唤醒线程挡退出），未见标记按真实退出码/超时处理。
     """
     f = tmp_path / 'driver.light'
-    f.write_text(src, encoding='utf-8')
+    f.write_text(src, encoding='utf-8', newline='\n')
     env = {k: v for k, v in os.environ.items() if k not in ('HARNESS_ROOT', 'HARNESS_CWD')}
     for key in ('LIGHTPLUGIN', 'LIGHT_MERGE'):
         found = _find_sibling(key)
