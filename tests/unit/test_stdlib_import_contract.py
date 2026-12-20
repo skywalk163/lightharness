@@ -316,6 +316,61 @@ def test_scanner_catches_synthetic_regressions(tmp_path):
     assert "从 甲 导入 另一名" in joined
 
 
+def test_http_python_leg_uses_py_impl_and_roundtrip(tmp_path):
+    """T-1131：HTTP.light 含原生 socket_* 内建，Python 腿必须走 HTTP.py 且能真实 POST。"""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            raw = self.rfile.read(n)
+            seen.append(raw.decode("utf-8", "replace"))
+            body = _json.dumps({"pong": "ok", "收到": True}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    port = srv.server_address[1]
+    try:
+        code = r'''
+import sys
+import 运行
+运行._setup_paths()
+import HTTP
+print("HTTP_FILE=" + str(getattr(HTTP, "__file__", "")))
+res = HTTP.HTTPPost("http://127.0.0.1:__PORT__/echo", {"hello": "世界"}, 15)
+print("STATUS=%s" % res["状态码"])
+print("BODY=%s" % res["响应体"])
+'''
+        code = code.replace("__PORT__", str(port))
+        proc = _run_python_child(code, timeout=120)
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 0, f"rc={proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert "HTTP_FILE=" in out
+        http_file_line = [ln for ln in out.splitlines() if ln.startswith("HTTP_FILE=")][0]
+        assert http_file_line.replace("\\", "/").endswith("/stdlib/HTTP.py"), f"Python 腿未走 HTTP.py: {http_file_line}"
+        assert "STATUS=200" in out, out
+        assert '"pong": "ok"' in out or '"收到": true' in out, out
+        assert seen and '"世界"' in seen[0], f"mock 服务未收到 JSON POST: {seen}"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=5)
+
+
 def _run_python_child(code: str, timeout: int = 240):
     proc = subprocess.run(
         [sys.executable, "-c", code],
