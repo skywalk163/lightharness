@@ -205,22 +205,14 @@ def test_native_tls_boundary_compiles_and_reports_explicit_error(tmp_path):
     assert "原生腿" in lines[1] and "TLS 握手" in lines[1], lines
 
 
-def test_native_streaming_first_error_is_codecs_not_ssl(tmp_path):
-    """流式.light 原生首错已从 ssl 前移到 codecs（如实断言，待后续卡提供纯光明 codecs）。"""
+def test_native_streaming_and_clients_compile_natively(tmp_path):
+    """T-1134 对齐：ssl/codecs 阻断均解除（T-1104/T-1107），三模块应可原生编译。"""
     for path in (STREAM, AGENT_RUNTIME, LLM_CLIENT):
-        exc = _compile_error(path, tmp_path)
-        msg = str(exc)
-        label = os.path.basename(path)
-        assert type(exc).__name__ == "NativeImportError", (
-            label + " 首错类型变化：" + type(exc).__name__ + " " + msg[:400]
+        out = tmp_path / (os.path.basename(path) + ".exe")
+        produced = dt.compile_native_light(
+            path, str(out), search_paths=_native_paths(), optimize_level=0,
         )
-        assert "'codecs'" in msg or "codecs" in msg, (
-            label + " 首错应前移到 codecs，实际：" + msg[:400]
-        )
-        assert "流式" in msg, label + " 首错应归因到 流式 的 codecs 导入：" + msg[:400]
-        assert "ssl" not in msg.lower(), (
-            label + " 不得再因 ssl 报 NativeImportError：" + msg[:400]
-        )
+        assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0, path
 
 
 # ---------------------------------------------------------------------------

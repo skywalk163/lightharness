@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T-0926 / Phase 0c：基线 fixture、录制回放 LLM mock、55 文件终版清单、开发环境自检。"""
+"""T-0926 / Phase 0c：基线 fixture、录制回放 LLM mock、Python 依赖终版清单、开发环境自检。"""
 import http.client
 import importlib.util
 import json
@@ -189,18 +189,18 @@ def test_录制回放mock本地服务器可被原生产物调用且不访问外�
     assert "--port-file" in res.stdout
 
 
-def test_终版清单恰好55文件且每文件有批次():
+def test_终版清单与主线文件数一致且每文件有批次():
     data = _load_json("inventory_55.json")
-    assert data["total_files"] == 55
-    assert data["src_files"] == 35 and data["stdlib_files"] == 20
-    assert data["scanned_total_light"] == 381
+    assert data["total_files"] == 51
+    assert data["src_files"] == 30 and data["stdlib_files"] == 21
+    assert data["scanned_total_light"] == 384
     files = data["files"]
-    assert len(files) == 55
-    assert len({f["path"] for f in files}) == 55
-    assert sum(1 for f in files if f["dir"] == "src") == 35
-    assert sum(1 for f in files if f["dir"] == "stdlib") == 20
+    assert len(files) == 51
+    assert len({f["path"] for f in files}) == 51
+    assert sum(1 for f in files if f["dir"] == "src") == 30
+    assert sum(1 for f in files if f["dir"] == "stdlib") == 21
     assert set(data["batch_counts"]) == {"批0", "批A", "批B", "批C", "批D"}
-    assert sum(data["batch_counts"].values()) == 55
+    assert sum(data["batch_counts"].values()) == 51
     counted = {}
     for f in files:
         assert f["path"].endswith(".light")
@@ -217,7 +217,7 @@ def test_终版清单恰好55文件且每文件有批次():
     assert counted == data["batch_counts"]
     # 脚本重跑结果与 fixture 一致
     live = inv.build(ROOT)
-    assert live["total_files"] == 55
+    assert live["total_files"] == 51
     live_map = {f["path"]: (f["batch"], f["disposal"]) for f in live["files"]}
     doc_map = {f["path"]: (f["batch"], f["disposal"]) for f in files}
     assert live_map == doc_map
@@ -231,9 +231,9 @@ def test_0c报告覆盖清单与开发环境自检():
     for f in data["files"]:
         assert "`%s`" % f["path"] in text
     for marker in ("开发环境自检清单", "行尾", "TMP/TEMP", "编译器路径", "light-merge 路径",
-                   "录制-回放 LLM mock", "真后端行为基线", "终版 55 文件清单"):
+                   "录制-回放 LLM mock", "真后端行为基线", "终版 51 文件清单"):
         assert marker in text, marker
-    assert "去重后真依赖 = 55 文件（src 35 + stdlib 20）" in text
+    assert "去重后真依赖 = 51 文件（src 30 + stdlib 21）" in text
 
 
 def test_开发环境自检_行尾与工具链():

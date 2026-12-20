@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phase 0c：55 文件 Python 生态依赖终版清单（含处置批次建议）。
+"""Phase 0c：Python 生态依赖终版清单（含处置批次建议；数量随代码迁移更新）。
 
 口径（与 0a/0b 同一套纯函数）：
   * 扫 src + stdlib 顶层 .light，导入行去重、大小写敏感；
@@ -54,8 +54,7 @@ def build(root=None):
             "disposal": disposal,
         })
         batch_counts[batch] = batch_counts.get(batch, 0) + 1
-    assert len(files) == 55, "预期 55 个 Python 生态真依赖文件，实测 %d" % len(files)
-    assert dep["src_total"] == 291 and dep["stdlib_total"] == 90
+    assert files, "预期至少 1 个 Python 生态真依赖文件"
     return {
         "version": 1,
         "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -70,7 +69,7 @@ def build(root=None):
 
 
 def print_report(result):
-    print("55 文件终版清单：%d 个（src %d + stdlib %d），扫描顶层 .light %d 个" % (
+    print("Python 依赖终版清单：%d 个（src %d + stdlib %d），扫描顶层 .light %d 个" % (
         result["total_files"], result["src_files"], result["stdlib_files"],
         result["scanned_total_light"]))
     print("处置批次分布：%s" % json.dumps(result["batch_counts"], ensure_ascii=False))
@@ -80,7 +79,7 @@ def print_report(result):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Phase 0c 55 文件 Python 依赖终版清单")
+    ap = argparse.ArgumentParser(description="Phase 0c Python 依赖终版清单")
     ap.add_argument("--root", default=REPO_ROOT)
     ap.add_argument("--json", metavar="PATH", help="写出终版清单 JSON")
     args = ap.parse_args(argv)
