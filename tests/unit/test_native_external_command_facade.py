@@ -108,6 +108,25 @@ def test_native_probe_matches_python_semantics(tmp_path):
                 break
 
     py = _load_py_facade()
+    if os.name == "nt":
+        # 原生门面的文档边界：仅支持 POSIX /bin/sh；Windows 返回 -1 + 明确错误，
+        # 不得崩溃或假成功；Python 腿在 Windows 仍按 subprocess/cmd 语义工作。
+        assert rows["A"] == "A|-1||假", rows["A"]
+        assert rows["B"] == "B|-1|原生外部命令门面仅支持 POSIX /bin/sh 环境|假", rows["B"]
+        assert rows["C"] == "C|[]", rows["C"]
+        assert rows["D"] == "D|假|假", rows["D"]
+        assert rows["E"] == "E|假|假", rows["E"]
+        assert rows["F"] == "F|", rows["F"]
+        assert rows["G"] == "G|", rows["G"]
+        assert rows["H"] == "H|-1|假", rows["H"]
+        assert rows["I"] == "I|-1|", rows["I"]
+        assert rows["J"] == "J|-1|", rows["J"]
+        assert rows["K"] == "K|-1|原生外部命令门面仅支持 POSIX /bin/sh 环境", rows["K"]
+        assert rows["L"] == "L|-1|原生外部命令门面仅支持 POSIX /bin/sh 环境", rows["L"]
+        assert rows["M"] == "M|-1|命令列表为空", rows["M"]
+        rw = py.执行命令(["cmd", "/c", "exit 3"])
+        assert rw.返回码 == 3 and not rw.是否成功, rw
+        return
     r = py.执行命令("printf 'hi'; exit 3")
     assert rows["A"] == f"A|{r.返回码}|{r.标准输出}|{py_bool(r.是否成功)}"
     r2 = py.执行命令(["sh", "-c", "echo err 1>&2; exit 2"])
