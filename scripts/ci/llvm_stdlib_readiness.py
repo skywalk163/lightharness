@@ -2,7 +2,7 @@
 """lightharness stdlib 原生腿（llvm-typed）就绪度三桶扫描。
 
 移植自 light-merge/tools/ci/llvm_stdlib_readiness.py，口径差异：
-  * 扫描范围是 lightharness/stdlib 顶层全部 .light 模块（本仓 90 个），
+  * 扫描范围是 lightharness/stdlib 顶层全部 .light 模块（以实际扫描为准），
     不只扫带「纯光明实现」魔数的模块；
   * 编译入口是真实 CLI：``light compile <file> --backend llvm-typed``；
   * 三桶口径：
@@ -180,7 +180,7 @@ def scan_project_modules(root=None, dirs=("src", "stdlib")):
 
 
 def dependency_scan(root=None):
-    """扫描 src + stdlib 的 Python 生态依赖，产出 55 文件口径表。
+    """扫描 src + stdlib 的 Python 生态依赖，产出真依赖文件口径表。
 
     返回 {"files": [...], "by_family": [...], "total_files": N,
           "sum_family_entries": M, "scanned_total": 381}
@@ -596,9 +596,10 @@ def main(argv=None):
         with open(args.dump_deps, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(dep, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
+        dep_src = sum(1 for f in dep["files"] if f["path"].startswith("src/"))
+        dep_stdlib = sum(1 for f in dep["files"] if f["path"].startswith("stdlib/"))
         print("依赖族扫描：%d 文件（src %d + stdlib %d，扫描总数 %d），族条目合计 %d" % (
-            dep["total_files"], 35 if dep.get("src_total") else 0,
-            dep["total_files"] - 35 if dep.get("src_total") else 0,
+            dep["total_files"], dep_src, dep_stdlib,
             dep["scanned_total"], dep["sum_family_entries"],
         ))
         print("已写入：%s" % args.dump_deps)

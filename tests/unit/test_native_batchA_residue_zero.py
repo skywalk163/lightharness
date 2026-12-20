@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -181,7 +182,12 @@ def test_python_leg_smoke_session_event_socket():
     assert_success(r, "Python 腿会话/事件/套接字冒烟")
     out = r.stdout
     assert "WIN=True" in out or "WIN=False" in out, r.output
-    assert "unix=None" in out, r.output
+    m_unix = re.search(r"unix=([^,\s]+)", out)
+    assert m_unix is not None, r.output
+    if "WIN=True" in out:
+        assert m_unix.group(1) == "None", r.output
+    else:
+        assert m_unix.group(1).isdigit(), r.output
     assert "PAIRFAM=True" in out, r.output
     assert "OPT=True" in out, r.output
     assert "TCP=True" in out, r.output

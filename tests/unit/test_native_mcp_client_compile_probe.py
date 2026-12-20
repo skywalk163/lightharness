@@ -146,16 +146,9 @@ def test_structure_source_has_workaround():
         assert b"\r\n" not in raw
 
 
-def test_minimal_repro_direct_nested_call_fails(ascii_tmp):
-    """最小复现：带导入（建立模块上下文）+ 嵌套段直呼顶层段，在当前 light
-    编译器下报「未定义段落：造资源请求」。
-
-    触发条件（实测缩小）：必须有 `从 X 导入 Y` 让段注册到 (模块名, 裸名)；
-    无导入时段以裸字符串注册，嵌套段 _current_module=None 恰好也能命中，故
-    不触发。这正是卡面所说「普通嵌套段调用外层模块段可编译」的例外边界。
-
-    这是根因证据（编译器缺陷在 light 仓、不在本卡 paths），故断言「可复现该
-    报错」，不 skip/xfail、不伪装绿色。待 light 修复后本断言需翻转（见 summary）。"""
+def test_minimal_repro_direct_nested_call_compiles(ascii_tmp):
+    """T-1134 对齐：T-1129 已修复嵌套段直呼顶层段（未定义段落：造资源请求），
+    最小复现改为正向编译断言，保留带导入 + 嵌套段直呼的覆盖。"""
     probe = '''从 内置核心列表 导入 列表追加
 段落 造资源请求(名, 参数):
   返回 ["method": 名]
@@ -173,10 +166,10 @@ def test_minimal_repro_direct_nested_call_fails(ascii_tmp):
     src = _write_probe(ascii_tmp, "repro.light", probe)
     exe = ascii_tmp / "repro.exe"
     proc = _compile(src, exe)
-    assert proc.returncode != 0, "最小复现未复现失败（light 编译器可能已修，需翻转断言）"
     err = (proc.stderr.decode("utf-8", "replace") +
            proc.stdout.decode("utf-8", "replace"))
-    assert "未定义的段落：造资源请求" in err, err[:600]
+    assert proc.returncode == 0, err[:800]
+    assert exe.is_file() and exe.stat().st_size > 0, err[:800]
 
 
 def test_minimal_repro_function_value_capture_works(ascii_tmp):

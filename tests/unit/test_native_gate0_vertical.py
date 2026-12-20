@@ -79,7 +79,7 @@ def test_gate0_search_paths_isolated_from_batch0():
     assert os.path.abspath(NATIVE_STUBS) not in paths
     allowed_imports = {
         "stdlib/选择器.light": {"selectors", "ssl", "errno", "time"},
-        "stdlib/流式.light": {"socket", "sys", "codecs", "time", "选择器", "流式TLS"},
+        "stdlib/流式.light": {"socket", "sys", "codecs", "time", "选择器", "流式TLS", "UTF8增量解码器"},
         "stdlib/流式TLS.light": {"socket"},
         "stdlib/HTTP服务端.light": {"socket", "sys", "time", "选择器"},
         "native_stubs/gate0/最小驱动.light": {

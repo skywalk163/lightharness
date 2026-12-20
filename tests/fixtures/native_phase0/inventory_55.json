@@ -1,17 +1,17 @@
 {
   "version": 1,
-  "generated_at": "2026-12-16T22:08:50",
+  "generated_at": "2026-12-20T20:01:09",
   "scan_rule": "src+stdlib 顶层 .light；Python 生态标准库名，导入行去重，大小写敏感（JSON/HTTP/Base64 视为光明模块）",
-  "total_files": 55,
-  "src_files": 35,
-  "stdlib_files": 20,
-  "scanned_total_light": 381,
+  "total_files": 51,
+  "src_files": 30,
+  "stdlib_files": 21,
+  "scanned_total_light": 384,
   "batch_counts": {
-    "批A": 30,
+    "批A": 27,
     "批D": 4,
     "批B": 11,
-    "批C": 3,
-    "批0": 7
+    "批0": 7,
+    "批C": 2
   },
   "files": [
     {
@@ -41,10 +41,10 @@
       "families": [
         "subprocess / threading"
       ],
-      "facade_available": [],
-      "facade_missing": [
+      "facade_available": [
         "subprocess"
       ],
+      "facade_missing": [],
       "batch": "批D",
       "disposal": "降级桩"
     },
@@ -62,12 +62,11 @@
         "os / sys / time"
       ],
       "facade_available": [
+        "subprocess",
+        "threading",
         "time"
       ],
-      "facade_missing": [
-        "subprocess",
-        "threading"
-      ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -76,13 +75,15 @@
       "module": "web服务器",
       "dir": "src",
       "python_imports": [
-        "time"
+        "time",
+        "os"
       ],
       "families": [
         "os / sys / time"
       ],
       "facade_available": [
-        "time"
+        "time",
+        "os"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -115,33 +116,12 @@
       "families": [
         "subprocess / threading"
       ],
-      "facade_available": [],
-      "facade_missing": [
+      "facade_available": [
         "subprocess"
       ],
+      "facade_missing": [],
       "batch": "批D",
       "disposal": "降级桩"
-    },
-    {
-      "path": "src/任务控制.light",
-      "module": "任务控制",
-      "dir": "src",
-      "python_imports": [
-        "os",
-        "signal"
-      ],
-      "families": [
-        "os / sys / time",
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
-      ],
-      "facade_available": [
-        "os"
-      ],
-      "facade_missing": [
-        "signal"
-      ],
-      "batch": "批A",
-      "disposal": "纯光明化"
     },
     {
       "path": "src/会话存储.light",
@@ -149,20 +129,16 @@
       "dir": "src",
       "python_imports": [
         "time",
-        "os",
-        "traceback"
+        "os"
       ],
       "families": [
-        "os / sys / time",
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
+        "os / sys / time"
       ],
       "facade_available": [
         "time",
         "os"
       ],
-      "facade_missing": [
-        "traceback"
-      ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -239,15 +215,13 @@
       "module": "审批",
       "dir": "src",
       "python_imports": [
-        "time",
-        "os"
+        "time"
       ],
       "families": [
         "os / sys / time"
       ],
       "facade_available": [
-        "time",
-        "os"
+        "time"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -276,7 +250,7 @@
       "dir": "src",
       "python_imports": [
         "re",
-        "os"
+        "sys"
       ],
       "families": [
         "re 正则",
@@ -284,24 +258,7 @@
       ],
       "facade_available": [
         "re",
-        "os"
-      ],
-      "facade_missing": [],
-      "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "src/工具_搜索文件.light",
-      "module": "工具_搜索文件",
-      "dir": "src",
-      "python_imports": [
-        "os"
-      ],
-      "families": [
-        "os / sys / time"
-      ],
-      "facade_available": [
-        "os"
+        "sys"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -312,19 +269,15 @@
       "module": "工具_路径安全",
       "dir": "src",
       "python_imports": [
-        "os",
         "threading"
       ],
       "families": [
-        "os / sys / time",
         "subprocess / threading"
       ],
       "facade_available": [
-        "os"
-      ],
-      "facade_missing": [
         "threading"
       ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -386,8 +339,7 @@
       "python_imports": [
         "re",
         "sys",
-        "subprocess",
-        "os"
+        "subprocess"
       ],
       "families": [
         "re 正则",
@@ -397,26 +349,7 @@
       "facade_available": [
         "re",
         "sys",
-        "os"
-      ],
-      "facade_missing": [
         "subprocess"
-      ],
-      "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "src/技能目录.light",
-      "module": "技能目录",
-      "dir": "src",
-      "python_imports": [
-        "os"
-      ],
-      "families": [
-        "os / sys / time"
-      ],
-      "facade_available": [
-        "os"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -440,60 +373,20 @@
       "disposal": "纯光明化"
     },
     {
-      "path": "src/权限.light",
-      "module": "权限",
-      "dir": "src",
-      "python_imports": [
-        "os"
-      ],
-      "families": [
-        "os / sys / time"
-      ],
-      "facade_available": [
-        "os"
-      ],
-      "facade_missing": [],
-      "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
       "path": "src/查询工具.light",
       "module": "查询工具",
       "dir": "src",
       "python_imports": [
-        "re",
-        "math",
-        "datetime"
+        "re"
       ],
       "families": [
-        "re 正则",
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
+        "re 正则"
       ],
       "facade_available": [
         "re"
       ],
-      "facade_missing": [
-        "math",
-        "datetime"
-      ],
+      "facade_missing": [],
       "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "src/核心工具.light",
-      "module": "核心工具",
-      "dir": "src",
-      "python_imports": [
-        "urllib.request"
-      ],
-      "families": [
-        "urllib"
-      ],
-      "facade_available": [],
-      "facade_missing": [
-        "urllib.request"
-      ],
-      "batch": "批C",
       "disposal": "纯光明化"
     },
     {
@@ -644,13 +537,12 @@
         "os / sys / time"
       ],
       "facade_available": [
+        "subprocess",
+        "threading",
         "time",
         "os"
       ],
-      "facade_missing": [
-        "subprocess",
-        "threading"
-      ],
+      "facade_missing": [],
       "batch": "批D",
       "disposal": "降级桩"
     },
@@ -698,19 +590,15 @@
       "module": "JSONL",
       "dir": "stdlib",
       "python_imports": [
-        "json",
         "sys"
       ],
       "families": [
-        "json（Python 生态）",
         "os / sys / time"
       ],
       "facade_available": [
         "sys"
       ],
-      "facade_missing": [
-        "json"
-      ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -749,15 +637,12 @@
       "module": "事件总线",
       "dir": "stdlib",
       "python_imports": [
-        "sys",
         "inspect"
       ],
       "families": [
-        "os / sys / time",
         "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
       ],
       "facade_available": [
-        "sys",
         "inspect"
       ],
       "facade_missing": [],
@@ -769,19 +654,15 @@
       "module": "代理工具集",
       "dir": "stdlib",
       "python_imports": [
-        "re",
-        "locale"
+        "re"
       ],
       "families": [
-        "re 正则",
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
+        "re 正则"
       ],
       "facade_available": [
         "re"
       ],
-      "facade_missing": [
-        "locale"
-      ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -790,14 +671,12 @@
       "module": "代理运行时",
       "dir": "stdlib",
       "python_imports": [
-        "json",
         "re",
         "sys",
         "threading",
         "time"
       ],
       "families": [
-        "json（Python 生态）",
         "re 正则",
         "os / sys / time",
         "subprocess / threading"
@@ -805,12 +684,10 @@
       "facade_available": [
         "re",
         "sys",
+        "threading",
         "time"
       ],
-      "facade_missing": [
-        "json",
-        "threading"
-      ],
+      "facade_missing": [],
       "batch": "批A",
       "disposal": "纯光明化"
     },
@@ -836,12 +713,12 @@
       "facade_available": [
         "os",
         "sys",
+        "subprocess",
+        "threading",
         "time"
       ],
       "facade_missing": [
         "ctypes",
-        "subprocess",
-        "threading",
         "struct",
         "importlib"
       ],
@@ -853,22 +730,15 @@
       "module": "大模型客户端",
       "dir": "stdlib",
       "python_imports": [
-        "os",
-        "json",
-        "urllib.parse"
+        "os"
       ],
       "families": [
-        "os / sys / time",
-        "json（Python 生态）",
-        "urllib"
+        "os / sys / time"
       ],
       "facade_available": [
         "os"
       ],
-      "facade_missing": [
-        "json",
-        "urllib.parse"
-      ],
+      "facade_missing": [],
       "batch": "批C",
       "disposal": "纯光明化"
     },
@@ -887,6 +757,23 @@
       "facade_available": [
         "socket",
         "sys"
+      ],
+      "facade_missing": [],
+      "batch": "批A",
+      "disposal": "纯光明化"
+    },
+    {
+      "path": "stdlib/字符串处理.light",
+      "module": "字符串处理",
+      "dir": "stdlib",
+      "python_imports": [
+        "re"
+      ],
+      "families": [
+        "re 正则"
+      ],
+      "facade_available": [
+        "re"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -948,17 +835,17 @@
       "disposal": "纯光明化"
     },
     {
-      "path": "stdlib/插件.light",
-      "module": "插件",
+      "path": "stdlib/日期时间.light",
+      "module": "日期时间",
       "dir": "stdlib",
       "python_imports": [
-        "sys"
+        "time"
       ],
       "families": [
         "os / sys / time"
       ],
       "facade_available": [
-        "sys"
+        "time"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -1004,40 +891,34 @@
       "dir": "stdlib",
       "python_imports": [
         "socket",
-        "ssl",
         "sys",
-        "codecs",
         "time"
       ],
       "families": [
         "socket / selectors / ssl",
-        "os / sys / time",
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）"
+        "os / sys / time"
       ],
       "facade_available": [
         "socket",
         "sys",
         "time"
       ],
-      "facade_missing": [
-        "ssl",
-        "codecs"
-      ],
+      "facade_missing": [],
       "batch": "批B",
       "disposal": "纯光明化"
     },
     {
-      "path": "stdlib/路径护栏.light",
-      "module": "路径护栏",
+      "path": "stdlib/流式TLS.light",
+      "module": "流式TLS",
       "dir": "stdlib",
       "python_imports": [
-        "os"
+        "socket"
       ],
       "families": [
-        "os / sys / time"
+        "socket / selectors / ssl"
       ],
       "facade_available": [
-        "os"
+        "socket"
       ],
       "facade_missing": [],
       "batch": "批A",
@@ -1066,11 +947,11 @@
       "facade_available": [
         "sys",
         "os",
+        "subprocess",
+        "threading",
         "time"
       ],
       "facade_missing": [
-        "subprocess",
-        "threading",
         "signal",
         "tempfile",
         "locale",
@@ -1085,7 +966,6 @@
       "dir": "stdlib",
       "python_imports": [
         "selectors",
-        "ssl",
         "errno",
         "time"
       ],
@@ -1099,9 +979,7 @@
         "errno",
         "time"
       ],
-      "facade_missing": [
-        "ssl"
-      ],
+      "facade_missing": [],
       "batch": "批B",
       "disposal": "纯光明化"
     },

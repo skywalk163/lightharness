@@ -83,38 +83,36 @@ def test_b1_selectors_and_http_server_compile_natively(tmp_path):
         assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
 
 
-def test_b1_known_blockers_are_explicit_not_disguised_as_green(tmp_path):
-    """已知阻断项必须可复现为显式失败，防止无人察觉的伪绿。"""
+def test_b1_gate0_minimal_repro_compiles_after_fix(tmp_path):
+    """T-1134 对齐：Gate 0 已修复类内生成阻断，历史阻断标记保留，最小复现改为正向编译断言。"""
     for rel, markers in BLOCKER_MARKERS.items():
         text = _read(rel)
         for marker in markers:
-            assert marker in text, f"{rel} 未保留预期阻断标记 {marker}（如已重写请更新本门禁）"
+            assert marker in text, f"{rel} 未保留历史阻断标记 {marker}（如已重写请同步本门禁）"
     lm = dt.light_merge_stdlib()
     if not lm:
         pytest.skip("light-merge/stdlib 不存在，无法原生编译")
-    # 最小复现：类方法内生成仍被原生后端拒绝（Gate 0 根因一）
     minimal = os.path.join(GATE0_DIR, "最小复现_类内生成.light")
     assert os.path.isfile(minimal)
-    with pytest.raises(Exception) as exc:
-        dt.compile_native_light(
-            minimal, str(tmp_path / "min.exe"),
-            search_paths=[GATE0_DIR, STDLIB, lm], optimize_level=0,
-        )
-    msg = str(exc.value)
-    assert "YieldStmt" in msg or "生成" in msg, msg[:300]
+    produced = dt.compile_native_light(
+        minimal, str(tmp_path / "min.exe"),
+        search_paths=[GATE0_DIR, STDLIB, lm], optimize_level=0,
+    )
+    assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
 
 
-def test_b1_loopback_native_smoke_blocked_until_root_causes_resolved(tmp_path):
-    """回环 HTTP/SSE/并发全链 smoke 当前被阻断；记录最小驱动失败证据。"""
+def test_b1_gate0_loopback_driver_compiles_and_runs(tmp_path):
+    """T-1134 对齐：Gate 0 根因解除后，最小驱动可原生编译并回环真跑。"""
     lm = dt.light_merge_stdlib()
     if not lm:
         pytest.skip("light-merge/stdlib 不存在，无法原生编译")
     driver = os.path.join(GATE0_DIR, "最小驱动.light")
     assert os.path.isfile(driver)
-    with pytest.raises(Exception) as exc:
-        dt.compile_native_light(
-            driver, str(tmp_path / "driver.exe"),
-            search_paths=[GATE0_DIR, STDLIB, lm], optimize_level=0,
-        )
-    msg = str(exc.value)
-    assert "YieldStmt" in msg or "生成" in msg or "未定义" in msg, msg[:300]
+    produced = dt.compile_native_light(
+        driver, str(tmp_path / "driver.exe"),
+        search_paths=[GATE0_DIR, STDLIB, lm], optimize_level=0,
+    )
+    assert produced and os.path.isfile(produced) and os.path.getsize(produced) > 0
+    run = dt.run_native(produced, cwd=str(tmp_path), timeout=20)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "ECHO_COUNT=4" in run.stdout, run.stdout + run.stderr
