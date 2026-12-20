@@ -76,3 +76,19 @@ if os.name == "nt":
         return _orig_write_text(self, data, encoding=encoding, errors=errors, newline=newline)
 
     _Path.write_text = _write_text_lf
+
+
+def pytest_collection_modifyitems(config, items):
+    """Windows 上未显式声明超时的用例放宽到 180s。
+
+    普通用例的全局护栏仍是 pytest.ini 的 --timeout=60；但 Windows 本机 4 worker
+    并行时，Light/服务器用例冷启动会比 Linux 慢（例如 test_R41_真实IO端到端 单跑
+    51s、test_T0884 loopback setup 单跑 50s），60s 会误杀 worker 导致 xdist
+    node down。显式 @pytest.mark.timeout(...) 的用例保持自己的预算，不覆盖。
+    """
+    if os.name != "nt":
+        return
+    import pytest
+    for item in items:
+        if item.get_closest_marker("timeout") is None:
+            item.add_marker(pytest.mark.timeout(180))
