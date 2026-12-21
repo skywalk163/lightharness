@@ -49,8 +49,8 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     assert 'sendMessage()' in enter_block, '运行中 Enter 必须走发送（排队），不许隐式插话'
     assert 'steerIntoRunning' not in enter_block, 'keydown 里不许再直接调 steerIntoRunning'
     assert 'steerBtn.addEventListener' not in app, \
-        'T-0811 起不许再给 composer「插入」按钮绑点击（唯一入口改为等待区「转移这一条」）'
-    assert '转移这一条' in app, '插话唯一入口（等待区「转移这一条」）丢失'
+        'T-0811 起不许再给 composer「插入」按钮绑点击（唯一入口改为等待区「插入」）'
+    assert 'dock-insert' in app and '插入按钮.textContent = "插入"' in app, '插话唯一入口（等待区「插入」）丢失'
     # 2) 运行中发送走 202 通道，且保留「排队中」气泡（已有断言沿用）
     assert 'function sendWhileRunning' in app
     assert 'resp.status === 202' in app
@@ -66,7 +66,7 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     # 5) 提示文案说清两个手势（T-0811：插话不再有 composer 按钮）
     assert '运行中 = 排队下一轮' in html, '输入框 placeholder 必须写明「运行中 = 排队下一轮」'
     assert '插进当前任务请点「插入」' not in html, 'T-0811 起 placeholder 不许再让用户点「插入」'
-    assert '先在等待区点「转移这一条」' in html, 'placeholder 必须写明插话走等待区「转移这一条」'
+    assert '先在等待区点「插入」' in html, 'placeholder 必须写明插话走等待区「插入」'
     assert '任务运行中：Enter/发送' not in html, \
         '运行中任务条的重复说明行（.rb-label）必须已删除，不许换处再写一遍'
     assert 'id="steer-btn"' not in html and 'id="task-stop-btn"' not in html, \

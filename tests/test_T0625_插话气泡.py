@@ -47,11 +47,11 @@ def test_静态契约_插话气泡与结局帧接线():
                   'function addSteerAsUser', 'function applySteerAsUser'):
         assert token in msg, ('messages.js 缺少插话要素', token)
     # T-0811：composer 不再有「插入」按钮；运行中 Enter 仍然只排队下一轮，
-    #   插话唯一入口是等待区的「转移这一条」。
+    #   插话唯一入口是等待区的「插入」。
     assert 'steerBtn' not in app, 'T-0811 起 app.js 不许再引用 #steer-btn'
     assert 'isRunning() && inputEl.value.trim()' not in app, \
         'T-0811 起不许把 Enter 绑成隐式插话'
-    assert '转移这一条' in app, '插话唯一入口（等待区「转移这一条」）丢失'
+    assert 'dock-insert' in app and '插入按钮.textContent = "插入"' in app, '插话唯一入口（等待区「插入」）丢失'
 
 
 # ---------------------------------------------------------------------

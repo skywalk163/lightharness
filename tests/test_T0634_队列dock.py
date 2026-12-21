@@ -4,7 +4,7 @@
 卡面要求的界面判据：
   3. 前端队列 dock：把「本地兜底队列 + 202 排队项」合成一个可见列表，每项显示
      目标（`下一步` / `下一轮`）、状态（`等待中` / `转移中` / `已执行` / `未生效`），
-     支持「转移这一条」（next-turn → next-step，仅在当前轮未结束时可用）。
+     支持「插入」（next-turn → next-step，仅在当前轮运行中且等待中可用）；T-1154 起补编辑/删除。
   4. 转移中态：点「转移」后该项显示 `转移中`，服务端受理后回 `已执行` 或 `未生效`（带理由），
      **绝不停在中间态**。
 
@@ -54,10 +54,12 @@ def test_静态契约_队列dock接线():
     for token in ('"转移中"', '"已执行"', '"未生效"', '"等待中"'):
         assert token in app, ('app.js 缺状态文案', token)
     # 5) 转移端点：POST /api/sessions/:id/dock/转移，一次一条（带 编号）
-    assert '"/dock/" + encodeURIComponent("转移")' in app, '转移必须打服务端 dock 转移端点'
-    assert 'JSON.stringify({ "编号": n })' in app, '转移请求必须带该行的编号（一次只转移一条）'
+    assert '"/dock/" + encodeURIComponent("插入")' in app, '插入必须打服务端 dock 插入端点'
+    assert '"/dock/" + encodeURIComponent("编辑")' in app, '编辑必须打服务端 dock 编辑端点'
+    assert '"/dock/" + encodeURIComponent("删除")' in app, '删除必须打服务端 dock 删除端点'
+    assert 'JSON.stringify({ "编号": n })' in app, '插入/删除请求必须带该行的编号（一次只处理一条）'
     # 6) 样式：dock 行/目标胶囊/状态胶囊/转移按钮
-    for token in ('.dock-list', '.dock-item', '.dock-target', '.dock-state', '.dock-move'):
+    for token in ('.dock-list', '.dock-item', '.dock-target', '.dock-state', '.dock-insert'):
         assert token in css, ('style.css 缺 dock 样式', token)
     # 7) 轮询同一拍里刷新 dock（服务端是单一真源，前端只轮询）
     assert 'refreshDock(id);' in app, '排队轮询必须同拍刷新 dock（否则三态不更新）'
@@ -143,11 +145,12 @@ const CASES = {
     const t1 = rowText(rows[1]);
     if (t1.indexOf('下一步') < 0) throw new Error('next-step 项应显示「下一步」: ' + t1);
     // 只有 next-turn 且等待中的项可转移
-    if (!rows[0].querySelector('.dock-move')) throw new Error('next-turn 等待项必须有「转移这一条」');
-    if (rows[1].querySelector('.dock-move')) throw new Error('已是 next-step 的项不该有转移按钮');
+    if (!rows[0].querySelector('.dock-insert')) throw new Error('next-turn 等待项必须有「插入」按钮');
+    if (!rows[0].querySelector('.dock-edit') || !rows[0].querySelector('.dock-remove')) throw new Error('等待项必须有编辑/删除按钮');
+    if (rows[1].querySelector('.dock-insert')) throw new Error('已是 next-step 的项不该有插入按钮');
   },
 
-  // 2. 点「转移这一条」→ 立刻显示「转移中」→ 服务端受理后变「已执行」
+  // 2. 点「插入」→ 立刻显示「转移中」→ 服务端受理后变「已执行」
   async moveShowsMovingThenApplied() {
     install();
     T.selectSession('s-dock-b');
@@ -155,15 +158,15 @@ const CASES = {
     dockView = { '会话': 's-dock-b', '忙': true, '项': [项(1, 'next-turn', '排队中')] };
     T.renderDock(dockView);
     await sleep(20);
-    const btn = dockRows()[0].querySelector('.dock-move');
-    if (!btn) throw new Error('缺转移按钮');
+    const btn = dockRows()[0].querySelector('.dock-insert');
+    if (!btn) throw new Error('缺插入按钮');
     // 服务端受理后的视图：已执行 + 目标变下一步
     const 原fetch = moveResp;
     btn.click();
     // 点击瞬间（同步）应已乐观显示「转移中」
     const during = rowText(dockRows()[0]);
     if (during.indexOf('转移中') < 0) {
-      throw new Error('点「转移」后必须立刻显示「转移中」（可见的中间态）: ' + during);
+      throw new Error('点「插入」后必须立刻显示「转移中」（可见的中间态）: ' + during);
     }
     await sleep(80);
     if (moves.length !== 1) throw new Error('点一次必须只发一个转移请求，实际 ' + moves.length);
@@ -180,7 +183,7 @@ const CASES = {
     for (const row of left) {
       const t = rowText(row);
       if (t.indexOf('转移中') >= 0) throw new Error('不许停在「转移中」: ' + t);
-      if (row.querySelector('.dock-move')) throw new Error('已执行项不该再有转移按钮');
+      if (row.querySelector('.dock-insert')) throw new Error('已执行项不该再有转移按钮');
     }
     if (left.length !== 0) {
       throw new Error('已执行/完成项应出等待区（T-0811），实际还剩 ' + left.length + ' 行');
@@ -200,7 +203,7 @@ const CASES = {
     // 服务端视图：失败 + 理由（真实服务端会把理由写进元数据）
     dockView = { '会话': 's-dock-c', '忙': false,
       '项': [Object.assign(项(1, 'next-step', '失败'), { '理由': '会话不在运行中' })] };
-    dockRows()[0].querySelector('.dock-move').click();
+    dockRows()[0].querySelector('.dock-insert').click();
     await sleep(80);
     const t = rowText(dockRows()[0]);
     if (t.indexOf('未生效') < 0) throw new Error('失败必须显示「未生效」: ' + t);
@@ -218,7 +221,7 @@ const CASES = {
     await sleep(20);
     // 转移成功但 dock 视图端点随后挂掉 → 走 settleDockItemLocally
     dockDown = true;
-    dockRows()[0].querySelector('.dock-move').click();
+    dockRows()[0].querySelector('.dock-insert').click();
     await sleep(120);
     const t = rowText(dockRows()[0]);
     if (t.indexOf('转移中') >= 0) {
@@ -249,7 +252,7 @@ const CASES = {
     T.renderDock(dockView);
     const t = rowText(list.children[0]);
     if (t.indexOf('转移中') < 0) throw new Error('服务端说「转移中」时前端必须照抄: ' + t);
-    if (list.children[0].querySelector('.dock-move')) {
+    if (list.children[0].querySelector('.dock-insert')) {
       throw new Error('转移中的项不该还能再点转移');
     }
     // 项清空 → 节点也收回（不残留）
@@ -268,7 +271,7 @@ const CASES = {
     T.renderDock(dockView);
     await sleep(20);
     const rows = dockRows();
-    rows[1].querySelector('.dock-move').click();
+    rows[1].querySelector('.dock-insert').click();
     await sleep(80);
     if (moves.length !== 1) throw new Error('点一次只能转移一条，实际 ' + moves.length + ' 次');
     if (Number(moves[0]['编号']) !== 2) {

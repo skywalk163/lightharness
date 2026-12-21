@@ -2361,7 +2361,7 @@ body {
 /* T-0746：已完成（终态）行折叠头——与待办计数头同款，弱化配色区分「已完成」。 */
 .dock-done-head { color: var(--text-dim); margin-top: 2px; }
 .dock-done-head[hidden] { display: none; }
-/* ==== T-0634：QueueDock（队列项的目标标签 + 三态 + 转移这一条）==== */
+/* ==== T-0634：QueueDock（队列项的目标标签 + 三态）；T-1154 补齐编辑/删除/插入三操作 ==== */
 .dock-list {
   list-style: none;
   margin: 0;
@@ -2438,17 +2438,81 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dock-move {
+/* T-1154：每行三操作 —— 编辑 / 删除 / 插入（稳定 class 供测试定位） */
+.dock-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.dock-ops[hidden] { display: none; }
+.dock-edit, .dock-remove, .dock-insert {
   font-size: 11px;
   padding: 1px 8px;
   border-radius: 4px;
-  border: 1px solid var(--blue);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--blue);
+  color: var(--text-dim);
   cursor: pointer;
 }
-.dock-move:hover { background: rgba(31, 111, 235, 0.12); }
-.dock-move[hidden] { display: none; }
+.dock-edit:hover { background: rgba(255, 255, 255, 0.08); }
+.dock-remove {
+  border-color: rgba(248, 81, 73, 0.55);
+  color: #f85149;
+}
+.dock-remove:hover { background: rgba(248, 81, 73, 0.12); }
+.dock-insert {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.dock-insert:hover { background: rgba(31, 111, 235, 0.12); }
+.dock-edit[disabled], .dock-remove[disabled], .dock-insert[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dock-op-reason {
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.dock-edit-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dock-edit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+.dock-edit-save, .dock-edit-cancel {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.dock-edit-save { border-color: var(--blue); color: var(--blue); }
+.dock-edit-save[disabled], .dock-edit-cancel[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dock-edit-error {
+  color: #f85149;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .dock-reason {
   flex: 0 1 auto;
   min-width: 0;

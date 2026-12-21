@@ -51,7 +51,7 @@ dsh 的 e2e（`apps/web/tests/steering.e2e.ts`）钉的是**不变量**：控制
 lightharness 现状（T-0634 落地）：
 
 - 前端 `webui/app.js`：`renderDock`（`#dock-list` 节点池，按项数增删、反复轮询不累积）、
-  `refreshDock`（轮询同一拍拉 `GET /api/sessions/:id/dock`）、`moveDockItem`（点「转移这一条」）。
+  `refreshDock`（轮询同一拍拉 `GET /api/sessions/:id/dock`）、`moveDockItem`（点「插入」）。
   每行显示目标胶囊（`下一步`/`下一轮`）+ 状态胶囊（`等待中`/`转移中`/`已执行`/`未生效`）+ 文本。
 - 服务端：`src/会话队列.light` 的 `队取转移项`（按编号摘出 → 置 `状态=转移中`）/
   `队结转移`（落终态 `完成`/`失败`）/ `队取队列视图`（元数据台账整行吐出）；
@@ -164,7 +164,7 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 
 - 用户三次反馈的"插入/排队区臃肿、把输出顶掉"已按 dsh `QueueDock` 形态收口：原来 `/queue` 的 `待办` 与 `/dock` 的 `项` 分别画进 `#queue-bar-list` / `#dock-list`，同一条队列项在屏幕上出现两次；现在**唯一列表 `#dock-list`**，节点池复用，3 条 = 3 个 `li`。
 - ≥2 条时只显示 `排队 N 条 ▾` 计数头（真正的 `<button>` + `aria-expanded` + `aria-controls`，键盘可达），默认收起；1 条时直接显示该行、不画头。收起只切 `hidden`，DOM 节点仍在；展开后 `max-height: 180px; overflow-y: auto`，每行单行省略。
-- 目标（下一步/下一轮）与三态（等待中/转移中/已执行/未生效）全部照抄服务端 `/dock` 字段，"转移这一条"协议与运行段一行形态不变；`/queue` 独有的"已等/剩余"并入同一行，收起不丢信息。
+- 目标（下一步/下一轮）与三态（等待中/转移中/已执行/未生效）全部照抄服务端 `/dock` 字段，"插入"协议与运行段一行形态不变；`/queue` 独有的"已等/剩余"并入同一行，收起不丢信息。
 - 判据：`tests/test_T0739_队列区折叠.py`（含两条反跑：删 hidden 逻辑、把节点池翻倍）；既有 T-0555/T-0557/T-0634 断言同步改为新结构，未删测试。
 
 ## T-0742 · 对标 dsh `repeat-tool-reminder` + 零产出侦察守卫（2026-12-09）

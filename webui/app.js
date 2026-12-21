@@ -1618,6 +1618,9 @@
   var QUEUE_POLL_MS = 2000;          // 忙或队列非空时的采样周期
   var QUEUE_RETRY_MAX_MS = 10000;    // 网络失败指数退避上限
   var QUEUE_STALL_SEC = 45;          // 心跳停这么久 → 疑似卡住（服务端也可直接给 状态=无响应）
+  // T-1154：队列行内编辑态与操作防重（按 编号 索引；仅前端 UI 状态，队列真源仍在服务端）
+  var dockEditing = {};              // 编号 -> { 文本, 提交中, 理由 }
+  var dockPending = {};              // 编号 -> "edit" | "remove" | "insert"
 
   function asNum(v, dflt) {
     var n = typeof v === "number" ? v : parseFloat(v);
@@ -1636,6 +1639,8 @@
     queueSeenBusy = false;
     queuePollFails = 0;
     queueIdleStreak = 0;
+    dockEditing = {};
+    dockPending = {};
   }
 
   function hideQueueBar() {
@@ -1803,7 +1808,25 @@
     el.textContent = "";
   }
 
-  // 一行 dock 项：目标胶囊 + 文本 + 状态胶囊 +（可转移时）「转移这一条」按钮。
+  // T-1154：当前是否处于「运行中」——来自服务端 /queue 的忙状态（单一真源）。
+  //   运行中才能把等待项「插入」当前任务；非运行态按钮禁用并说明原因。
+  function dockIsRunning() {
+    if (queueSnapshot && queueSnapshot["忙"] === true) return true;
+    if (dockSnapshot && dockSnapshot["忙"] === true) return true;
+    return false;
+  }
+
+  function findDockRow(编号) {
+    var rows = queueRows();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i]["编号"] == null ? "" : rows[i]["编号"]) === String(编号)) return rows[i];
+    }
+    return null;
+  }
+
+  // 一行 dock 项：目标胶囊 + 状态胶囊 + 文本 + 操作区（编辑 / 删除 / 插入）。
+  //   T-1154：三个操作只在服务端说「可转移」（等待中且 next-turn）时出现；
+  //   插入在非运行态禁用并写明原因；编辑为行内输入 + 保存/取消。
   function renderDockItem(li, 项, 序号) {
     var 目标 = String(项["目标"] || "");
     var 目标文案 = String(项["目标文案"] || (目标 === "next-step" ? "下一步" : "下一轮"));
@@ -1826,62 +1849,144 @@
     头.appendChild(目标胶囊);
     头.appendChild(状态胶囊);
     li.appendChild(头);
-    var 正文 = document.createElement("div");
-    正文.className = "dock-text";
-    var 文案 = (序号 + 1) + ". " + clipText(项["文本"], 60);
-    // T-0740：原来 qb-list 独有的「已等/剩余」并入这一行，收起不丢信息
-    // T-0746：终态（已执行/未生效）的行不再累加「已等」——用户反馈「已经完成了，已等就不要
-    //   再时间累加」。首次渲染到终态时把当时的 已等秒 冻结在 li.dataset 上，此后即便服务端
-    //   /queue 快照仍回更大的 已等秒，也只显示冻结值；等待中/转移中仍照常实时累加。
-    var 终态 = 状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败";
-    var 已等 = asNum(项["已等秒"], -1);
-    if (终态) {
-      var 冻结 = li.dataset.已等冻结秒;
-      if (冻结 == null || 冻结 === "") {
-        冻结 = 已等 >= 0 ? String(Math.round(已等)) : "";
-        try { li.dataset.已等冻结秒 = 冻结; } catch (e) { /* 桩不支持 dataset 赋值则不冻结 */ }
-      } else {
-        冻结 = String(冻结);
+    var 可操作 = 项["可转移"] === true;
+    var 编号键 = String(编号);
+    var 编辑态 = (可操作 && dockEditing[编号键]) ? dockEditing[编号键] : null;
+    if (编辑态) {
+      li.dataset.editing = "true";
+      var 编辑区 = document.createElement("div");
+      编辑区.className = "dock-edit-row";
+      var 输入 = document.createElement("input");
+      输入.type = "text";
+      输入.className = "dock-edit-input";
+      输入.value = String(编辑态.文本 == null ? "" : 编辑态.文本);
+      输入.setAttribute("aria-label", "编辑排队消息内容");
+      输入.disabled = 编辑态.提交中 === true;
+      var 保存 = document.createElement("button");
+      保存.type = "button";
+      保存.className = "dock-edit-save";
+      保存.textContent = "保存";
+      保存.setAttribute("aria-label", "保存排队消息编辑");
+      var 取消 = document.createElement("button");
+      取消.type = "button";
+      取消.className = "dock-edit-cancel";
+      取消.textContent = "取消";
+      取消.setAttribute("aria-label", "取消排队消息编辑");
+      var 更新保存态 = function () {
+        var 空 = String(编辑态.文本 == null ? "" : 编辑态.文本).trim() === "";
+        保存.disabled = 空 || 编辑态.提交中 === true;
+        取消.disabled = 编辑态.提交中 === true;
+        输入.disabled = 编辑态.提交中 === true;
+      };
+      更新保存态();
+      输入.addEventListener("input", function (e) {
+        var v = (e && e.target && e.target.value != null) ? e.target.value : 输入.value;
+        编辑态.文本 = String(v);
+        更新保存态();
+      });
+      保存.addEventListener("click", function () { submitDockEdit(编号); });
+      取消.addEventListener("click", function () { cancelDockEdit(编号); });
+      编辑区.appendChild(输入);
+      编辑区.appendChild(保存);
+      编辑区.appendChild(取消);
+      li.appendChild(编辑区);
+      if (编辑态.理由) {
+        var 错 = document.createElement("div");
+        错.className = "dock-edit-error";
+        错.textContent = String(编辑态.理由);
+        li.appendChild(错);
       }
-      已等 = 冻结 === "" ? -1 : asNum(冻结, -1);
-    }
-    if (已等 >= 0) {
-      // T-0746：终态行（已执行/未生效/完成/失败）「已等」不再累加——第一次渲染到终态时
-      //   把当时的已等秒冻结进 li.dataset，之后一律显示冻结值。等待中的行照常实时刷新。
-      //   dockItems 是复用节点池，dataset 会跨渲染残留，故非终态行要显式清掉冻结值。
-      var 终态 = (状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败");
+    } else {
+      if (li.dataset && li.dataset.editing != null) {
+        try { delete li.dataset.editing; } catch (e) { li.dataset.editing = ""; }
+      }
+      var 正文 = document.createElement("div");
+      正文.className = "dock-text";
+      var 文案 = (序号 + 1) + ". " + clipText(项["文本"], 60);
+      // T-0740：原来 qb-list 独有的「已等/剩余」并入这一行，收起不丢信息
+      // T-0746：终态（已执行/未生效）的行不再累加「已等」——用户反馈「已经完成了，已等就不要
+      //   再时间累加」。首次渲染到终态时把当时的 已等秒 冻结在 li.dataset 上，此后即便服务端
+      //   /queue 快照仍回更大的 已等秒，也只显示冻结值；等待中/转移中仍照常实时累加。
+      var 终态 = 状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败";
+      var 已等 = asNum(项["已等秒"], -1);
       if (终态) {
-        if (li.dataset.已等冻结秒 == null) li.dataset.已等冻结秒 = String(Math.round(已等));
-        已等 = asNum(li.dataset.已等冻结秒, 已等);
-      } else if (li.dataset.已等冻结秒 != null) {
-        delete li.dataset.已等冻结秒;
+        var 冻结 = li.dataset.已等冻结秒;
+        if (冻结 == null || 冻结 === "") {
+          冻结 = 已等 >= 0 ? String(Math.round(已等)) : "";
+          try { li.dataset.已等冻结秒 = 冻结; } catch (e) { /* 桩不支持 dataset 赋值则不冻结 */ }
+        } else {
+          冻结 = String(冻结);
+        }
+        已等 = 冻结 === "" ? -1 : asNum(冻结, -1);
       }
-      文案 += " · 已等 " + Math.round(已等) + "s";
-      var 超时秒 = asNum(项["_超时秒"], 0);
-      if (超时秒 > 0) {
-        var 剩余 = 超时秒 - 已等;
-        文案 += 剩余 > 0 ? (" · 剩余 " + Math.round(剩余) + "s") : " · 已超时";
+      if (已等 >= 0) {
+        // T-0746：终态行（已执行/未生效/完成/失败）「已等」不再累加——第一次渲染到终态时
+        //   把当时的已等秒冻结进 li.dataset，之后一律显示冻结值。等待中的行照常实时刷新。
+        //   dockItems 是复用节点池，dataset 会跨渲染残留，故非终态行要显式清掉冻结值。
+        var 终态2 = (状态 === "已执行" || 状态 === "未生效" || 状态 === "完成" || 状态 === "失败");
+        if (终态2) {
+          if (li.dataset.已等冻结秒 == null) li.dataset.已等冻结秒 = String(Math.round(已等));
+          已等 = asNum(li.dataset.已等冻结秒, 已等);
+        } else if (li.dataset.已等冻结秒 != null) {
+          delete li.dataset.已等冻结秒;
+        }
+        文案 += " · 已等 " + Math.round(已等) + "s";
+        var 超时秒 = asNum(项["_超时秒"], 0);
+        if (超时秒 > 0) {
+          var 剩余 = 超时秒 - 已等;
+          文案 += 剩余 > 0 ? (" · 剩余 " + Math.round(剩余) + "s") : " · 已超时";
+        }
       }
-    }
-    正文.textContent = 文案;
-    正文.title = String(项["文本"] == null ? "" : 项["文本"]);
-    li.appendChild(正文);
-    // 转移按钮：只在服务端说「可转移」时出现（next-turn 且仍等待中）。
-    //   点下去先本地置「转移中」——这是**服务端受理前的乐观显示**，随即被 /dock 的
-    //   服务端状态覆盖；服务端若回未生效，行立刻变红并带理由（绝不停在中间态）。
-    if (项["可转移"] === true) {
-      var 按钮 = document.createElement("button");
-      按钮.type = "button";
-      按钮.className = "dock-move";
-      按钮.textContent = "转移这一条";
-      按钮.title = "把这条从「下一轮」改投到「下一步」（只在当前轮未结束时可用）";
-      按钮.addEventListener("click", function () { moveDockItem(编号); });
-      li.appendChild(按钮);
-    } else if (项["理由"]) {
-      var 理由 = document.createElement("div");
-      理由.className = "dock-reason";
-      理由.textContent = String(项["理由"]);
-      li.appendChild(理由);
+      正文.textContent = 文案;
+      正文.title = String(项["文本"] == null ? "" : 项["文本"]);
+      li.appendChild(正文);
+      if (可操作) {
+        var 运行中 = dockIsRunning();
+        var 进行中 = !!dockPending[编号键];
+        var 操作区 = document.createElement("div");
+        操作区.className = "dock-ops";
+        var 编辑按钮 = document.createElement("button");
+        编辑按钮.type = "button";
+        编辑按钮.className = "dock-edit";
+        编辑按钮.textContent = "编辑";
+        编辑按钮.title = "编辑这条排队消息";
+        编辑按钮.setAttribute("aria-label", "编辑排队消息");
+        编辑按钮.disabled = 进行中;
+        编辑按钮.addEventListener("click", function () { beginDockEdit(编号); });
+        var 删除按钮 = document.createElement("button");
+        删除按钮.type = "button";
+        删除按钮.className = "dock-remove";
+        删除按钮.textContent = "删除";
+        删除按钮.title = "从等待队列移除这条消息";
+        删除按钮.setAttribute("aria-label", "删除排队消息");
+        删除按钮.disabled = 进行中;
+        删除按钮.addEventListener("click", function () { removeDockItem(编号); });
+        var 插入按钮 = document.createElement("button");
+        插入按钮.type = "button";
+        插入按钮.className = "dock-insert";
+        插入按钮.textContent = "插入";
+        插入按钮.title = 运行中
+          ? "把这条插入当前任务（在当前任务的下一步之前生效）"
+          : "当前没有运行中的任务，无法插入";
+        插入按钮.setAttribute("aria-label", 运行中 ? "插入到当前任务" : "当前没有运行中的任务，无法插入");
+        插入按钮.disabled = (运行中 === false) || 进行中;
+        插入按钮.addEventListener("click", function () { moveDockItem(编号); });
+        操作区.appendChild(编辑按钮);
+        操作区.appendChild(删除按钮);
+        操作区.appendChild(插入按钮);
+        if (!运行中) {
+          var 插因 = document.createElement("span");
+          插因.className = "dock-op-reason";
+          插因.textContent = "当前没有运行中的任务，无法插入";
+          操作区.appendChild(插因);
+        }
+        li.appendChild(操作区);
+      } else if (项["理由"]) {
+        var 理由 = document.createElement("div");
+        理由.className = "dock-reason";
+        理由.textContent = String(项["理由"]);
+        li.appendChild(理由);
+      }
     }
     return li;
   }
@@ -1913,42 +2018,63 @@
       .catch(function () { return null; });
   }
 
-  // 转移这一条（next-turn → next-step）。
-  //   时序：本地先标「转移中」（乐观，可见）→ POST /dock/转移 → 用服务端回执落终态
-  //   （已执行 / 未生效 + 理由）→ 再拉一次 dock 对齐。
+  // 立即刷新一次 queue + dock（操作成功/失败后调用，不等下一拍轮询）。
+  function refreshQueueAndDock(id) {
+    if (!id || id !== sessionId) return Promise.resolve(null);
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/queue", { headers: apiHeaders() })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (j) {
+        if (id === sessionId && j && typeof j === "object") renderQueueBar(j);
+        return refreshDock(id);
+      })
+      .catch(function () { return refreshDock(id); });
+  }
+
+  // 插入（next-turn → next-step）。复用既有投递链路：代理收件箱优先，回落插入列表。
+  //   时序：本地先标「转移中」（乐观，可见）→ POST /dock/插入 → 用服务端回执落终态
+  //   （已执行 / 未生效 + 理由）→ 再拉一次 queue + dock 对齐。
   //   **绝不停在中间态**：哪怕网络断了（拿不到服务端视图），本地也要把这一行落到
-  //   终态（未生效 + 理由），用户看得到「没转移成功」，可以重试。
+  //   终态（未生效 + 理由），用户看得到「没插进去」，可以重试。
   function moveDockItem(编号) {
     if (!sessionId) return Promise.resolve(null);
     var id = sessionId;
     var n = asNum(编号, 0);
     if (n <= 0) return Promise.resolve(null);
+    var 键 = String(n);
+    if (dockPending[键]) return Promise.resolve(null);
+    if (!dockIsRunning()) {
+      addSystem("当前没有运行中的任务，无法插入（该条仍留在队列里）。", true);
+      return Promise.resolve(null);
+    }
+    dockPending[键] = "insert";
     markDockItemMoving(n);
-    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock/" + encodeURIComponent("转移"), {
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock/" + encodeURIComponent("插入"), {
       method: "POST",
       headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ "编号": n })
     }).then(function (resp) {
       return resp.json().catch(function () { return { ok: false, "理由": "HTTP " + resp.status }; });
     }).then(function (j) {
+      delete dockPending[键];
       if (id !== sessionId) return null;
       var 结果 = j || {};
       if (结果.ok === true) {
-        addSystem("已转移第 " + n + " 条到「下一步」：" + (结果["方式"] === "收件箱"
+        addSystem("已插入第 " + n + " 条到当前任务：" + (结果["方式"] === "收件箱"
           ? "会在当前任务的下一步之前生效。" : "已回到插入列表，等下一步取用。"));
       } else {
-        addSystem("转移未生效：" + (结果["理由"] || "会话不在运行中") +
+        addSystem("插入未生效：" + (结果["理由"] || "会话不在运行中") +
           "（该条仍留在队列里，可稍后重试）", true);
       }
-      return refreshDock(id).then(function (视图) {
+      return refreshQueueAndDock(id).then(function (视图) {
         // 服务端视图拿不到（网络抖动）→ 本地落终态，绝不留「转移中」
         if (!视图) settleDockItemLocally(n, 结果.ok === true, 结果["理由"] || "服务端视图不可用");
         return 视图;
       });
     }).catch(function () {
-      addSystem("转移请求失败（网络错误）：该条仍在队列里。", true);
-      return refreshDock(id).then(function (视图) {
-        if (!视图) settleDockItemLocally(n, false, "转移请求失败（网络错误）");
+      delete dockPending[键];
+      addSystem("插入请求失败（网络错误）：该条仍在队列里。", true);
+      return refreshQueueAndDock(id).then(function (视图) {
+        if (!视图) settleDockItemLocally(n, false, "插入请求失败（网络错误）");
         return 视图;
       });
     });
@@ -1965,8 +2091,8 @@
         胶囊.textContent = "转移中";
         胶囊.className = "dock-state state-转移中";
       }
-      var 按钮 = li.querySelector(".dock-move");
-      if (按钮) 按钮.hidden = true;
+      var 操作区 = li.querySelector(".dock-ops");
+      if (操作区) 操作区.hidden = true;
     }
   }
 
@@ -1991,6 +2117,107 @@
         li.appendChild(行);
       }
     }
+  }
+
+  // ---------- T-1154：行内编辑 / 删除（服务端确认后立即刷新 queue + dock）----------
+  function beginDockEdit(编号) {
+    var 键 = String(编号);
+    if (dockPending[键]) return;
+    var 项 = findDockRow(编号);
+    if (!项) return;
+    dockEditing[键] = {
+      文本: String(项["文本"] == null ? "" : 项["文本"]),
+      提交中: false,
+      理由: ""
+    };
+    renderQueueList();
+  }
+
+  function cancelDockEdit(编号) {
+    var 键 = String(编号);
+    var 态 = dockEditing[键];
+    if (!态 || 态.提交中) return;
+    delete dockEditing[键];
+    renderQueueList();
+  }
+
+  function submitDockEdit(编号) {
+    if (!sessionId) return Promise.resolve(null);
+    var id = sessionId;
+    var n = asNum(编号, 0);
+    var 键 = String(n);
+    var 态 = dockEditing[键];
+    if (n <= 0 || !态 || 态.提交中 === true) return Promise.resolve(null);
+    var 文本 = String(态.文本 == null ? "" : 态.文本).trim();
+    if (!文本) {
+      态.理由 = "编辑内容不能为空";
+      renderQueueList();
+      return Promise.resolve(null);
+    }
+    态.提交中 = true;
+    态.理由 = "";
+    dockPending[键] = "edit";
+    renderQueueList();
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock/" + encodeURIComponent("编辑"), {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ "编号": n, "文本": 文本 })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return { ok: false, "理由": "HTTP " + resp.status }; });
+    }).then(function (j) {
+      delete dockPending[键];
+      if (id !== sessionId) return null;
+      var 结果 = j || {};
+      if (结果.ok === true) {
+        delete dockEditing[键];
+        addSystem("已保存第 " + n + " 条排队消息：" + (结果["文本"] || 文本));
+        return refreshQueueAndDock(id);
+      }
+      态.提交中 = false;
+      态.理由 = String(结果["理由"] || "保存未生效");
+      renderQueueList();
+      return null;
+    }).catch(function () {
+      delete dockPending[键];
+      态.提交中 = false;
+      态.理由 = "保存请求失败（网络错误）";
+      renderQueueList();
+      return null;
+    });
+  }
+
+  function removeDockItem(编号) {
+    if (!sessionId) return Promise.resolve(null);
+    var id = sessionId;
+    var n = asNum(编号, 0);
+    var 键 = String(n);
+    if (n <= 0 || dockPending[键]) return Promise.resolve(null);
+    dockPending[键] = "remove";
+    renderQueueList();
+    return fetch("/api/sessions/" + encodeURIComponent(id) + "/dock/" + encodeURIComponent("删除"), {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ "编号": n })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return { ok: false, "理由": "HTTP " + resp.status }; });
+    }).then(function (j) {
+      delete dockPending[键];
+      if (id !== sessionId) return null;
+      var 结果 = j || {};
+      if (结果.ok === true) {
+        if (dockEditing[键]) delete dockEditing[键];
+        addSystem("已删除第 " + n + " 条排队消息。");
+        return refreshQueueAndDock(id);
+      }
+      addSystem("删除未生效：" + (结果["理由"] || "服务端未确认") + "（该条仍留在队列里）", true);
+      renderQueueList();
+      return refreshQueueAndDock(id);
+    }).catch(function () {
+      delete dockPending[键];
+      addSystem("删除请求失败（网络错误）：该条仍在队列里。", true);
+      renderQueueList();
+      return null;
+    });
   }
 
   // ---------- T-0555：会话历史回放与「对话历史」投影 ----------
@@ -2048,6 +2275,8 @@
       // T-0811：状态=steered 的 user 记录说明插话已成功 → 直接按普通 user 消息回放
       //   （不再挂徽标；同 id 仍按 dataset.msgId 认回同一条，不会多出一条）。
       var st = String((m && (m["状态"] || m.status)) || "");
+      // T-1154：已删除的排队原文不再回放（刷新后不显示旧文案）
+      if (st === "已删除") return null;
       if (st === "steered" && Messages.addSteerAsUser) {
         row = Messages.addSteerAsUser(String(content), recordMsgId(m));
       } else {
@@ -2096,9 +2325,21 @@
   //   含系统回执时按记录顺序逐条回放，user/assistant/tool-* 仍交给 Messages 的同一批 API。
   //   T-0744：这条逐条回放同样吃「每条一次 append + 一次强制布局」的亏，改成
   //   beginBatch/endBatch（离屏拼装、一次插入、一次贴底）；记录顺序与单条渲染代码不变。
+  // T-1154：已删除的排队原文不进回放（messages.js 是共用回放器，过滤留在 app.js 侧）
+  function filterReplayList(list) {
+    var out = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      var m = list[i];
+      if (m && typeof m === "object" && recordRole(m) === "user" &&
+          String(m["状态"] || m.status || "") === "已删除") continue;
+      out.push(m);
+    }
+    return out;
+  }
+
   function renderSessionHistory(list) {
     if (!hasSystemRecord(list)) {
-      Messages.renderHistory(list);
+      Messages.renderHistory(filterReplayList(list));
       noteRenderedCount(list);
       return;
     }
@@ -2134,6 +2375,8 @@
       if (role === "tool-call" || role === "tool-result" || role === "system") continue;
       var apiRole = role === "user" ? "user" : (role === "assistant" ? "assistant" : "");
       if (!apiRole) continue;
+      // T-1154：已删除的排队原文不回传给模型（保证下一条轮次不发送旧文本）
+      if (apiRole === "user" && String(m["状态"] || m.status || "") === "已删除") continue;
       var content = m.内容 != null ? m.内容 : (m.content != null ? m.content : "");
       // T-0642：丢掉内容为空的 assistant 记录——空串发给下一个 provider 容易触发 400
       // （上下文断裂的常见诱因）。只过滤空串，非空半截内容必须保留（那是用户要的上下文）。
@@ -2342,7 +2585,7 @@
         // 回放到 UI（同时重置工具卡片注册表/时间线）；T-0555：system 回执画成 .sys，不进助手正文。
         //   不含 system 记录时仍走 Messages.renderHistory 原路径（既有回放行为一字不改）。
         if (hasSystemRecord(list)) renderSessionHistory(list);
-        else Messages.renderHistory(list);
+        else Messages.renderHistory(filterReplayList(list));
         announceStreamAborted(abortedQueue); // T-0422：切会话的交代放在渲染之后，不会被清屏带走
         // 同步本地 history（T-0555：tool-* 与 system 回执都不算对话）
         history = buildApiHistory(list);
@@ -2641,7 +2884,7 @@ function clearPhase() {
     if (interruptBtn) interruptBtn.hidden = !streaming;
     if (runningBarEl) runningBarEl.hidden = !isRunning();
     // T-0811：composer 的「插入」「停止任务」两个按钮已删除——停止只走 #stop-btn，
-    //   插话只在等待区点「转移这一条」。这里不再维护任何 steer 按钮可用态。
+    //   插话只在等待区点「插入」。这里不再维护任何 steer 按钮可用态。
   }
 
   function setServerBusy(on, why) {
@@ -3310,7 +3553,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       streaming = false;
     }
     // T-0631：运行中发送 = 排队下一轮（服务端 202），**不再**隐式插话、也不再只塞本地队列。
-    //   T-0811：插话不再有 composer 按钮；唯一入口是等待区行上的「转移这一条」。
+    //   T-0811：插话不再有 composer 按钮；唯一入口是等待区行上的「插入」。
     if (!replay && isRunning()) {
       return sendWhileRunning(text, isCommand);
     }
@@ -3479,7 +3722,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
   //   现在的语义（对齐 dsh 的 Queue）：
   //     · Enter / 发送 → POST /v1/chat/completions，服务端忙就回 202（已受理待执行），
   //       气泡留在会话里并挂「排队中 · 第 N 位」，刷新后仍在（T-0554/T-0555 已落库）；
-  //     · 等待区「转移这一条」→ POST /api/sessions/<id>/dock/转移（显式，当前任务下一步之前生效）；
+  //     · 等待区「插入」→ POST /api/sessions/<id>/dock/转移（显式，当前任务下一步之前生效）；
   //     · 202 通道不可用（网络断/老服务端）→ 本地兜底队列，但气泡必须画出来
   //       （「等待中 · 上一轮结束后发送」），不许只剩一行灰字。
   function sendWhileRunning(text, isCommand) {
@@ -3533,7 +3776,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
           var qsid = sessionId || (j && j["会话"]) || "";
           挂徽标(userBubble, 位置, text);
           addSystem("已排队为下一轮（第 " + Math.round(位置) + " 位）：当前任务跑完自动执行；" +
-            "想让它插进当前任务，请在等待区点「转移这一条」。");
+            "想让它插进当前任务，请在等待区点「插入」。");
           起轮询(qsid);
           setServerBusy(true, "queue");
         });
@@ -3937,7 +4180,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     if (typeof applyRunButtons === "function") applyRunButtons();
   });
   // T-0811（承接 T-0631）：Enter = 发送；运行中 = 排下一轮（不是插话）。
-  //   插话不再有 composer 按钮——要插进当前任务，先在等待区把那条「下一轮」点「转移这一条」。
+  //   插话不再有 composer 按钮——要插进当前任务，先在等待区把那条「下一轮」点「插入」。
   inputEl.addEventListener("keydown", function (e) {
     // T-0841：斜杠面板在捕获阶段已接管 ↑/↓（它先 preventDefault），这里必须让位
     if (e.defaultPrevented) return;
@@ -4233,7 +4476,7 @@ window.__lhTest = {
       // T-0555：单拍采样/活动条渲染/历史投影——行为测试直接驱动，不必等真实 2s 节拍
       probeQueue: pollQueueOnce,
       renderQueueBar: renderQueueBar,
-      // T-0634：QueueDock（目标标签 + 三态 + 转移这一条）——行为测试直接驱动
+      // T-0634：QueueDock（目标标签 + 三态 + 插入）——行为测试直接驱动
       renderDock: renderDock,
       refreshDock: refreshDock,
       moveDockItem: moveDockItem,

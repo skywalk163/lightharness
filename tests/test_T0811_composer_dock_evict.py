@@ -2,7 +2,7 @@
 """T-0811 判据：composer 去「插入/重复停止」+ 已执行 prompt 出队归一。
 
 验收点（对齐卡面）：
-  a. index.html 不再有 #steer-btn / #task-stop-btn；placeholder 指向等待区「转移这一条」；
+  a. index.html 不再有 #steer-btn / #task-stop-btn；placeholder 指向等待区「插入」；
   b. 服务端 /dock 快照不再回吐「已执行」项（web服务器.light 的过滤分支存在）；
   c. 前端对新旧服务端的已执行项都过滤：dock 行数不含已执行，全空时活动条隐藏；
   d. 插话成功后归一成普通 user 行（无徽标、无 steer 类），等待区不再留行；
@@ -27,12 +27,12 @@ def test_静态_按钮删除且服务端不再回吐已执行():
     assert 'id="steer-btn"' not in html, 'T-0811 应删除「插入」按钮'
     assert 'id="task-stop-btn"' not in html, 'T-0811 应删除重复的「停止任务」按钮'
     assert 'id="running-bar"' in html, '`#running-bar` 静态锚点必须保留（T-0472）'
-    assert '先在等待区点「转移这一条」' in html, 'placeholder 必须指向唯一插话入口'
+    assert '先在等待区点「插入」' in html, 'placeholder 必须指向唯一插话入口'
     assert 'id="stop-btn"' in html and 'id="send-btn"' in html, '停止/发送必须保留'
 
     assert 'steerBtn' not in app, 'app.js 不许再引用已删除的 steerBtn'
     assert 'taskStopBtn' not in app, 'app.js 不许再引用已删除的 taskStopBtn'
-    assert '转移这一条' in app, '插话入口（转移这一条）丢失'
+    assert 'dock-insert' in app and '插入按钮.textContent = "插入"' in app, '插话入口（等待区「插入」）丢失'
 
     # 服务端只看「未完成」项：已执行在组视图时 continue
     assert '如果 状态 == 队状态完成:' in web and '继续' in web, \
