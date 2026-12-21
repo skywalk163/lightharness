@@ -138,6 +138,10 @@ def main(argv=None):
     # 恰好有这个名字：Windows 上可能是应用商店别名或压根没有，FreeBSD 上只有
     # python3——全量回归里 test_子进程后台 偶发红就有这条成因。
     os.environ.setdefault('HARNESS_PY', sys.executable)
+    # 光明 CLI 运行脚本时 sys.argv[0] 是命令名 "light" 而非入口文件路径，
+    # .light 侧 获取脚本路径() 因此拿不到真实位置；由运行器导出仓库根绝对路径，
+    # 供 Web 入口定位 .env / webui / data/sessions（与 cwd 解耦）。
+    os.environ.setdefault('HARNESS_PROJECT_ROOT', ROOT)
     _setup_paths()
     entry = argv[1]
     if not os.path.isabs(entry):
