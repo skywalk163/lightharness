@@ -641,7 +641,9 @@ def test_永不返回时可停止并释放(srv):
                     timeout=10)
     assert q, '停止后 10s 内应释放占用（现状：卡在模型请求里）：%s' % _queue(srv, sid)
     # T-0633：释放的是**会话占用**（不硬杀线程，线程自己收尾），中止回执必须可见
-    texts = _texts(_rows(srv, sid))
+    texts = _wait_until(
+        lambda: (lambda tt: tt if any(t.startswith('[失败]') and 'HANG 永不返回' in t for t in tt) else None)(
+            _texts(_rows(srv, sid))), timeout=5) or _texts(_rows(srv, sid))
     assert any(t.startswith('[失败]') and 'HANG 永不返回' in t for t in texts), \
         '强制释放路径必须有可见中止回执：%s' % texts[-10:]
 
@@ -742,15 +744,16 @@ const CASES = {
     const stopBtn = document.getElementById('queue-bar-stop');
     if (stopBtn.hidden !== true) throw new Error('心跳新鲜时不应露出「停止本轮」');
 
-    // 心跳停 60s（前端 QUEUE_STALL_SEC=45 判停滞）→ 红字 + 停止本轮
+    // T-1155：前后端统一阈值默认 120s；心跳停 130s → 红字 + 停止本轮
     T.renderQueueBar({
       '深度': 0, '消息数': 2, '忙': true, '占用秒': 42, '上限': 8, '超时秒': 600,
       '执行': { '编号': 1, '文本': '断流首轮 E2E T0557', '开始时刻': 0, '心跳时刻': 0,
-        '心跳年龄秒': 60, '阶段': '执行中', '步号': 7, '工具': '', '状态': '执行中' },
+        '心跳年龄秒': 130, '阶段': '执行中', '步号': 7, '工具': '', '状态': '执行中' },
+      '停滞阈值秒': 120,
       '待办': []
     });
     bt = barText();
-    if (bt.indexOf('疑似卡住：60s 无活动') < 0) throw new Error('长时间无心跳没有红字提示: ' + bt);
+    if (bt.indexOf('疑似卡住：130s 无活动') < 0) throw new Error('长时间无心跳没有红字提示: ' + bt);
     if (document.getElementById('queue-bar-stop').hidden !== false) throw new Error('停滞时「停止本轮」没露出');
 
     // 刷新后点「停止本轮」→ 真的打任务控制接口

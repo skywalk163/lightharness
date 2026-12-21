@@ -1617,7 +1617,8 @@
   //   空闲才停；网络失败指数退避，不刷系统消息、不打断用户输入。
   var QUEUE_POLL_MS = 2000;          // 忙或队列非空时的采样周期
   var QUEUE_RETRY_MAX_MS = 10000;    // 网络失败指数退避上限
-  var QUEUE_STALL_SEC = 45;          // 心跳停这么久 → 疑似卡住（服务端也可直接给 状态=无响应）
+  // T-1155：停滞阈值与后端同源（/queue 下发 停滞阈值秒，默认 120s）；前端不再独立写死 45s。
+  var QUEUE_STALL_DEFAULT_SEC = 120;
   // T-1154：队列行内编辑态与操作防重（按 编号 索引；仅前端 UI 状态，队列真源仍在服务端）
   var dockEditing = {};              // 编号 -> { 文本, 提交中, 理由 }
   var dockPending = {};              // 编号 -> "edit" | "remove" | "insert"
@@ -1765,7 +1766,13 @@
     if (运行中 && queueBarRunTextEl) {
       var 心跳秒 = Math.max(0, asNum(执行["心跳年龄秒"], 0));
       var 已跑秒 = Math.max(0, asNum(snap["占用秒"], 0));
-      var 停滞 = String(执行["状态"] || "") === "无响应" || 心跳秒 >= QUEUE_STALL_SEC;
+      // T-1155：优先用服务端派生结论（状态=无响应 / 停滞=true）与同源阈值；缺省 120s。
+      var 停滞阈值 = asNum(snap["停滞阈值秒"], 0);
+      if (停滞阈值 <= 0) 停滞阈值 = asNum(执行["停滞阈值秒"], 0);
+      if (停滞阈值 <= 0) 停滞阈值 = QUEUE_STALL_DEFAULT_SEC;
+      var 服务端判停 = String(执行["状态"] || "") === "无响应" ||
+        执行["停滞"] === true || snap["停滞"] === true;
+      var 停滞 = 服务端判停 || 心跳秒 >= 停滞阈值;
       var 片段 = [];
       if (停滞) {
         片段.push("⚠ 疑似卡住：" + Math.round(心跳秒) + "s 无活动");

@@ -234,10 +234,10 @@ const CASES = {
 
     // 心跳停太久 → 红字 + 停止本轮
     const stale = JSON.parse(JSON.stringify(BUSY_SNAP));
-    stale['执行']['心跳年龄秒'] = 90;
+    stale['执行']['心跳年龄秒'] = 130;
     T.renderQueueBar(stale);
     bt = barText();
-    if (bt.indexOf('疑似卡住：90s 无活动') < 0) throw new Error('停滞没有红字提示: ' + bt);
+    if (bt.indexOf('疑似卡住：130s 无活动') < 0) throw new Error('停滞没有红字提示: ' + bt);
     const stopBtn = document.getElementById('queue-bar-stop');
     if (stopBtn.hidden !== false) throw new Error('停滞时没有露出「停止本轮」');
 
