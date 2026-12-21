@@ -18,7 +18,10 @@ def 读取文件(path: str, encoding: str = 'utf-8') -> str:
 
 
 def 写入文件(path: str, content: str, encoding: str = 'utf-8') -> None:
-    """写入文件"""
+    """写入文件（自动创建父目录，与 文件系统.light 语义一致）"""
+    父目录 = os.path.dirname(path)
+    if 父目录:
+        os.makedirs(父目录, exist_ok=True)
     with open(path, 'w', encoding=encoding) as f:
         f.write(content)
 

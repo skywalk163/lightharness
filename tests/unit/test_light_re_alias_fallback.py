@@ -131,6 +131,11 @@ def test_alias_fallback_is_narrow_and_keeps_host_priority(tmp_path, monkeypatch)
 def test_alias_fallback_respects_py_priority_not_pure_light(tmp_path, monkeypatch):
     """兜底目录里同名 .py 存在且 .light 未声明纯光明实现时，不接管（保留 .py 优先）。"""
     hook = _load_hook()
+    # 隔离同进程前面用例可能已加载的真实编译器模块：否则 _alias_fallback_dirs()
+    # 会从 sys.modules 反推出真实 light/stdlib/re.light（纯光明），与本用例的假
+    # 编译器根目录无关，导致断言随用例执行顺序抖动。
+    for key in ('code_generator', 'light_parser_v3', 'cli.light'):
+        monkeypatch.delitem(sys.modules, key, raising=False)
     compiler_root = tmp_path / 'light'
     stdlib = _make_compiler(compiler_root, content='# 声明清单，由同名 .py 实现\n导出 re_搜索\n')
     with open(os.path.join(stdlib, 're.py'), 'w', encoding='utf-8') as fh:

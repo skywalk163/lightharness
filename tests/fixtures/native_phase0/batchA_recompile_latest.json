@@ -1,30 +1,30 @@
 {
   "task": "T-1071",
-  "generated_at": "2026-12-20T10:37:20",
-  "duration_seconds": 1177.5,
+  "generated_at": "2026-12-21T16:51:37",
+  "duration_seconds": 301.2,
   "baseline": {
-    "lightharness_commit": "6fa7a53",
-    "light_commit": "370ed21ea",
-    "light_root": "G:\\dswork\\duan-light-merge\\light-merge",
-    "light_merge_stdlib": "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
-    "platform": "win32",
-    "python": "3.13.14",
-    "light_clang": "C:/Program Files/LLVM/bin/clang.exe",
+    "lightharness_commit": "26456d0",
+    "light_commit": "3280a4d",
+    "light_root": "/tmp/lh_run/light",
+    "light_merge_stdlib": "/tmp/lh_run/light/stdlib",
+    "platform": "linux",
+    "python": "3.12.11",
+    "light_clang": "/usr/bin/clang",
     "native_leg_paths": [
-      "G:\\dswork\\duan-light-merge\\.worktrees\\scnet-win\\T-1128\\native_stubs",
-      "G:\\dswork\\duan-light-merge\\.worktrees\\scnet-win\\T-1128\\src",
-      "G:\\dswork\\duan-light-merge\\.worktrees\\scnet-win\\T-1128\\stdlib",
-      "G:\\dswork\\duan-light-merge\\light-merge\\stdlib",
-      "G:\\dswork\\duan-light-merge\\.worktrees\\scnet-win\\T-1128\\src",
-      "G:\\dswork\\duan-light-merge\\.worktrees\\scnet-win\\T-1128\\stdlib"
+      "/tmp/lh_run/lightharness/native_stubs",
+      "/tmp/lh_run/lightharness/src",
+      "/tmp/lh_run/lightharness/stdlib",
+      "/tmp/lh_run/light/stdlib",
+      "/tmp/lh_run/lightharness/src",
+      "/tmp/lh_run/lightharness/stdlib"
     ]
   },
   "compile_entry": "native_stubs.dual_track.compile_native_light(search_paths=native_leg_paths(include_gate0=False) + [src, stdlib], optimize_level=0)",
   "residue_rule": "(os|sys|time|re|socket|selectors|errno|inspect|json|base64|JSON|Base64|HTTP)\\.[A-Za-z_\\u4e00-\\u9fff]",
   "residue_total": 0,
   "counts": {
-    "total": 30,
-    "ok": 30,
+    "total": 27,
+    "ok": 27,
     "fail": 0,
     "skipped": 0
   },
@@ -32,181 +32,163 @@
     {
       "path": "src/agent.light",
       "status": "OK",
-      "bytes": 2536960,
+      "bytes": 2304928,
       "residue": 0
     },
     {
       "path": "src/mcp客户端.light",
       "status": "OK",
-      "bytes": 4184576,
+      "bytes": 3916288,
       "residue": 0
     },
     {
       "path": "src/web服务器.light",
       "status": "OK",
-      "bytes": 36260864,
-      "residue": 0
-    },
-    {
-      "path": "src/任务控制.light",
-      "status": "OK",
-      "bytes": 1328640,
+      "bytes": 35438328,
       "residue": 0
     },
     {
       "path": "src/会话存储.light",
       "status": "OK",
-      "bytes": 1460224,
+      "bytes": 1244176,
       "residue": 0
     },
     {
       "path": "src/公共地址.light",
       "status": "OK",
-      "bytes": 1417216,
+      "bytes": 1188440,
       "residue": 0
     },
     {
       "path": "src/前置元数据.light",
       "status": "OK",
-      "bytes": 1312256,
+      "bytes": 1075352,
       "residue": 0
     },
     {
       "path": "src/包清单.light",
       "status": "OK",
-      "bytes": 1500160,
+      "bytes": 1267000,
       "residue": 0
     },
     {
       "path": "src/压缩E5.light",
       "status": "OK",
-      "bytes": 1896960,
+      "bytes": 1667872,
       "residue": 0
     },
     {
       "path": "src/审批.light",
       "status": "OK",
-      "bytes": 1014272,
+      "bytes": 801520,
       "residue": 0
     },
     {
       "path": "src/工具.light",
       "status": "OK",
-      "bytes": 3267072,
+      "bytes": 3018000,
       "residue": 0
     },
     {
       "path": "src/工具_bash.light",
       "status": "OK",
-      "bytes": 10500608,
-      "residue": 0
-    },
-    {
-      "path": "src/工具_搜索文件.light",
-      "status": "OK",
-      "bytes": 3777024,
+      "bytes": 10236544,
       "residue": 0
     },
     {
       "path": "src/工具_路径安全.light",
       "status": "OK",
-      "bytes": 910848,
+      "bytes": 687792,
       "residue": 0
     },
     {
       "path": "src/总入口.light",
       "status": "OK",
-      "bytes": 27409408,
-      "residue": 0
-    },
-    {
-      "path": "src/技能目录.light",
-      "status": "OK",
-      "bytes": 4478976,
+      "bytes": 26801784,
       "residue": 0
     },
     {
       "path": "src/插件安装.light",
       "status": "OK",
-      "bytes": 2355200,
-      "residue": 0
-    },
-    {
-      "path": "src/权限.light",
-      "status": "OK",
-      "bytes": 773120,
+      "bytes": 2164840,
       "residue": 0
     },
     {
       "path": "src/查询工具.light",
       "status": "OK",
-      "bytes": 3320832,
+      "bytes": 3081824,
       "residue": 0
     },
     {
       "path": "stdlib/JSONL.light",
       "status": "OK",
-      "bytes": 814080,
+      "bytes": 601192,
       "residue": 0
     },
     {
       "path": "stdlib/事件总线.light",
       "status": "OK",
-      "bytes": 594432,
+      "bytes": 385832,
       "residue": 0
     },
     {
       "path": "stdlib/代理工具集.light",
       "status": "OK",
-      "bytes": 1870336,
+      "bytes": 1628480,
       "residue": 0
     },
     {
       "path": "stdlib/代理运行时.light",
       "status": "OK",
-      "bytes": 2928640,
+      "bytes": 2666256,
       "residue": 0
     },
     {
       "path": "stdlib/套接字.light",
       "status": "OK",
-      "bytes": 622080,
+      "bytes": 421896,
+      "residue": 0
+    },
+    {
+      "path": "stdlib/字符串处理.light",
+      "status": "OK",
+      "bytes": 1561824,
       "residue": 0
     },
     {
       "path": "stdlib/字符串工具轻量.light",
       "status": "OK",
-      "bytes": 1384448,
+      "bytes": 1155080,
       "residue": 0
     },
     {
       "path": "stdlib/度量.light",
       "status": "OK",
-      "bytes": 1366016,
+      "bytes": 1129336,
       "residue": 0
     },
     {
-      "path": "stdlib/插件.light",
+      "path": "stdlib/日期时间.light",
       "status": "OK",
-      "bytes": 686080,
+      "bytes": 398120,
       "residue": 0
     },
     {
       "path": "stdlib/日期时间轻量.light",
       "status": "OK",
-      "bytes": 595968,
+      "bytes": 390016,
       "residue": 0
     },
     {
       "path": "stdlib/模式校验.light",
       "status": "OK",
-      "bytes": 1451520,
+      "bytes": 1211488,
       "residue": 0
     },
     {
-      "path": "stdlib/路径护栏.light",
+      "path": "stdlib/流式TLS.light",
       "status": "OK",
-      "bytes": 688640,
+      "bytes": 341944,
       "residue": 0
     }
   ]

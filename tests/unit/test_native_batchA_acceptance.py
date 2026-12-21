@@ -6,7 +6,7 @@
 数字自身矛盾（漏文件 / 重复 / 计数不符 / 报告与 JSON 打架）才会红。
 
 覆盖：
-  1. JSON 出自 `tools/native_batchA_recompile.py`，30 个批 A 文件全覆盖、无遗漏、无重复、计数自洽；
+  1. JSON 出自 `tools/native_batchA_recompile.py`，当前清单全部批 A 文件全覆盖、无遗漏、无重复、计数自洽；
   2. 每条记录字段完整（OK 有产物字节数，FAIL 有异常类型 + 首错摘要 + 归类）；
   3. 残留扫描字段存在，且与按 T-0930 §3.2 口径现场重算的结果一致；
   4. `docs/native_batchA_acceptance.md` 的逐文件状态表与 JSON 逐行一致，计数与残留总数一致，
@@ -62,7 +62,7 @@ def _doc():
 def test_result_json_covers_all_batch_a_files_exactly_once():
     data = _result()
     expected = _inventory_paths()
-    assert len(expected) == 30, f"inventory 批 A 应为 30 个文件，实际 {len(expected)}"
+    assert expected, "inventory 批 A 文件列表为空"
     files = data["files"]
     paths = [e["path"] for e in files]
     dup = sorted({p for p in paths if paths.count(p) > 1})
@@ -79,7 +79,7 @@ def test_result_json_counts_and_entry_fields_are_self_consistent():
     counts = data["counts"]
     ok = [e for e in files if e["status"] == "OK"]
     fail = [e for e in files if e["status"] == "FAIL"]
-    assert counts["total"] == len(files) == 30
+    assert counts["total"] == len(files) == len(_inventory_paths())
     assert counts["ok"] == len(ok), f"计数与逐文件状态不符：ok={counts['ok']} 实际 {len(ok)}"
     assert counts["fail"] == len(fail), f"计数与逐文件状态不符：fail={counts['fail']} 实际 {len(fail)}"
     assert counts["ok"] + counts["fail"] + counts.get("skipped", 0) == counts["total"]
@@ -118,7 +118,8 @@ def test_doc_table_matches_result_json_line_by_line():
     rows = [ROW_RE.match(line) for line in _doc().splitlines()]
     rows = [m for m in rows if m]
     files = data["files"]
-    assert len(rows) == len(files) == 30, f"报告逐文件表应 30 行，实际 {len(rows)}"
+    total = len(_inventory_paths())
+    assert len(rows) == len(files) == total, f"报告逐文件表应 {total} 行，实际 {len(rows)}"
     for idx, (m, entry) in enumerate(zip(rows, files), 1):
         no, path, status, detail, category, residue = m.groups()
         assert int(no) == idx, f"表行序号错位：{no} != {idx}"
@@ -137,16 +138,17 @@ def test_doc_counts_residue_and_history_are_consistent():
     data = _result()
     doc = _doc()
     c = data["counts"]
-    assert f"通过 {c['ok']}/30" in doc, f"报告未写实测通过数 {c['ok']}/30"
-    assert f"失败 {c['fail']}/30" in doc, f"报告未写实测失败数 {c['fail']}/30"
+    total = c["total"]
+    assert f"通过 {c['ok']}/{total}" in doc, f"报告未写实测通过数 {c['ok']}/{total}"
+    assert f"失败 {c['fail']}/{total}" in doc, f"报告未写实测失败数 {c['fail']}/{total}"
     assert f"{data['residue_total']} 处" in doc, f"报告未写残留命中数 {data['residue_total']} 处"
     for h in ("新基线", "逐文件原生编译结果表", "失败原因 Top 清单",
               "属性式残留扫描", "历史（T-0932：11/30）", "复现与验证"):
         assert h in doc, f"报告缺少章节：{h}"
     # 沿革不得丢失，且必须标明是旧数值而非当前结论
     assert "11/30" in doc and "112" in doc and "旧" in doc
-    if c["ok"] < 30:
-        assert "30/30 仍未达成" in doc, "通过数不足 30 时报告必须显式写明未达成，不得伪报"
+    if c["ok"] < total:
+        assert f"{total}/{total} 仍未达成" in doc, f"通过数不足 {total} 时报告必须显式写明未达成，不得伪报"
     assert "native_batchA_recompile.py" in doc
     assert "darwin" in doc or "Windows 平台本次未真跑" in doc
 

@@ -150,8 +150,10 @@ def run_pytest():
     master 等 runtest_protocol_complete），Windows 全量回归实测 3h+ 后挂死；独立进程
     分片无此调度死锁，仍完整跑完全部 3836 条用例（不 skip/xfail/删减）。
     """
-    _log("=== 运行 pytest 全量回归（4 进程静态分片）===")
-    shard_count = 4
+    _log(f"=== 运行 pytest 全量回归（最多 4 进程静态分片，按 CPU 核数自适应）===")
+    # 低核/低内存 POSIX 机（如 2 核回归机）：4 个原生编译重测试并行会互相抢 CPU
+    # 并触发 60s 超时或 clang OOM；按核数收缩到 2 片，仍保持静态分片不变。
+    shard_count = max(1, min(4, os.cpu_count() or 1))
     t0 = time.time()
     procs = []
     for idx in range(shard_count):

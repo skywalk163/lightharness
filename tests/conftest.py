@@ -89,16 +89,21 @@ def pytest_collection_modifyitems(config, items):
        时按「模块（文件）整包」做 LPT 均衡分成 N 片（test_回归.py 非 FreeBSD 例项
        按条均衡），每片由独立 pytest 进程（-n 0）跑，彻底规避 xdist 调度器在 worker
        崩溃/收尾时的死锁；所有用例仍各跑一次，不 skip/xfail/删减。
-    3) Windows 上未显式声明超时的普通用例放宽到 180s（POSIX 仍是 pytest.ini 全局 60s）；
+    3) 未显式声明超时的普通用例按平台/核数放宽：Windows 180s；POSIX 低核机（≤2 核）
+       300s（原生大工程编译在 2 核并行下会超过全局 60s，真实 CI 多核仍保持 60s）；
        test_R41/loopback 等冷启动 50s 的用例并行下不被 60s 误杀；显式 timeout 保持。
     """
     import pytest
 
     skip_split = sys.platform.startswith("freebsd")
+    _cpus = os.cpu_count() or 1
 
     for item in items:
-        if os.name == "nt" and item.get_closest_marker("timeout") is None:
-            item.add_marker(pytest.mark.timeout(180))
+        if item.get_closest_marker("timeout") is None:
+            if os.name == "nt":
+                item.add_marker(pytest.mark.timeout(180))
+            elif _cpus <= 2:
+                item.add_marker(pytest.mark.timeout(300))
 
     try:
         shard_count = int(os.environ.get("LH_SHARD_COUNT", "0") or 0)
@@ -172,7 +177,7 @@ def pytest_collection_modifyitems(config, items):
         _add_group(first_multi_group, singles)
     elif singles:
         batches = [singles[i:i + 3] for i in range(0, len(singles), 3)]
-        if len(batches[-1]) == 1:
+        if len(batches[-1]) == 1 and len(batches) >= 2:
             batches[-2].extend(batches.pop())
         for bi, batch in enumerate(batches):
             _add_group(f"__singleton_batch_{bi}", batch)

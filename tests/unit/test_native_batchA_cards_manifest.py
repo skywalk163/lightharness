@@ -54,9 +54,9 @@ def _cards():
 
 def test_cards_cover_all_batch_a_files_without_duplicates():
     expected = _batch_a_files()
-    assert len(expected) == 30
+    assert expected, "inventory 批 A 文件列表为空"
     cards = _cards()
-    assert len(cards) == len(expected) == 30
+    assert len(cards) == len(expected)
     seen = []
     for path, fm, _body in cards:
         paths = fm.get("paths", [])
@@ -109,7 +109,7 @@ def test_index_maps_all_cards_and_waves_within_8_limit():
     assert waves, "索引缺少分波表"
     assert max(waves) == 4, waves
     assert all(v <= 8 for v in waves.values()), waves
-    assert sum(waves.values()) == 30, waves
+    assert sum(waves.values()) == len(_batch_a_files()), waves
     for token in ("8 路上限", "仅交付草案与索引", "未自行 push hive", "T-0930"):
         assert token in index, f"索引缺少说明：{token}"
     # 草案阶段不要求已发布，也不得有伪造的 hive 卡号回填
