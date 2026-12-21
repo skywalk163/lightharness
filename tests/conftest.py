@@ -81,22 +81,62 @@ if os.name == "nt":
 def pytest_collection_modifyitems(config, items):
     """并行分组 + Windows 超时护栏（两个钩子合成一个，避免后者覆盖前者）。
 
-    1) loadgroup 下给除 test_回归.py 外的文件挂文件级 xdist_group，保留 loadscope
-       同文件共用进程内状态的语义（T-0570 等）；test_回归.py 的 600+ 参数化
-       examples 在非 FreeBSD 平台逐条分发到 4 worker（FreeBSD 仍同组，供
-       test_env_red_baseline_report 读模块级 _ALL_FAILED）。
+    1) loadgroup 下按文件挂 xdist_group，保留 loadscope 同文件共用进程内状态的语义
+       （T-0570 等）；test_回归.py 的 646 条参数化 examples 在非 FreeBSD 平台按均衡
+       小批（每组 3-4 条）分组给 4 worker 并行，既避免整文件被单 worker 钉死（Windows
+       上需 2h+），也避免 xdist loadgroup 调度器遇到「单条工作单元」时 worker 预取
+       nextitem 阻塞、master 等 runtest_protocol_complete 的收尾死锁（3.8.0 实测）。
+       文件层面只剩 1 条用例的模块（6 个）合并成 3 条一组，不让任何工作单元只有 1 条；
+       FreeBSD 仍把 test_回归.py 同组，保留 test_env_red_baseline_report 的模块级语义。
     2) Windows 上未显式声明超时的普通用例放宽到 180s（POSIX 仍是 pytest.ini 全局 60s）；
        test_R41/loopback 等冷启动 50s 的用例在 4 worker 并行下不被 60s 误杀。
        显式 @pytest.mark.timeout(...) 的用例保持自己的预算。
     """
     import pytest
+
     skip_split = sys.platform.startswith("freebsd")
+    by_mod = {}
     for item in items:
         if os.name == "nt" and item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(180))
         if item.get_closest_marker("xdist_group") is not None:
             continue
         mod = item.nodeid.split("::", 1)[0]
+        by_mod.setdefault(mod, []).append(item)
+
+    def _add_group(group_name, group_items):
+        for it in group_items:
+            it.add_marker(pytest.mark.xdist_group(name=group_name))
+
+    singles = []
+    first_multi_group = None
+    for mod, mod_items in by_mod.items():
         if mod.endswith("test_回归.py") and not skip_split:
-            continue
-        item.add_marker(pytest.mark.xdist_group(name=mod))
+            n = len(mod_items)
+            chunks = max(1, (n + 3) // 4)
+            base, extra = divmod(n, chunks)
+            pos = 0
+            for ci in range(chunks):
+                size = base + (1 if ci < extra else 0)
+                gname = f"{mod}#chunk{ci}"
+                _add_group(gname, mod_items[pos:pos + size])
+                if size >= 2 and first_multi_group is None:
+                    first_multi_group = gname
+                pos += size
+        elif len(mod_items) == 1:
+            singles.extend(mod_items)
+        else:
+            _add_group(mod, mod_items)
+            if first_multi_group is None:
+                first_multi_group = mod
+
+    # 单条模块两两以上合组，禁止任何工作单元只有 1 条（xdist loadgroup 3.8.0
+    # 的收尾预取死锁根因）。若 singles 只剩 1 条，并入已有的多条组。
+    if len(singles) == 1 and first_multi_group is not None:
+        _add_group(first_multi_group, singles)
+    elif singles:
+        batches = [singles[i:i + 3] for i in range(0, len(singles), 3)]
+        if len(batches[-1]) == 1:
+            batches[-2].extend(batches.pop())
+        for bi, batch in enumerate(batches):
+            _add_group(f"__singleton_batch_{bi}", batch)
