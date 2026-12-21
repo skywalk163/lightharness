@@ -232,16 +232,6 @@ def 子目录列表(dir_path: str) -> List[str]:
     return result
 
 
-def 文件列表(dir_path: str) -> List[str]:
-    """列出目录中的文件（完整路径）"""
-    result = []
-    for item in os.listdir(dir_path):
-        full_path = os.path.join(dir_path, item)
-        if os.path.isfile(full_path):
-            result.append(full_path)
-    return result
-
-
 def 按扩展名筛选(dir_path: str, 扩展名: str) -> List[str]:
     """按扩展名筛选文件"""
     result = []
