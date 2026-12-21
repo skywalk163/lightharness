@@ -79,26 +79,64 @@ if os.name == "nt":
 
 
 def pytest_collection_modifyitems(config, items):
-    """并行分组 + Windows 超时护栏（两个钩子合成一个，避免后者覆盖前者）。
+    """并行分组/分片 + Windows 超时护栏（两个钩子合成一个，避免后者覆盖前者）。
 
-    1) loadgroup 下按文件挂 xdist_group，保留 loadscope 同文件共用进程内状态的语义
-       （T-0570 等）；test_回归.py 的 646 条参数化 examples 在非 FreeBSD 平台按均衡
-       小批（每组 3-4 条）分组给 4 worker 并行，既避免整文件被单 worker 钉死（Windows
-       上需 2h+），也避免 xdist loadgroup 调度器遇到「单条工作单元」时 worker 预取
-       nextitem 阻塞、master 等 runtest_protocol_complete 的收尾死锁（3.8.0 实测）。
-       文件层面只剩 1 条用例的模块（6 个）合并成 3 条一组，不让任何工作单元只有 1 条；
-       FreeBSD 仍把 test_回归.py 同组，保留 test_env_red_baseline_report 的模块级语义。
-    2) Windows 上未显式声明超时的普通用例放宽到 180s（POSIX 仍是 pytest.ini 全局 60s）；
-       test_R41/loopback 等冷启动 50s 的用例在 4 worker 并行下不被 60s 误杀。
-       显式 @pytest.mark.timeout(...) 的用例保持自己的预算。
+    1) 默认（手动 `pytest`，xdist loadgroup）：按文件挂 xdist_group，保留 loadscope
+       同文件共用进程内状态的语义（T-0570 等）；test_回归.py 的 646 条参数化 examples
+       在非 FreeBSD 平台按均衡小批（每组 3-4 条）分组给 4 worker；单用例模块合并成
+       多条组，避免 xdist loadgroup 3.8.0 单条工作单元收尾预取死锁。
+    2) `scripts/ci_test.py` 全量门禁用静态分片：设置 LH_SHARD_COUNT/LH_SHARD_INDEX
+       时按「模块（文件）整包」做 LPT 均衡分成 N 片（test_回归.py 非 FreeBSD 例项
+       按条均衡），每片由独立 pytest 进程（-n 0）跑，彻底规避 xdist 调度器在 worker
+       崩溃/收尾时的死锁；所有用例仍各跑一次，不 skip/xfail/删减。
+    3) Windows 上未显式声明超时的普通用例放宽到 180s（POSIX 仍是 pytest.ini 全局 60s）；
+       test_R41/loopback 等冷启动 50s 的用例并行下不被 60s 误杀；显式 timeout 保持。
     """
     import pytest
 
     skip_split = sys.platform.startswith("freebsd")
-    by_mod = {}
+
     for item in items:
         if os.name == "nt" and item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(180))
+
+    try:
+        shard_count = int(os.environ.get("LH_SHARD_COUNT", "0") or 0)
+        shard_index = int(os.environ.get("LH_SHARD_INDEX", "0") or 0)
+    except ValueError:
+        shard_count, shard_index = 0, 0
+
+    if shard_count > 1 and 0 <= shard_index < shard_count:
+        # 静态分片（ci_test.py）：按模块整包/回归例项逐条构造工作单元，LPT 贪心均衡。
+        by_mod = {}
+        for item in items:
+            mod = item.nodeid.split("::", 1)[0]
+            by_mod.setdefault(mod, []).append(item)
+        units = []
+        for mod, mod_items in by_mod.items():
+            if mod.endswith("test_回归.py") and not skip_split:
+                for it in mod_items:
+                    units.append([it])
+            else:
+                units.append(list(mod_items))
+        units.sort(key=len, reverse=True)
+        shard_items = [[] for _ in range(shard_count)]
+        shard_load = [0] * shard_count
+        for unit in units:
+            target = min(range(shard_count), key=lambda i: (shard_load[i], i))
+            shard_items[target].extend(unit)
+            shard_load[target] += len(unit)
+        drop = set()
+        for idx, group in enumerate(shard_items):
+            if idx != shard_index:
+                for it in group:
+                    drop.add(id(it))
+        items[:] = [it for it in items if id(it) not in drop]
+        return
+
+    # 默认 xdist loadgroup 分组（保留手动全量 pytest 的正确性）
+    by_mod = {}
+    for item in items:
         if item.get_closest_marker("xdist_group") is not None:
             continue
         mod = item.nodeid.split("::", 1)[0]
@@ -130,8 +168,6 @@ def pytest_collection_modifyitems(config, items):
             if first_multi_group is None:
                 first_multi_group = mod
 
-    # 单条模块两两以上合组，禁止任何工作单元只有 1 条（xdist loadgroup 3.8.0
-    # 的收尾预取死锁根因）。若 singles 只剩 1 条，并入已有的多条组。
     if len(singles) == 1 and first_multi_group is not None:
         _add_group(first_multi_group, singles)
     elif singles:

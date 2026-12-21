@@ -141,16 +141,38 @@ def check_light_merge():
 
 
 def run_pytest():
-    """运行 pytest 全量回归。"""
-    _log("=== 运行 pytest 全量回归 ===")
+    """运行 pytest 全量回归。
+
+    T-1136：用 4 个独立 pytest 进程静态分片（tests/conftest.py 按
+    LH_SHARD_COUNT/LH_SHARD_INDEX 做 LPT 均衡，模块整包；test_回归.py 非 FreeBSD
+    按条均衡），每片 `-n 0` 串行。原因：pytest-xdist 3.8.0 的 loadgroup/loadscope
+    调度器在 worker 超时崩溃/收尾遇到单条工作单元时会卡死（worker 预取 nextitem 阻塞，
+    master 等 runtest_protocol_complete），Windows 全量回归实测 3h+ 后挂死；独立进程
+    分片无此调度死锁，仍完整跑完全部 3836 条用例（不 skip/xfail/删减）。
+    """
+    _log("=== 运行 pytest 全量回归（4 进程静态分片）===")
+    shard_count = 4
     t0 = time.time()
-    r = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/", "-q", "--tb=short"],
-        cwd=ROOT,
-    )
+    procs = []
+    for idx in range(shard_count):
+        env = os.environ.copy()
+        env["LH_SHARD_COUNT"] = str(shard_count)
+        env["LH_SHARD_INDEX"] = str(idx)
+        env.pop("PYTEST_ADDOPTS", None)
+        cmd = [
+            sys.executable, "-m", "pytest", "tests/", "-q", "--tb=short",
+            "-o", "addopts=--timeout=60",
+        ]
+        procs.append((idx, subprocess.Popen(cmd, cwd=ROOT, env=env)))
+    ok = True
+    for idx, proc in procs:
+        rc = proc.wait()
+        _log(f"  分片 {idx + 1}/{shard_count} 退出码={rc}")
+        if rc != 0:
+            ok = False
     elapsed = time.time() - t0
-    _log(f"pytest 退出码={r.returncode}，耗时 {elapsed:.1f}s")
-    return r.returncode == 0
+    _log(f"pytest 合并退出码={'0' if ok else '非0'}，耗时 {elapsed:.1f}s")
+    return ok
 
 
 def run_judge_selfcheck():
