@@ -2036,6 +2036,9 @@ body {
   font-size: 11px; padding: 3px 8px; cursor: pointer;
 }
 .model-chip:hover, .model-chip.is-open { color: var(--text, #ccc); border-color: var(--text-dim, #888); }
+/* T-1153：chip 上的上下文窗口（选中模型即刻可见，不必等跑一轮） */
+.model-chip-ctx { font-size: 10px; color: var(--text-dim, #6e7681); font-family: var(--font-mono, monospace); }
+.model-chip-ctx[hidden] { display: none; }
 .model-chip::before { content: "◈"; font-size: 10px; opacity: .8; }
 .model-popover {
   position: absolute; left: 16px; bottom: calc(100% + 4px);

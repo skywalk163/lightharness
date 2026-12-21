@@ -33,6 +33,18 @@
   // 每会话模型选择器（对齐 DSH chat 框下的模型选择）
   var modelChipEl = document.getElementById("model-chip");
   var modelChipNameEl = document.getElementById("model-chip-name");
+  // T-1153：选模型即显示的上下文窗口（HTML 未预置时动态补一个 span，避免改页面结构）
+  var modelChipCtxEl = document.getElementById("model-chip-ctx");
+  if (modelChipCtxEl && modelChipEl && modelChipEl.contains && !modelChipEl.contains(modelChipCtxEl)) {
+    modelChipCtxEl = null;
+  }
+  if (!modelChipCtxEl && modelChipEl && document.createElement) {
+    modelChipCtxEl = document.createElement("span");
+    modelChipCtxEl.id = "model-chip-ctx";
+    modelChipCtxEl.className = "model-chip-ctx";
+    modelChipCtxEl.hidden = true;
+    if (modelChipEl.appendChild) modelChipEl.appendChild(modelChipCtxEl);
+  }
   var modelPopoverEl = document.getElementById("model-popover");
   var sendBtn = document.getElementById("send-btn");
   var stopBtn = document.getElementById("stop-btn");
@@ -541,6 +553,12 @@
     var n = Math.round(clampUsagePct(pct));
     return n + "%" + (isUsageOverflow(pct) ? "+" : "");
   }
+  // T-1153：上下文窗口格式化（1048576 / 1000000 → 1M，32768 → 32.8k）；缺值/0 → ""
+  function fmtContextWindow(v) {
+    var n = Number(v);
+    if (v === null || v === undefined || v === "" || !isFinite(n) || n <= 0) return "";
+    return FMT ? FMT.fmtTokens(n) : String(Math.round(n));
+  }
 // T-0571：状态栏占位符 —— 缺字段一律显 `—`，不隐藏整段（T-0570 未合入时靠占位撑住布局）
   var SB_PLACEHOLDER = "—";
 
@@ -684,13 +702,29 @@
     var pct = s ? pickStatNum(s, ["上下文使用率", "使用率"]) : null;
     var used = s ? pickStatNum(s, ["上下文占用"]) : null;
     var win = s ? pickStatNum(s, ["上下文窗口"]) : null;
+    var winSource = (s && typeof s["窗口来源"] === "string") ? s["窗口来源"] : "";
+    // T-1153：还没跑过一轮（无统计帧）时，立即投影所选模型的窗口（新会话也可见）
+    var usedSelectedWindow = false;
+    if (win === null) {
+      var mw = currentModelWindowInfo();
+      if (mw && mw.上下文窗口) {
+        win = Number(mw.上下文窗口);
+        winSource = mw.窗口来源 || mw.来源 || "";
+        usedSelectedWindow = true;
+      }
+    }
     sbDialogValueEl.textContent =
       (pct === null ? SB_PLACEHOLDER : formatUsagePct(pct)) + " · " +
       (used === null ? SB_PLACEHOLDER : ("≈" + FMT.fmtTokens(used))) + " / " +
       (win === null ? SB_PLACEHOLDER : FMT.fmtTokens(win));
     sbDialogRowNum(sbDialogDetailsEl, "上下文占用", "上下文占用", FMT.fmtExact);
-    sbDialogRowNum(sbDialogDetailsEl, "上下文窗口", "上下文窗口", FMT.fmtExact);
-    sbDialogRowText(sbDialogDetailsEl, "窗口来源", "窗口来源");
+    if (usedSelectedWindow) {
+      sbDialogRow(sbDialogDetailsEl, "上下文窗口", FMT.fmtExact(win));
+      if (winSource) sbDialogRow(sbDialogDetailsEl, "窗口来源", winSource);
+    } else {
+      sbDialogRowNum(sbDialogDetailsEl, "上下文窗口", "上下文窗口", FMT.fmtExact);
+      sbDialogRowText(sbDialogDetailsEl, "窗口来源", "窗口来源");
+    }
     sbDialogRowText(sbDialogDetailsEl, "占用口径", "占用口径");
     if (used !== null && win !== null && win > used) {
       sbDialogRow(sbDialogDetailsEl, "剩余可用", FMT.fmtExact(win - used));
@@ -1301,19 +1335,50 @@
     return null;
   }
 
+  // T-1153：当前选中模型（会话模型或全局默认）的真实窗口信息（来自 /api/models）
+  function currentModelWindowInfo() {
+    var shown = currentModel || globalModel;
+    var entry = modelEntry(shown);
+    if (entry && entry.上下文窗口) {
+      return { id: entry.id || shown, 名称: entry.名称 || entry.id || shown,
+        上下文窗口: entry.上下文窗口, 窗口来源: entry.窗口来源 || entry.来源 || "" };
+    }
+    return null;
+  }
+
+  // T-1153：选模型后立即把该模型窗口投影到 chip 与上下文弹层（不必等跑一轮）
+  function projectSelectedModelWindow() {
+    var w = currentModelWindowInfo();
+    if (ctxUsageEl) {
+      if (w && w.上下文窗口) ctxUsageEl.title = "上下文窗口 " + FMT.fmtExact(w.上下文窗口);
+      else if (ctxUsageEl.removeAttribute) ctxUsageEl.removeAttribute("title");
+    }
+    refreshStatDialog();
+  }
+
   function renderModelChip() {
     if (!modelChipNameEl) return;
     var shown = currentModel || globalModel;
     var entry = modelEntry(shown);
     var label = entry ? (entry.名称 || entry.id) : (shown || "跟随全局默认");
     modelChipNameEl.textContent = label;
+    var winText = (entry && entry.上下文窗口) ? fmtContextWindow(entry.上下文窗口) : "";
+    if (modelChipCtxEl) {
+      modelChipCtxEl.textContent = winText ? (" · " + winText) : "";
+      modelChipCtxEl.hidden = !winText;
+    }
     if (modelChipEl) {
-      modelChipEl.title = currentModel
+      modelChipEl.title = (currentModel
         ? "本会话模型：" + currentModel + "（点此切换）"
-        : "跟随全局默认" + (globalModel ? "（" + globalModel + "）" : "") + "；点此选择本会话模型";
+        : "跟随全局默认" + (globalModel ? "（" + globalModel + "）" : "") + "；点此选择本会话模型")
+        + (winText ? " · 上下文窗口 " + winText : "");
+      if (modelChipEl.setAttribute) {
+        modelChipEl.setAttribute("aria-label", "模型：" + label + (winText ? "（上下文窗口 " + winText + "）" : ""));
+      }
       modelChipEl.classList.toggle("is-follow", !currentModel);
     }
     updateModelBadge(shown);
+    projectSelectedModelWindow();
   }
 
   function renderModelPopover() {
@@ -1321,9 +1386,12 @@
     var h = '<div class="model-popover-head">选择本会话模型</div>' +
       '<div class="model-popover-list">';
     // 「跟随全局默认」= 清空会话模型
+    var globalEntry = modelEntry(globalModel);
+    var globalWin = (globalEntry && globalEntry.上下文窗口) ? fmtContextWindow(globalEntry.上下文窗口) : "";
     h += '<button type="button" class="model-item' + (currentModel ? "" : " is-active") +
       '" data-model-id=""><span class="model-item-name">跟随全局默认</span>' +
-      '<span class="model-item-id">' + escapeHtml(globalModel || ".env / 启动配置") + "</span></button>";
+      '<span class="model-item-id">' + escapeHtml(globalModel || ".env / 启动配置") +
+      (globalWin ? " · " + escapeHtml(globalWin) + " ctx" : "") + "</span></button>";
     var groups = [];
     var index = {};
     for (var i = 0; i < modelCatalog.length; i++) {
@@ -1338,10 +1406,12 @@
       for (var k = 0; k < list.length; k++) {
         var mm = list[k] || {};
         var active = mm.id === currentModel ? " is-active" : "";
-        h += '<button type="button" class="model-item' + active + '" data-model-id="' + escapeHtml(mm.id || "") + '">' +
+        var winFmt = fmtContextWindow(mm.上下文窗口);
+        h += '<button type="button" class="model-item' + active + '" data-model-id="' + escapeHtml(mm.id || "") + '"' +
+          (winFmt ? ' title="上下文窗口 ' + escapeHtml(FMT ? FMT.fmtExact(mm.上下文窗口) : String(mm.上下文窗口)) + '"' : "") + '>' +
           '<span class="model-item-name">' + escapeHtml(mm.名称 || mm.id || "") + "</span>" +
           '<span class="model-item-id">' + escapeHtml(mm.id || "") +
-          (mm.上下文窗口 ? " · " + escapeHtml(String(mm.上下文窗口)) + " ctx" : "") + "</span></button>";
+          (winFmt ? " · " + escapeHtml(winFmt) + " ctx" : "") + "</span></button>";
       }
     }
     h += "</div>";
@@ -4186,6 +4256,21 @@ window.__lhTest = {
           items: dockItems.length };
       },
       selectSession: selectSession,
+      // T-1153：模型目录窗口投影探针（setModelCatalog 直接注入 /api/models 结果，
+      //   避免行为测试依赖真实网络；renderModelPopover / renderStatDialog 可直接驱动）
+      renderModelChip: renderModelChip,
+      renderModelPopover: renderModelPopover,
+      renderStatDialog: renderStatDialog,
+      fmtContextWindow: fmtContextWindow,
+      currentModelWindowInfo: currentModelWindowInfo,
+      setModelCatalog: function (rows, cur, glob) {
+        modelCatalog = rows || [];
+        currentModel = cur || "";
+        globalModel = glob || "";
+        renderModelChip();
+        if (modelPopoverEl && !modelPopoverEl.hidden) renderModelPopover();
+      },
+      chooseModel: chooseModel,
       // T-0626：断线续流——行为测试直接驱动重订阅与序号
       resumeStream: resumeStream,
       maybeResumeStream: maybeResumeStream,
