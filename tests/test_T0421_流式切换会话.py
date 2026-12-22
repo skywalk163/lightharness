@@ -100,13 +100,13 @@ def test_流式中切换先停流():
     assert sel.index('abortActiveTurnForSwitch') < sel.index('fetch("/api/sessions/"'), \
         '停流动作晚于拉历史（会先切过去再收口，UI 串味）'
     # 停流后仍走原来的「拉完整历史 + 回放」路径（没有另造端点）
-    for keep in ('fetch("/api/sessions/" + encodeURIComponent(id)', 'Messages.renderHistory(list)'):
+    for keep in ('fetch("/api/sessions/" + encodeURIComponent(id)', 'Messages.renderHistory(filterReplayList(list))'):
         assert keep in sel, f'切换会话的原路径被拆掉：{keep}'
 
     # 中文交代存在，且放在新会话渲染之后发（renderHistory 会清屏，先发会被吃掉）
     assert 'function announceStreamAborted(' in app, '没有切会话的中文交代'
     assert '已停止当前输出并切换会话' in app, '缺少「已停止当前输出并切换会话」提示'
-    assert sel.index('Messages.renderHistory(list)') < sel.index('announceStreamAborted(abortedQueue)'), \
+    assert sel.index('Messages.renderHistory(filterReplayList(list))') < sel.index('announceStreamAborted(abortedQueue)'), \
         '切换提示早于渲染，会被清屏带走'
 
 
