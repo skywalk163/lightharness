@@ -170,6 +170,8 @@ $env:HARNESS_MSG='你好'; python 运行.py examples/运行CLI.light
 
 写给用户的操作说明、写给开发者/agent 的插件编写规范（目录结构、`挂载(注册表)` 模板、测试、踩坑清单）见 **[docs/插件开发指南.md](docs/插件开发指南.md)**。
 
+上游 deepseek-harness 的 JS/TS 工具插件不翻译直接复用：由 Node 侧车原样加载并经 MCP 暴露为 `mcp__dsh__*`，配置与步骤见 **[docs/DSH插件直用.md](docs/DSH插件直用.md)**。
+
 ---
 
 ## 命令行使用
