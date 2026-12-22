@@ -102,6 +102,8 @@ def test_流式中切换先停流():
     # 停流后仍走原来的「拉完整历史 + 回放」路径（没有另造端点）
     for keep in ('fetch("/api/sessions/" + encodeURIComponent(id)', 'Messages.renderHistory(filterReplayList(list))'):
         assert keep in sel, f'切换会话的原路径被拆掉：{keep}'
+    # T-1169：渲染期望对齐 filterReplayList（T-1154 过滤已删除 user 记录），不得回退到未过滤的 list
+    assert 'Messages.renderHistory(list)' not in sel, '切换会话回退到未过滤的历史渲染'
 
     # 中文交代存在，且放在新会话渲染之后发（renderHistory 会清屏，先发会被吃掉）
     assert 'function announceStreamAborted(' in app, '没有切会话的中文交代'
