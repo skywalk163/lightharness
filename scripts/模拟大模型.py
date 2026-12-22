@@ -15,6 +15,7 @@
 
 端点（OpenAI Chat Completions 兼容）：
   * GET  /healthz
+  * GET  /models, /v1/models     模型发现列表（供灯台网关兜底 preflight 使用）
   * POST /chat/completions
   * POST /v1/chat/completions
 
@@ -274,6 +275,22 @@ def error_body(status):
     return {"error": {"message": message, "type": kind, "code": code}}
 
 
+def models_payload():
+    """OpenAI 兼容的模型发现列表；与 /healthz 的 models 字段同源。"""
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": model,
+                "object": "model",
+                "created": 0,
+                "owned_by": "lightharness-mock",
+            }
+            for model in MODELS
+        ],
+    }
+
+
 def completion_payload(model, scenario):
     message = {"role": "assistant", "content": scenario["content"]}
     if scenario["tool_calls"]:
@@ -417,6 +434,10 @@ class MockHandler(BaseHTTPRequestHandler):
                 "service": SERVICE_NAME,
                 "models": list(MODELS),
             })
+            self._log(200)
+            return
+        if path in ("/models", "/v1/models"):
+            self._send_json(200, models_payload())
             self._log(200)
             return
         self._send_json(404, {"error": {"message": "未知路径：%s" % path,

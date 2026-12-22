@@ -11,11 +11,15 @@
   6. mock-error 默认 429（带 Retry-After）及 --error-status 500 / 401 返回非 200 + JSON 错误体；
   7. 非回环 host 被拒绝（退出码非 0）；
   8. 静态检查：只 import 标准库、无外网 URL、不读取环境变量里的真实 key；
-     运行日志不含请求头里的鉴权原值，只含请求行 / 模型名 / 状态码。
+     运行日志不含请求头里的鉴权原值，只含请求行 / 模型名 / 状态码；
+  9. GET /models 与 /v1/models：200、object=list、五个 id 与 /healthz 逐项一致；
+     灯台（beacon）probe_llm_gateway 真调用判 ok、model_found=True；
+     缺失 /models 的 404 服务上同一探针判红（反证判据有效）。
 """
 from __future__ import annotations
 
 import ast
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import queue
@@ -488,3 +492,138 @@ def test_日志只含请求行模型状态且不泄露鉴权原值(mock_server):
     assert "POST /chat/completions" in new_joined
     assert "200" in new_joined
     assert "model=mock-chat" in new_joined
+
+
+# ---------------------------------------------------------------------
+# 9. /models（OpenAI 兼容模型发现）与灯台网关兜底 preflight 探针
+# ---------------------------------------------------------------------
+def test_models_200且五个模型与healthz一致(mock_server):
+    status_h, _, raw_h = http_call(mock_server.url + "/healthz", method="GET")
+    assert status_h == 200
+    healthz_models = json.loads(raw_h).get("models")
+    assert healthz_models == MODELS
+
+    for path in ("/models", "/v1/models"):
+        status, headers, raw = http_call(mock_server.url + path, method="GET")
+        assert status == 200, path
+        assert "application/json" in headers.get("Content-Type", "")
+        data = json.loads(raw)
+        assert data.get("object") == "list", path
+        items = data.get("data")
+        assert isinstance(items, list), path
+        ids = [item.get("id") for item in items]
+        assert ids == MODELS == healthz_models, path
+        for item in items:
+            assert item.get("object") == "model"
+            assert item.get("created") == 0
+            assert item.get("owned_by") == "lightharness-mock"
+
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if any("GET /models -> 200" in line for line in mock_server.lines):
+            break
+        time.sleep(0.05)
+    assert any("GET /models -> 200" in line for line in mock_server.lines)
+
+
+def _find_beacon_root():
+    """定位灯台（beacon）仓根：环境变量 > 本机常见路径 > 逐级上级兄弟目录 > hive 绑定。"""
+    candidates = []
+    for key in ("BEACON_ROOT", "BEACON_REPO", "BEACON_PATH"):
+        value = os.environ.get(key)
+        if value:
+            candidates.append(value)
+    home = os.path.expanduser("~")
+    candidates.extend([
+        os.path.join(home, "dswork", "beacon"),
+        "G:/dswork/beacon",
+        "G:/dswork/duan-light-merge/beacon",
+        "D:/dswork/beacon",
+    ])
+    parent = ROOT
+    for _ in range(5):
+        parent = os.path.dirname(parent)
+        if not parent or parent == os.path.dirname(parent):
+            break
+        candidates.append(os.path.join(parent, "beacon"))
+    bindings = os.path.join(home, ".hive", "repo-bindings.json")
+    try:
+        with open(bindings, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        for host_info in (data.get("hosts") or {}).values():
+            entry = (host_info or {}).get("beacon")
+            if isinstance(entry, dict) and entry.get("path"):
+                candidates.append(str(entry["path"]))
+    except (OSError, ValueError):
+        pass
+    for candidate in candidates:
+        root = os.path.abspath(os.path.expanduser(str(candidate)))
+        if os.path.isfile(os.path.join(root, "beacon", "preflight.py")):
+            return root
+    return None
+
+
+def _load_beacon_probe():
+    root = _find_beacon_root()
+    if not root:
+        pytest.skip("本机未找到灯台（beacon）仓，跳过 probe_llm_gateway 真调用用例")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from beacon import preflight  # type: ignore
+    return preflight
+
+
+def _gateway_env(url):
+    return {
+        "BEACON_LLM_URL": url,
+        "BEACON_LLM_MODEL": "mock-chat",
+        "BEACON_LLM_KEY": "mock-key",
+    }
+
+
+def test_beacon探针_直连模拟服务_ok且model_found(mock_server):
+    preflight = _load_beacon_probe()
+    env = _gateway_env(mock_server.url + "/v1")
+    probe = preflight.probe_llm_gateway({}, env=env)
+    assert probe["name"] == "llm_gateway"
+    assert probe["ok"] is True, probe
+    assert probe["reachable"] is True
+    assert probe["status"] == 200
+    assert probe["model"] == "mock-chat"
+    assert probe["model_found"] is True
+    assert probe["models_count"] == len(MODELS)
+    assert "mock-key" not in json.dumps(probe, ensure_ascii=False)
+
+
+class _NoModelsHandler(BaseHTTPRequestHandler):
+    """模拟「删掉 /models 之后」的服务：任意 GET 都返回 404。"""
+
+    def log_message(self, fmt, *args):  # noqa: A003
+        return
+
+    def do_GET(self):  # noqa: N802
+        body = b'{"error":{"message":"not found","type":"invalid_request_error","code":"not_found"}}'
+        self.send_response(404)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_beacon探针_缺失models端点判红():
+    preflight = _load_beacon_probe()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NoModelsHandler)
+    thread = threading.Thread(target=server.serve_forever,
+                              kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        url = "http://127.0.0.1:%d/v1" % server.server_address[1]
+        probe = preflight.probe_llm_gateway({}, env=_gateway_env(url))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert probe["ok"] is False
+    assert probe["reachable"] is False
+    assert probe["model_found"] is None
+    assert "http_404" in probe["error"]
