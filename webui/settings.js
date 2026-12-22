@@ -939,6 +939,39 @@
   //   本仓在纯渲染面实现，注释声明这一偏离。
   var ROUTE_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
+  // T-1162：设置-模型页内置「本地模拟模型」预设（只预填表单，不自动保存）。
+  //   对应 scripts/模拟大模型.py；全程仅本机回环、不调用真实模型、不消耗真实 token。
+  var 模拟模型提示 = "先运行 python scripts/模拟大模型.py；全程仅本机回环、不调用真实模型、不消耗真实 token。";
+  var 模拟模型预设 = {
+    route: "mock-local",
+    显示名: "本地模拟模型（不消耗 token）",
+    api: "openai-completions",
+    baseURL: "http://127.0.0.1:18099",
+    模型列表: "mock-chat,mock-long,mock-tool,mock-slow,mock-error",
+    apiKey: "mock-key"
+  };
+  function 取模拟模型预设() {
+    return {
+      route: 模拟模型预设.route,
+      显示名: 模拟模型预设.显示名,
+      api: 模拟模型预设.api,
+      baseURL: 模拟模型预设.baseURL,
+      模型列表: 模拟模型预设.模型列表,
+      apiKey: 模拟模型预设.apiKey
+    };
+  }
+
+  // 解析「模型列表」输入框：逗号（中英文）或换行分隔，去空白并去重保序。
+  function 解析模型列表(文本) {
+    var 片段 = String(文本 == null ? "" : 文本).split(/[,\n，]+/);
+    var out = [];
+    for (var i = 0; i < 片段.length; i++) {
+      var s = String(片段[i] || "").trim();
+      if (s && out.indexOf(s) < 0) out.push(s);
+    }
+    return out;
+  }
+
   // 校验路由(route, 已有行集) -> {合法, 消息}；错误文案逐字取 §2.2，前端不重算规则
   function 校验路由(route, 已有行集) {
     var s = String(route == null ? "" : route);
@@ -1004,6 +1037,12 @@
     var h = '<details class="settings-provider-add" open>' +
       '<summary class="settings-provider-add-summary">添加模型提供商</summary>' +
       '<div class="settings-provider-add-body">';
+    // T-1162：本地模拟模型预设入口（点击只预填表单，不自动保存）
+    h += '<div class="settings-provider-preset">' +
+      '<button type="button" class="settings-sc-btn settings-provider-mock">' +
+        '使用本地模拟模型（不消耗 token）</button>' +
+      '<div class="settings-provider-mock-hint">' + esc(模拟模型提示) + "</div>" +
+      "</div>";
     h += 字段("Provider ID",
       '<input type="text" class="settings-input settings-provider-route" data-field="route" ' +
       'value="' + esc(route) + '"' + (消息 ? ' aria-invalid="true"' : "") + '>' +
@@ -1036,6 +1075,12 @@
     }
     sel += "</select>";
     h += 字段("API 协议", sel);
+    // T-1162：模型列表（逗号分隔）可手工填写，也可由「发现」勾选后回填提交；
+    //   原先手工流程不带此字段（留空）时仍走发现勾选的 选中 列表，行为不变。
+    h += 字段("模型列表",
+      '<input type="text" class="settings-input settings-provider-models" data-field="models" ' +
+      'placeholder="mock-chat,mock-long,mock-tool,mock-slow,mock-error" ' +
+      'value="' + esc((视图 && 视图["模型列表"]) || "") + '">');
     var 缺地址 = (视图 && (视图["地址空"] === true || 视图["地址空"] === "真"));
     var busy = (视图 && (视图["发现中"] === true || 视图["发现中"] === "真"));
     // T-0638：「添加」提交中显示「保存中…」并 disabled；失败文案逐字回显（与 route-err 同形）
@@ -1373,6 +1418,7 @@
       key: get('[data-field="api_key"]'),
       display: get('[data-field="display_name"]').trim(),
       api: get('[data-field="api"]'),
+      模型列表: get('[data-field="models"]').trim(),
       设当前: !!(勾选框 && 勾选框.checked)
     };
   }
@@ -1387,6 +1433,7 @@
     ST.providersView["baseURL"] = 表单.base;
     ST.providersView["显示名"] = 表单.display;
     ST.providersView["api"] = 表单.api;
+    ST.providersView["模型列表"] = 表单.模型列表 || "";
     ST.providersView["设当前"] = 表单.设当前;
   }
 
@@ -1494,6 +1541,7 @@
           ST.providersView["baseURL"] = "";
           ST.providersView["显示名"] = "";
           ST.providersView["api"] = "";
+          ST.providersView["模型列表"] = "";
           ST.providersView["校验"] = { route: "", 消息: "" };
           ST.providersView["候选"] = null;
           ST.providersView["选中"] = [];
@@ -1546,7 +1594,33 @@
     var 表单 = 读提供商表单(det);
     if (表单.key) 暂存密钥 = 表单.key;
     保存提供商表单视图(表单);
-    提交提供商(表单, ST.providersView["选中"] || []);
+    // T-1162：模型列表输入框非空时以其为准（本地模拟模型预填即走这里）；
+    //   留空时保持原行为——用发现弹窗勾选的 选中 列表。
+    var 模型表 = ST.providersView["选中"] || [];
+    var 手填模型 = 解析模型列表(表单.模型列表);
+    if (手填模型.length) 模型表 = 手填模型;
+    提交提供商(表单, 模型表);
+  }
+
+  // T-1162：点击「使用本地模拟模型（不消耗 token）」只做表单预填，不自动保存。
+  //   用户仍需点原有「添加」按钮 → 提交提供商() → POST /api/settings/providers。
+  //   占位密钥 mock-key 只暂存在瞬态槽与密码框 DOM 值里，不进视图状态、不写渲染 HTML。
+  function onProviderMockPreset(btn) {
+    if (ST.providersView["提交中"]) return;
+    var 预设 = 取模拟模型预设();
+    ST.providersView["校验"] = { route: 预设.route, 消息: "" };
+    ST.providersView["baseURL"] = 预设.baseURL;
+    ST.providersView["显示名"] = 预设.显示名;
+    ST.providersView["api"] = 预设.api;
+    ST.providersView["模型列表"] = 预设.模型列表;
+    ST.providersView["设当前"] = false;
+    ST.providersView["提交错误"] = "";
+    ST.providersView["切换提示"] = "";
+    暂存密钥 = 预设.apiKey;
+    renderContent();
+    var 密钥框 = (el.content && el.content.querySelector)
+      ? el.content.querySelector(".settings-provider-key") : null;
+    if (密钥框) 密钥框.value = 预设.apiKey;
   }
 
   // T-0644：删除模型提供商 —— confirm → DELETE /api/settings/providers/<route>
@@ -2231,6 +2305,7 @@
     if (t.closest(".settings-onboarding-skip")) { onOnboardingSkip(t.closest(".settings-onboarding-skip")); return; }
     // R108-G：provider 表单 / 候选弹窗
     // T-0638：submit 分支与 fetch 分支并列；删除分支保持现状（只弹 confirm，不真删）
+    if (t.closest(".settings-provider-mock")) { onProviderMockPreset(t.closest(".settings-provider-mock")); return; }
     if (t.closest(".settings-provider-submit")) { onProviderSubmit(t.closest(".settings-provider-submit")); return; }
     if (t.closest(".settings-provider-fetch")) { onProviderFetch(t.closest(".settings-provider-fetch")); return; }
     if (t.closest(".settings-fetch-close")) { onFetchClose(); return; }
@@ -2840,6 +2915,9 @@
     渲染候选弹窗: 渲染候选弹窗,
     校验路由: 校验路由,
     组装提供商载荷: 组装提供商载荷,
+    // T-1162：本地模拟模型预设（只读纯函数，供 node 判据驱动）
+    模拟模型预设: 取模拟模型预设,
+    解析模型列表: 解析模型列表,
     模型页提供商行: 模型页提供商行,
     提供商模型行: 提供商模型行
   };
