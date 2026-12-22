@@ -9,7 +9,7 @@
 - 方案 B（落地）：新增 lightharness 自有门面 `src/生产挂载.light`：
   - Python 腿：导入钩子搜索路径中 src 先于 lightplugin，`生产挂载` 命中门面；
     门面按 `LIGHTPLUGIN/集成/生产挂载.light` 用 `_动态加载.加载为模块` 真加载并
-    委托真实实现（首次缓存），69 插件挂载结果不变（探针：空 工具注册表 挂出 146 个
+    委托真实实现（首次缓存），69 插件挂载结果不变（探针：空 工具注册表 挂出 149 个
     去重工具名，含 待办添加/创建会话/注册工作区）；lightplugin 缺失时响亮抛错，
     文案保留「生产挂载 / 模块未找到 / 导入失败」以兼容既有 skip 探测。
   - 原生腿：`总入口.light` 与 `web服务器.light` 的
@@ -274,7 +274,7 @@ def test_python_leg_still_mounts_real_plugins_via_shim(tmp_path):
         if "=" in line and not line.startswith(" "):
             k, v = line.split("=", 1)
             kv[k.strip()] = v.strip()
-    assert kv.get("工具数") == "146", out[-1500:]
+    assert kv.get("工具数") == "149", out[-1500:]
     assert kv.get("回表同") == "True", kv
     assert kv.get("有待办") == "True" and kv.get("有会话") == "True" and kv.get("有工作区") == "True", kv
 
