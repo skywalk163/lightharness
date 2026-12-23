@@ -20,7 +20,7 @@
 | 内核 | `FreeBSD 15.1-RELEASE-p1`（`Linux fb98 7.0.11 FreeBSD 15.1-RELEASE-p1 releng/15.1-n283582-0f691888dc56 GENERIC x86_64 GNU/Linux`） |
 | 用户态 | Ubuntu 22.04.5 LTS（Jammy，Linux 兼容层） |
 | Python（仅构建驱动） | box-agent 托管 Python 3.12.6 |
-| clang | `/tmp/clang15-root/usr/lib/llvm-15/bin/clang`，`Ubuntu clang version 15.0.7`（major=15） |
+| clang | `/tmp/clang15-root/usr/lib/llvm-15/bin/clang`（同一份 clang 15.0.7 也复制到共享路径 `/home/skywalk/.hive/t1249-clang15/usr/lib/llvm-15/bin/clang`，供 FreeBSD 侧 verify 调用）；`Ubuntu clang version 15.0.7`（major=15） |
 | clang 包装 | `/tmp/lh_release_1249/clang15-opaque.sh`（仅对 IR 调用追加 `-mllvm -opaque-pointers`，C 前端不加） |
 | light 编译器 | `/home/skywalk/dswork/light` @ `1716e1f07`（含 T-1243 `clang_ir_compat_flags`） |
 | lightharness base | `cffa34a`（含 T-1247/T-1248/T-1250/T-1251） |
@@ -263,5 +263,9 @@ mock 环境问题；但源码腿结果是**非原生产物**，不能替代 §4.
 - **`stream=true` 未观察到文本增量帧**：源码腿对照里 SSE 只有会话/标题/统计帧与
   `[DONE]`，非流式请求能取回 `SOURCE-MOCK-OK-1249`；该现象登记为观察项，不作为
   原生 E2E 的通过依据。
+- **verify 环境分工**：卡面 verify 由 hive 的 FreeBSD 原生 Python 执行；门禁会用共享
+  home 下的 Linux Python 驱动构建，并直接执行 Linux ELF。若该 FreeBSD 环境连 Linux
+  Python/ELF 都 exec 不了，构建类用例会 skip、仅保留文档证据用例（避免 pytest exit 5）；
+  真实构建/冒烟/门禁全跑是在 Linux 侧完成的（7 passed, 1 xfailed，见 §2–§4）。
 - 本记录不把源码腿结果冒充原生产物，也不把 x64 产物冒充其它架构；产物未做发布签名/
   分发打包（本卡不涉及发布签名，后续发布任务另补）。
