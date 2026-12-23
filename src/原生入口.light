@@ -1,0 +1,27 @@
+# 原生入口.light —— T-1247 独立产物入口契约（纯声明，无重依赖）
+#
+# 统一入口落点：examples/运行Web服务器.light（CLI + Web 双模，由本模块声明契约）。
+#   - 源码腿：python 运行.py examples/运行Web服务器.light -- [选项]
+#   - 独立产物：编译该入口为可执行文件后直接 ./lightharness-<平台>-<架构> [选项]，
+#     不依赖 Python / 运行.py；argv 与 HARNESS_* 环境变量口径完全一致。
+#   - CLI 模式：--cli（或 HARNESS_NATIVE_MODE=cli），转 总入口.主()；
+#     Web 模式：默认（或 --web），启动 HTTP 服务并暴露 GET /api/health。
+#
+# 本模块只放契约常量与纯摘要，不导入 总入口/web服务器/生产挂载，
+#   因而既能被原生后端无循环依赖地编译，也能被门禁测试直接导入断言。
+#   不宣称已产出或已发布原生产物（真实构建由 T-1248 负责）。
+
+设 产物入口模块 为 "examples/运行Web服务器.light"
+设 健康检查路径 为 "/api/health"
+设 产物CLI参数表 为 ["--host", "--port", "--data-dir", "--sessions-dir", "--unsafe-allow-tools", "--help"]
+设 产物静态资源表 为 ["webui", "profiles", "agents", ".env.example"]
+设 产物运行目录表 为 ["sessions", "data"]
+设 健康检查字段表 为 ["status", "version", "native_backend", "loop_backend", "tls_backend", "pty_mode", "capabilities"]
+
+段落 产物入口摘要():
+  返回 ["entry": 产物入口模块, "health_endpoint": 健康检查路径,
+        "cli_args": 产物CLI参数表, "static_assets": 产物静态资源表,
+        "runtime_dirs": 产物运行目录表, "health_fields": 健康检查字段表,
+        "secrets_bundled": 假]
+
+导出 产物入口模块, 健康检查路径, 产物CLI参数表, 产物静态资源表, 产物运行目录表, 健康检查字段表, 产物入口摘要
