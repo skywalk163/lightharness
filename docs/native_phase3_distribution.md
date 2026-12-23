@@ -60,11 +60,49 @@ CLI 参数、health 端点与四平台构建矩阵。对应的机器校验脚本
 python scripts/build_native_release.py --check --json
 python scripts/build_native_release.py --matrix
 python scripts/build_native_release.py --prepare-layout dist/lightharness
+python scripts/build_native_release.py --build --platform darwin-x64 --out-dir dist/darwin-x64
+python scripts/build_native_release.py --build --out-dir dist/current   # 缺省自动取当前平台
 ```
 
 ## 5. 当前状态与边界
 
-- 本次交付为**分发布局、清单脚本与文档门禁**；`src/总入口.light` 的 health 接线与
-  原生可执行文件产出仍待 T-0934~T-0936 阻断解除后在构建机执行，不伪报产物已生成；
+- `--build` 已提供真实原生编译管线（T-1248）：通过 `native_stubs.dual_track.compile_native_light`
+  编译 T-1247 统一入口 `examples/运行Web服务器.light`，按矩阵产出可执行文件、静态资源、
+  `sessions/`、`data/` 与 `native-release-manifest.json`；各平台产物需在该平台构建机运行
+  `--build` 生成，仓库不提交二进制、不伪报产物已生成或已签名；
 - Windows 真实 TLS 验收走 Schannel；POSIX 按 D2a/D2b 口径经网关/反代，不引原生 TLS 库；
 - D1 路线 B 保留 Nuitka 混合回退，产物命名与 CLI 契约保持一致。
+
+## 6. 原生构建管线（T-1248）
+
+### 6.1 前置条件与工具链环境
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `LIGHT_MERGE` | **必填**：light-merge 仓库根，需含 `src/llvm/compiler.py` 与 T-1243 的 `clang_ir_compat_flags` |
+| `LIGHT_CLANG` | 可选覆盖 clang 路径（不设则依次查 `/usr/bin/clang`、`/usr/local/bin/clang`、`PATH`）；要求 clang 主版本 >= 14 |
+| `HOST` 平台 | `--build` 仅能在目标操作系统对应构建机运行（macOS 支持 x64/arm64 同机交叉编译）；跨操作系统构建明确报错，不产出错标产物 |
+
+缺少 `LIGHT_MERGE`、`LIGHT_CLANG` 指向不存在路径、找不到 clang、clang 版本低于 14
+或 light 编译失败时，脚本以非零退出并打印可操作修复提示；不会写入 manifest 或伪报成功。
+
+### 6.2 产物与清单
+
+`--build` 输出目录包含：
+
+- 矩阵命名的可执行文件：`lightharness-windows-x64.exe`、`lightharness-linux-x64`、
+  `lightharness-darwin-arm64`、`lightharness-darwin-x64`（默认 `optimize_level=0`，
+  编译后清理 `.ll` 中间文件）；
+- 复制的静态资源：`webui/`、`profiles/`、`agents/`、`.env.example`、
+  `docs/原生编译_门面适配规范.md`；**显式跳过 `.env`、`.env.*`（除 `.env.example`）及
+  `.pem/.key/.p12/.pfx/id_rsa/id_ed25519` 等密钥文件**；
+- 预建空目录：`sessions/`、`data/`；
+- `native-release-manifest.json`（`schema=lightharness-native-release/1`），字段包括：
+  `platform`、`os`、`arch`、`entry`（`examples/运行Web服务器.light`）、`backend`
+  （`light-native`）、`artifact`（`path`/`absolute_path`/`bytes`/`sha256`）及顶层
+  `artifact_path`/`artifact_bytes`/`artifact_sha256`、`static_assets`（相对路径清单）、
+  `static_asset_details`（文件数/字节数/文件 sha256）、`clang` 与 `clang_version`、
+  `light_merge`、`built_at`、`build_time_seconds`、`secrets_bundled=false`、`runtime_dirs`。
+
+`--build` 成功时退出码 0；`--json` 输出与 manifest 同构的 JSON（额外含 `manifest_path`）。
+旧 `--check` / `--matrix` / `--prepare-layout` 参数与输出保持兼容。
