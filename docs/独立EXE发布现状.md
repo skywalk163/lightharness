@@ -1,9 +1,32 @@
 # lightharness 独立 EXE 发布现状
 
-> 更新时间：2026-12-18（Gate 0 修复与批 A 子卡落地后；历史基线 2026-12-16 Gate 0 No-Go）。
+> 更新时间：2026-12-24（T-1252 发布签核收尾；历史基线 2026-12-18 与 2026-12-16 记录保留在下方）。
 > 本文件记录历史实测结论与当前原生编译发布状态；未验证/被阻断项一律如实标注，不伪报已有可用独立 EXE。
 
-## 1. 当前结论（2026-12-18）
+## 0. 当前签核状态（2026-12-24）
+
+四平台原生独立产物均已由各自构建任务真实产出（built），但**发布状态全部为 blocked**，
+未签名、未公证、未在原生产物上跑通 Web E2E，且真实 LLM API 验收 pending；**未发布**。
+
+| 平台 | 构建 | 签名 / 公证 | 原生冒烟 | 发布状态 | 证据 |
+| --- | --- | --- | --- | --- | --- |
+| `linux-x64` | built（36090744 B） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help`/`--cli version` 通过；Web E2E blocked | blocked | `docs/native_build_linux.md` |
+| `windows-x64` | built（36946432 B） | Authenticode blocked（无证书，未签名） | `--help`/`--cli version` 通过；Web E2E blocked | blocked | `docs/native_build_windows.md` |
+| `darwin-x64` | built（35906288 B） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | `--help`/`--cli version` 通过；Web E2E blocked | blocked | `docs/native_build_macos.md` |
+| `darwin-arm64` | built（29102486 B） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | 架构/`otool -L` 已核对；运行验收 pending（待 arm64 实机） | blocked | `docs/native_build_macos.md` |
+
+- 四平台产物 sha256 统一清单与状态字段见 `docs/native_release_notes.md` 第 1 节及
+  `<!-- NATIVE_RELEASE_SIGNOFF_BEGIN -->` 机器可读区块；当前不发布、不提供已签名或未签名的
+  正式安装包；
+- 阻断原因：`当前目录` 名称遮蔽、原生腿 `生产挂载` / `_动态加载` 缺失、失效 try/jmp_buf
+  栈帧（由 T-1253 跟踪修复）；Windows 另有 `artifact_dir` 缺省解析缺陷；
+- 真实 LLM API 验收：**pending**（本次签核环境 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
+  `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` 均未设置，无 `.env`）；
+- 签名/公证：**blocked**（本机 `security find-identity -v -p codesigning` 为
+  `0 valid identities found`，`codesign -dv` 显示未签名；无 Windows Authenticode 证书与
+  公证凭据）；不伪造已签名、已公证或已发布状态。
+
+## 1. 当前结论（2026-12-18，历史保留）
 
 | 方案 | 状态 | 说明 |
 | --- | --- | --- |

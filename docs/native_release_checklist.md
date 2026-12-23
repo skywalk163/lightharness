@@ -43,3 +43,19 @@
 ## 5. 当前状态
 
 本清单为流程与门禁文档；真实签名/公证需各平台证书与构建机执行，当前环境不伪报已签名。
+
+## 6. T-1252 签核记录（2026-12-24）
+
+- 四平台构建产物均已真实产出并通过 SHA-256/manifest 核对（详见 `docs/native_release_notes.md`
+  第 1 节与各平台 `native_build_*.md`），但**未发布**；
+- Windows Authenticode：**blocked**（无代码签名证书/signtool，未签名）；
+- macOS `codesign` + `notarytool` + `stapler`：**blocked**（`security find-identity -v -p codesigning`
+  为 `0 valid identities found`，产物未签名、未公证）；
+- Linux：**SHA-256 已记录，GPG 分离签名 pending（未提供）**；Linux 产物在 FreeBSD Linux
+  兼容层构建，待独立 Linux 内核实机复跑；
+- 真实 LLM API 验收：**pending**（本次环境无 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
+  `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY`，无 `.env`），不伪造结果；
+- 发布前门禁实测：`python scripts/build_native_release.py --check --json` 返回 `ok=true`；
+  `python scripts/ci/check_log_redaction.py --self-test` 输出 `OK`；
+- 阻断：四平台原生 Web E2E 仍被运行时缺陷阻断（T-1253 跟踪），修复并补齐签名/公证与真实
+  API 验收后重新签核；在此之前状态保持 `blocked`，不得对外称已发布。
