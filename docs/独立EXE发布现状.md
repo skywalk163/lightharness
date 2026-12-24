@@ -14,7 +14,7 @@ Web 启动阻断并完成实机 mock 验收；T-1260 换机复测 Windows x64 �
 | 平台 | 构建 | 签名 / 公证 | 原生冒烟 | 发布状态 | 证据 |
 | --- | --- | --- | --- | --- | --- |
 | `linux-x64` | built（36197832 B） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help`/`--cli version` 通过；Web 端点部分轮次 200 后进程 SIGSEGV RC=-11，Web E2E blocked | blocked | `docs/native_build_linux.md` |
-| `windows-x64` | built（37058560 B，T-1260 新产物） | Authenticode blocked（无证书，未签名） | `--help`/`--cli version` 通过；Web mock E2E 通过（3 轮自然退出 RC=0，需 `OS=Windows_NT`） | blocked | `docs/native_build_windows.md` |
+| `windows-x64` | built（37518848 B，T-1275 新产物；T-1260 旧产物 37058560 B） | Authenticode blocked（无证书，未签名） | `--help`/`--cli version` 通过；缺陷 5.2/5.3/5.4 已修复；Web mock E2E 通过（3 轮自然退出 RC=0，`OS=Windows_NT` 保留为环境前提） | blocked | `docs/native_build_windows.md` |
 | `darwin-x64` | built（36021264 B，T-1253 产物） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | `--help`/`--cli version` 通过；Web mock E2E passed_web_e2e | blocked | `docs/native_build_macos.md` |
 | `darwin-arm64` | built（29102486 B） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | 架构/`otool -L` 已核对；运行验收 pending（待 arm64 实机，不作 T-1260 硬前置） | blocked | `docs/native_build_macos.md` |
 
@@ -22,11 +22,21 @@ Web 启动阻断并完成实机 mock 验收；T-1260 换机复测 Windows x64 �
   `<!-- NATIVE_RELEASE_SIGNOFF_BEGIN -->` 机器可读区块；当前不发布、不提供已签名或未签名的
   正式安装包；
 - T-1260 复测结论（2026-12-24）：
-  - Windows x64：新构建 `lightharness-windows-x64.exe`（37058560 B，sha256 `e5dc9296...`）
+  - Windows x64：T-1260 构建 `lightharness-windows-x64.exe`（37058560 B，sha256 `e5dc9296...`）
     三轮 Web mock E2E 全通（`/api/health`、webui 首页、mock 流式含 `[DONE]`、非流式、
     自然退出 RC=0）；最小环境**必须保留 `OS=Windows_NT`**，否则原生 HTTP 偶发连接重置；
-    已知缺陷 5.2 `artifact_dir` 缺省解析父目录、5.3 `sessions/web_*.jsonl` 0 字节、
-    5.4 启动约 10~11 秒延迟仍登记；
+    当时已知缺陷 5.2 `artifact_dir` 缺省解析父目录、5.3 `sessions/web_*.jsonl` 0 字节、
+    5.4 启动约 10~11 秒延迟；
+  - T-1275 修复（2026-12-24）：新构建 `lightharness-windows-x64.exe`
+    （37518848 B，sha256 `55c2a2f0dc45fc3622511b95c15c445d060054898a0b90018bd0a90340d90c27`）
+    已修复 5.2/5.3/5.4：无 `HARNESS_ARTIFACT_DIR`/`OS` 时 `artifact_dir` 等于产物目录、
+    `--cli` 1.19~2.41s 且无 `ps` 噪声、mock 对话后 `sessions/web_*.jsonl` 含 user/assistant 消息，
+    `_index.json` 列出会话且消息数/最后更新正确；`OS=Windows_NT` 仍保留为最小环境前提，
+    实现不再依赖它定位产物目录。另修复原生腿 try 栈泄漏（`尝试:` 块内 `返回` 漏弹
+    `__dv_try_level`，累计 16 层后 setjmp 收到空 jmp_buf 触发 0xC0000005）：
+    `文件系统.文件存在`/`保存索引替换` 在会话读写路径中每次成功都泄漏一层，改为
+    「结果变量 + 块外返回」的 `存储文件存在`/`路径存在` 与成功标志循环。
+    签名/公证与真实 LLM API 验收仍 blocked/pending。
   - Linux x64：新构建 `lightharness-linux-x64`（36197832 B，sha256 `a50da3fc...`）在真实
     Linux 内核与 FreeBSD Linux 兼容层均可写出端口文件、部分轮次 HTTP 200，但进程在无请求时
     写出端口文件后约 0.07 秒也会以 SIGSEGV RC=-11 退出；定位到 `新建选择器()`/`探测就绪()`

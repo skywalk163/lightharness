@@ -61,10 +61,15 @@
   API 验收后重新签核；在此之前状态保持 `blocked`，不得对外称已发布。
 ## 7. T-1260 换机复测与签核记录（2026-12-24）
 
-- 复测范围：在 Windows 10 x64 实机重新构建 `lightharness-windows-x64.exe`
+- 复测范围：T-1260 在 Windows 10 x64 实机重新构建 `lightharness-windows-x64.exe`
   （37058560 B，sha256 `e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350`），
   并完成三轮 `HARNESS_WEB_MOCK=1` 原生 Web E2E（`/api/health` 200、webui 首页 200、
   mock 流式含 `[DONE]`、非流式 200、自然退出 RC=0）；最小环境须保留 `OS=Windows_NT`；
+- T-1275 后续修复（2026-12-24）：重新构建 `lightharness-windows-x64.exe`
+  （37518848 B，sha256 `55c2a2f0dc45fc3622511b95c15c445d060054898a0b90018bd0a90340d90c27`，T-1275 最终产物；
+  前一版 37516800 B / `33e8f769...` 为同卡中间构建），
+  修复 5.2 `artifact_dir` 父目录、5.3 `sessions/web_*.jsonl` 0 字节、5.4 启动 ~10~11s `ps` 延迟；
+  实测证据与验证输出见 `docs/native_build_windows.md` §8；签名/公证/真实 LLM API 仍 blocked/pending；
 - Linux x64 新产物（36197832 B，sha256 `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6`）
   在 192.168.0.88 构建，并在真实 Linux 内核（云主机 Ubuntu 22.04 / Linux 6.6.95）与
   FreeBSD Linux 兼容层复跑：`--help` / `--cli version` 通过，Web 端点部分轮次 200，但进程
