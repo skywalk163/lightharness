@@ -9,7 +9,9 @@
 未签名、未公证、未完成真实 LLM API 验收（pending）；**未发布**。T-1253 已修复 macOS x64
 Web 启动阻断并完成实机 mock 验收；T-1260 换机复测 Windows x64 新产物 Web mock E2E 通过
 （需保留 `OS=Windows_NT`），但 Linux x64 新产物在真实 Linux 内核（Ubuntu 22.04 / Linux 6.6.95）
-与 FreeBSD Linux 兼容层都在写出端口文件后/首批请求后 SIGSEGV RC=-11，Linux Web E2E 仍 blocked。
+与 FreeBSD Linux 兼容层都在写出端口文件后/首批请求后 SIGSEGV RC=-11，Linux Web E2E 仍 blocked；
+T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射 `dv_try_pop` 的 try 栈
+泄漏（最小复现与日志见 `docs/native_build_linux.md` §4.6），需到 light 仓另开任务修复。
 
 | 平台 | 构建 | 签名 / 公证 | 原生冒烟 | 发布状态 | 证据 |
 | --- | --- | --- | --- | --- | --- |
@@ -29,14 +31,16 @@ Web 启动阻断并完成实机 mock 验收；T-1260 换机复测 Windows x64 �
     5.4 启动约 10~11 秒延迟仍登记；
   - Linux x64：新构建 `lightharness-linux-x64`（36197832 B，sha256 `a50da3fc...`）在真实
     Linux 内核与 FreeBSD Linux 兼容层均可写出端口文件、部分轮次 HTTP 200，但进程在无请求时
-    写出端口文件后约 0.07 秒也会以 SIGSEGV RC=-11 退出；定位到 `新建选择器()`/`探测就绪()`
-    的原生 selectors Linux 路径（`stdlib/选择器.light`、`stdlib/HTTP服务端.light`、原生运行时，
-    超出 T-1260 允许路径），需另开任务修复，Linux Web E2E 仍 blocked；
+    写出端口文件后约 0.07 秒也会以 SIGSEGV RC=-11 退出；T-1274 已定位根因为 light 编译器
+    codegen 在 `尝试` 块内 `返回` 时不发射 `dv_try_pop`，全局 try 栈每轮 accept 循环泄漏 1 层
+    （`文件存在` 经 `errno.是达尔文或BSD` 被调用），try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后
+    `setjmp(NULL)` 触发崩溃（原猜测的 `新建选择器()`/`探测就绪()` 只是崩溃点）；根因在
+    light-merge，超出本仓允许路径，需另开 light 仓任务修复，Linux Web E2E 仍 blocked；
   - macOS x64 依 T-1253 记录通过 Web mock E2E，仍因未签名/未公证不能发布；darwin-arm64 待
     实机，不伪造通过；
-- 阻断原因：Linux 原生选择器崩溃（T-1260 新登记）、Windows 签名/公证缺证书与 `artifact_dir`
-  等已知缺陷（T-1253 已解除旧的 `当前目录`/`生产挂载`/`_动态加载`/失效 try 栈帧阻断）、
-  macOS 签名与公证凭据缺失；
+- 阻断原因：Linux 原生 try 栈泄漏崩溃（T-1274 定位，T-1260 登记）、Windows 签名/公证缺证书与
+  `artifact_dir` 等已知缺陷（T-1253 已解除旧的 `当前目录`/`生产挂载`/`_动态加载`/失效 try
+  栈帧阻断）、macOS 签名与公证凭据缺失；
 - 真实 LLM API 验收：**pending**（本次签核环境 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
   `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` 均未设置，无 `.env`）；
 - 签名/公证：**blocked**（本机 `security find-identity -v -p codesigning` 为

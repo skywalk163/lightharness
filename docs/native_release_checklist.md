@@ -69,7 +69,9 @@
   在 192.168.0.88 构建，并在真实 Linux 内核（云主机 Ubuntu 22.04 / Linux 6.6.95）与
   FreeBSD Linux 兼容层复跑：`--help` / `--cli version` 通过，Web 端点部分轮次 200，但进程
   在写出端口文件后约 0.07 秒（无请求）或首批请求后 **SIGSEGV RC=-11** 退出，未出现自然退出
-  RC=0；根因在 `新建选择器()/探测就绪()` 的原生 selectors Linux 路径，超出本卡允许路径，
+  RC=0；T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射 `dv_try_pop`
+  的 try 栈泄漏（try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后 `setjmp(NULL)`；原猜测的
+  `新建选择器()/探测就绪()` 只是崩溃点），根因在 light-merge，需另开 light 仓任务修复，
   Linux Web E2E 继续 blocked；
 - macOS x64 依 T-1253 记录（36021264 B，sha256
   `85f71438bd7ecfeb7acf9a1e892e185a5d84cd65ba981c72773dfa4279ff276f`）已通过 Web mock E2E；
@@ -81,5 +83,5 @@
   `OPENAI_API_KEY` 等 key，无 `.env`），不伪造；mock E2E 不等同真实 API 验收；
 - 发布前门禁：`python -m pytest -q tests/unit/test_native_release_signoff.py` 与
   `python scripts/build_native_release.py --check --json`（`ok=true`）执行通过；
-- 结论：**未发布**。四平台 `release=blocked` 保持；待 Linux 原生选择器崩溃修复、各平台
-  签名/公证和真实 LLM API 验收后重新签核，不伪造已签名、已公证、已发布状态。
+- 结论：**未发布**。四平台 `release=blocked` 保持；待 Linux 原生 try 栈泄漏崩溃（T-1274）
+  修复、各平台签名/公证和真实 LLM API 验收后重新签核，不伪造已签名、已公证、已发布状态。

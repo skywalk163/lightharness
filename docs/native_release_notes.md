@@ -14,7 +14,9 @@
   已完成四平台真实构建；T-1253 已修复 macOS x64 原生独立产物 Web 启动阻断并完成实机
   mock 流式/非流式验收（darwin-x64 Web E2E 通过）；T-1260 换机复测 Windows x64 新产物
   Web mock E2E 通过（需保留 `OS=Windows_NT`），Linux x64 新产物在真实 Linux 内核与
-  FreeBSD Linux 兼容层均在写出端口文件后/首批请求后 SIGSEGV RC=-11（仍 blocked）。
+  FreeBSD Linux 兼容层均在写出端口文件后/首批请求后 SIGSEGV RC=-11（仍 blocked）；
+  T-1274 已定位该崩溃根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射
+  `dv_try_pop` 的 try 栈泄漏（详见 `docs/native_build_linux.md` §4.6），需到 light 仓另开任务修复。
 - 如实声明：当前**未产出**已签名/公证/可发布的原生安装包；未完成真实 LLM API 验收
   （本次签核环境 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` /
   `HARNESS_API_KEY` / `DEEPSEEK_API_KEY` 均未设置，仓库无 `.env`）；不伪造签名、公证、
@@ -38,16 +40,19 @@
   `code object is not signed at all`，`security find-identity -v -p codesigning` 为
   `0 valid identities found`；Windows Authenticode 与 macOS notarization/stapling 均未执行。
 - 已知原生腿缺陷（T-1260 实机复测登记）：
-  - Linux：`stdlib/选择器.light::新建选择器/探测就绪` 的原生 selectors Linux 路径在端口
-    文件写出后约 0.07~0.2 秒（甚至无请求时）SIGSEGV RC=-11；根因源码不在本卡允许路径，
-    需另开任务修复；Linux Web E2E 继续 blocked；
+  - Linux：端口文件写出后约 0.07~0.2 秒（甚至无请求时）SIGSEGV RC=-11；T-1274 已定位
+    根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 时不发射 `dv_try_pop`，全局 try 栈
+    每轮 accept 循环泄漏 1 层（`文件存在` 经 `errno.是达尔文或BSD` 被调用），try 栈深度累积到 15 后
+    `dv_try_push()` 返回 NULL 后 `setjmp(NULL)` 触发崩溃（原猜测的
+    `stdlib/选择器.light::新建选择器/探测就绪` 只是崩溃点）；根因在 light-merge，需另开
+    light 仓任务修复；Linux Web E2E 继续 blocked；
   - Windows：未设 `HARNESS_ARTIFACT_DIR` 时 `artifact_dir` 缺省解析为父目录（5.2）；
     `sessions/web_*.jsonl` 为 0 字节/`_index.json` 为空（5.3）；`获取脚本路径` 启动约
     10~11 秒延迟（5.4）；均已写入 `docs/native_build_windows.md` 并保持发布 blocked。
 - 发布门禁：`python scripts/build_native_release.py --check --json` 返回 `ok=true`；
   `python -m pytest -q tests/unit/test_native_release_signoff.py` 通过；
   `python scripts/ci/check_log_redaction.py --self-test` 输出 `OK`。
-- 结论：**未发布**；Linux 原生选择器崩溃修复、各平台签名公证和真实 API 验收完成后再签核。
+- 结论：**未发布**；Linux 原生 try 栈泄漏崩溃（T-1274）修复、各平台签名公证和真实 API 验收完成后再签核。
 
 <!-- NATIVE_RELEASE_SIGNOFF_BEGIN -->
 ```json
@@ -149,6 +154,9 @@
    Windows x64 新产物 Web mock E2E 通过（3 轮自然退出 RC=0，最小环境需保留 `OS=Windows_NT`），
    Linux x64 新产物在真实 Linux 内核与 FreeBSD Linux 兼容层仍出现启动后/首批请求后
    SIGSEGV RC=-11（不发请求也可在写出端口文件后约 0.07 秒复现），Linux Web E2E 继续 blocked；
+   T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射 `dv_try_pop` 的
+   try 栈泄漏（最小 `.light` 复现与日志见 `docs/native_build_linux.md` §4.6），需到 light
+   仓另开任务修复；
    详见 `docs/native_build_linux.md`、`docs/native_build_windows.md`、`docs/native_build_macos.md`；
 2. T-1252/T-1260 签核记录：缺少 Windows/macOS 签名证书、公证凭据与真实 API key，相关项按
    blocked/pending 保留，不伪造；darwin-arm64 运行验收待 arm64 实机，不作为 T-1260 硬前置；

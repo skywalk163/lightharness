@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T-1249/T-1260 门禁：Linux x64 原生独立产物实机构建与 E2E 验收。
+"""T-1249/T-1260/T-1274 门禁：Linux x64 原生独立产物实机构建与 E2E 验收。
 
 覆盖（仅在 Linux x86-64 实机 / FreeBSD linuxulator 运行；其他平台整模块 skip）：
 1. 实机构建：`build_native_release.py --build --platform linux-x64` 真产出
@@ -13,8 +13,14 @@
    - 但 T-1260 换机复测在真实 Linux 内核与 FreeBSD linuxulator 均复现：端口文件已写出，
      `/api/health`、webui、mock 流式/非流式可在崩溃前返回 200，进程随后以
      SIGSEGV RC=-11 退出（不发请求也会在端口文件写出后约 0.07s 崩溃）；
-   - 根因指向 `新建选择器()/探测就绪()` 的原生 selectors Linux 后端，超出 T-1260 paths，
-     用 `pytest.xfail` 如实标记；缺陷修复后自动转为全链路断言。
+   - T-1274 已定位根因：light 编译器 codegen 在 `尝试` 块内 `返回` 时不发射
+     `dv_try_pop`，全局 try 栈泄漏（`文件系统.文件存在` 每次返回 真 泄漏 1 层）；
+     accept 循环每轮经 `选择器.是否愿等读 → errno.EAGAIN → errno.是达尔文或BSD →
+     文件存在` 泄漏 1 层，try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后 `setjmp(NULL)` 触发
+     SIGSEGV（原猜测的 `新建选择器()/探测就绪()` selectors 后端只是崩溃点，不是根因）；
+   - 根因在 light-merge 仓，超出本仓允许路径，用 `pytest.xfail` 如实标记；
+     最小 `.light` 复现见本文件 `test_light_try_return_inside_try_min_repro`
+     与 `docs/native_build_linux.md` §4.6；缺陷修复后自动转为全链路断言。
 
 仓库不提交二进制；本门禁默认在共享缓存目录真编译一次（按 light/lightharness
 提交与 clang 版本分键），xdist 多 worker 用文件锁复用同一次构建。
@@ -491,13 +497,124 @@ def test_artifact_dir_resolves_from_proc_self_exe(built):
     assert summary["static_assets"].get("webui") is True
 
 
+MIN_TRY_RETURN_INSIDE_SOURCE = '''段落 返回在尝试里(值):
+  尝试:
+    返回 值
+  捕获 异常 e:
+    返回 假
+
+段落 主():
+  设 i 为 0
+  当 i < 20:
+    设 r 为 返回在尝试里(真)
+    设 i 为 i + 1
+  打印("OK")
+  返回 0
+'''
+
+MIN_TRY_RETURN_OUTSIDE_SOURCE = '''段落 返回在尝试外(值):
+  设 结果 为 假
+  尝试:
+    设 结果 为 值
+  捕获 异常 e:
+    设 结果 为 假
+  返回 结果
+
+段落 主():
+  设 i 为 0
+  当 i < 20:
+    设 r 为 返回在尝试外(真)
+    设 i 为 i + 1
+  打印("OK")
+  返回 0
+'''
+
+
+def _compile_min_light(source_text, work_dir, name):
+    """用 light 编译器真编译一段最小 .light（无导入），返回可执行文件路径。"""
+    light = _resolve_light_merge()
+    clang = _find_clang()
+    wrapper = _make_ir_wrapper(clang)
+    src = os.path.join(str(work_dir), name + ".light")
+    out_base = os.path.join(str(work_dir), name)
+    with open(src, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(source_text)
+    driver = (
+        "import sys\n"
+        "sys.path.insert(0, %r)\n"
+        "from src.llvm.compiler import compile_light_typed\n"
+        "print(compile_light_typed(%r, %r, optimize_level=0))\n"
+    ) % (light, src, out_base)
+    env = _base_env(LIGHT_MERGE=light, LIGHT_CLANG=wrapper, PYTHONIOENCODING="utf-8")
+    proc = subprocess.run(
+        [LINUX_PYTHON, "-c", driver], cwd=str(work_dir), env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=600,
+    )
+    assert proc.returncode == 0, (
+        "最小 .light 复现编译失败 rc=%s\n%s\n%s"
+        % (proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:])
+    )
+    exe = out_base + (".exe" if os.name == "nt" else "")
+    assert os.path.isfile(exe), "最小复现未产出可执行文件：%s" % exe
+    return exe
+
+
+def _run_min_light(exe):
+    return subprocess.run(
+        [exe], capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=30, env=_base_env(),
+    )
+
+
+def test_light_try_return_outside_try_min_repro_passes(tmp_path):
+    """对照：`返回` 在 `尝试` 之外时，20 次调用正常输出 OK、rc=0。
+
+    证明 T-1274 的最小复现缺陷只出现在「`尝试` 块内 `返回`」这一形态，不是
+    `.light` 语法本身或调用循环的问题。
+    """
+    if not CAN_RUN_LINUX_ARTIFACT:
+        pytest.skip("无法 exec Linux 产物")
+    exe = _compile_min_light(MIN_TRY_RETURN_OUTSIDE_SOURCE, tmp_path, "min_try_ok")
+    proc = _run_min_light(exe)
+    assert proc.returncode == 0, (
+        "对照程序异常退出 rc=%s\nstdout=%s\nstderr=%s"
+        % (proc.returncode, proc.stdout[-1000:], proc.stderr[-1000:])
+    )
+    assert "OK" in proc.stdout
+
+
+@pytest.mark.xfail(
+    reason="T-1274 已定位到 light 编译器 codegen 缺陷：`尝试` 块内 `返回` 未发射 "
+           "dv_try_pop，全局 try 栈每调用泄漏 1 层，第 16 次 dv_try_push() 返回 NULL 后 "
+           "setjmp(NULL) SIGSEGV；修复需在 light 仓另开任务（本仓允许路径改不到编译器）",
+    strict=False,
+)
+def test_light_try_return_inside_try_min_repro(tmp_path):
+    """最小 `.light` 复现：`尝试` 块内 `返回` 泄漏 try 栈 → 20 次调用内 SIGSEGV。
+
+    当前预期 xfail（进程 rc=-11）；light 修复后自动转为 XPASS/通过。
+    证据与根因说明见 `docs/native_build_linux.md` §4.6。
+    """
+    if not CAN_RUN_LINUX_ARTIFACT:
+        pytest.skip("无法 exec Linux 产物")
+    exe = _compile_min_light(MIN_TRY_RETURN_INSIDE_SOURCE, tmp_path, "min_try_bug")
+    proc = _run_min_light(exe)
+    assert proc.returncode == 0, (
+        "light 编译器 try-return 泄漏复现：rc=%s（SIGSEGV=-11）；"
+        "见 docs/native_build_linux.md §4.6" % proc.returncode
+    )
+
+
 def test_native_web_e2e_health_webui_mock(built):
     """独立产物 Web E2E：/api/health、webui 首页 200、mock 流式/非流式对话。
 
     T-1260 换机复测：T-1253 已解除旧 registry/RC=139 阻断，但 Linux 原生腿在
     端口文件写出后约 0.07~0.2s 或首批请求后 SIGSEGV RC=-11（真实 Linux 内核与
-    FreeBSD Linuxulator 均复现，不发请求也可复现），因此以 xfail 如实标记并附证据；
-    若后续修复该崩溃，本用例自动转为全链路断言。
+    FreeBSD Linuxulator 均复现，不发请求也可复现）。T-1274 已定位根因为 light
+    编译器 `尝试` 块内 `返回` 未发射 `dv_try_pop` 的 try 栈泄漏（详见
+    docs/native_build_linux.md §4.6），因此以 xfail 如实标记并附证据；
+    若后续 light 修复该缺陷，本用例自动转为全链路断言。
     """
     out_dir, _, _, _ = built
     exe = str(out_dir / ARTIFACT_NAME)
@@ -533,8 +650,9 @@ def test_native_web_e2e_health_webui_mock(built):
             out = proc.stdout.read() if proc.stdout else ""
             if proc.returncode in (-11, -6, 139, 134):
                 pytest.xfail(
-                    "T-1260 登记的 Linux 原生腿崩溃：端口文件前后 SIGSEGV rc=%s；"
-                    "详见 docs/native_build_linux.md" % proc.returncode
+                    "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：端口文件前后 "
+                    "SIGSEGV rc=%s（light 编译器 try 栈泄漏）；详见 "
+                    "docs/native_build_linux.md §4.6" % proc.returncode
                 )
             pytest.fail("原生产物 Web 模式异常退出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:]))
@@ -591,8 +709,9 @@ def test_native_web_e2e_health_webui_mock(built):
         except Exception as exc:  # noqa: BLE001
             if proc.poll() in (-11, -6, 139, 134):
                 pytest.xfail(
-                    "T-1260 Linux 原生腿崩溃：请求阶段 %s，进程 rc=%s；详见 "
-                    "docs/native_build_linux.md" % (type(exc).__name__, proc.poll())
+                    "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：请求阶段 %s，"
+                    "进程 rc=%s（light 编译器 try 栈泄漏）；详见 "
+                    "docs/native_build_linux.md §4.6" % (type(exc).__name__, proc.poll())
                 )
             raise
 
@@ -602,8 +721,9 @@ def test_native_web_e2e_health_webui_mock(built):
             pytest.fail("服务未在 web 寿命到期后自然退出")
         if rc in (-11, -6, 139, 134):
             pytest.xfail(
-                "T-1260 Linux 原生腿崩溃：请求已返回 200，但进程以 SIGSEGV rc=%s "
-                "退出而非自然退出 RC=0；详见 docs/native_build_linux.md" % rc
+                "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：请求已返回 200，"
+                "但进程以 SIGSEGV rc=%s 退出而非自然退出 RC=0（light 编译器 try 栈泄漏）；"
+                "详见 docs/native_build_linux.md §4.6" % rc
             )
         assert rc == 0, "自然退出码应为 0，实际 %s" % rc
     finally:
@@ -625,7 +745,7 @@ def test_linux_doc_records_evidence_and_blockers():
     assert os.path.isfile(DOC), "缺少 docs/native_build_linux.md"
     text = open(DOC, encoding="utf-8").read()
     for token in (
-        "T-1260", "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
+        "T-1260", "T-1274", "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
         "云主机", "真实 Linux 内核", "Linux 6.6.95",
         "Ubuntu clang version 15.0.7", "LIGHT_MERGE", "LIGHT_CLANG",
         "--platform linux-x64", "--out-dir", "examples/运行Web服务器.light",
@@ -635,6 +755,8 @@ def test_linux_doc_records_evidence_and_blockers():
         "native_backend", "loop_backend", "tls_backend", "pty_mode",
         "capabilities", "webui", "mock", "流式", "能力清单",
         "SIGSEGV", "RC=-11", "新建选择器", "探测就绪", "selectors",
+        "dv_try_pop", "dv_try_push", "setjmp", "MAX_TRY_DEPTH",
+        "文件存在", "是达尔文或BSD",
         "a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6",
         "T-1249", "当前目录", "生产挂载", "_动态加载", "RC=139",
         "blocked", "未完成项", "未签名", "sha256",
@@ -660,7 +782,11 @@ def test_linux_doc_records_evidence_and_blockers():
     assert item["web_port_file_written"] is True
     assert item["web_health_rc"] == 200
     assert item["web_rc"] == -11
-    assert item["smoke_status"] == "blocked_linux_native_selector_sigsegv"
-    assert "新建选择器" in item["blocker"] and "SIGSEGV" in item["blocker"]
+    assert item["smoke_status"] == "blocked_light_try_return_leak_sigsegv"
+    assert "T-1274" in item["blocker"] and "SIGSEGV" in item["blocker"]
+    assert "dv_try_pop" in item["blocker"]
+    assert item["t1274_try_level_at_crash"] == 15
+    assert item["t1274_min_repro_rc"] == -11
+    assert "dv_try_pop" in item["t1274_root_cause"]
     assert item["sha256"] in text
     assert str(item["bytes"]) in text

@@ -126,7 +126,7 @@ def test_signoff_does_not_overclaim_release_signing_or_api():
     for token in (
         "blocked", "pending", "未签名", "未公证", "未发布", "不伪造",
         "DEEPSEEK_API_KEY", "HARNESS_API_KEY", "OPENAI_API_KEY",
-        "0 valid identities found", "T-1253", "T-1260", "SIGSEGV",
+        "0 valid identities found", "T-1253", "T-1260", "T-1274", "SIGSEGV",
     ):
         assert token in notes, "发布说明缺少如实状态要素：%s" % token
 
@@ -137,7 +137,7 @@ def test_status_and_checklist_docs_keep_blocked_signoff_truthful():
         "2026-12-24", "blocked", "pending", "built", "未签名", "未公证", "未发布",
         "0 valid identities found", "T-1253", "linux-x64", "windows-x64",
         "darwin-x64", "darwin-arm64", "DEEPSEEK_API_KEY", "HARNESS_API_KEY",
-        "OPENAI_API_KEY", "不提供", "T-1260", "SIGSEGV",
+        "OPENAI_API_KEY", "不提供", "T-1260", "T-1274", "SIGSEGV",
     ):
         assert token in status, "独立 EXE 发布现状缺少要素：%s" % token
 
@@ -146,7 +146,7 @@ def test_status_and_checklist_docs_keep_blocked_signoff_truthful():
         "## 6.", "2026-12-24", "blocked", "pending", "未发布", "未签名", "未公证",
         "Authenticode", "codesign", "notarytool", "stapler", "GPG", "SHA-256",
         "0 valid identities found", "DEEPSEEK_API_KEY", "HARNESS_API_KEY",
-        "OPENAI_API_KEY", "不伪造", "T-1253", "T-1260", "SIGSEGV",
+        "OPENAI_API_KEY", "不伪造", "T-1253", "T-1260", "T-1274", "SIGSEGV",
     ):
         assert token in checklist, "发布检查清单缺少签核要素：%s" % token
 
