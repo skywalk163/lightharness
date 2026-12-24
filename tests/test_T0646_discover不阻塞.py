@@ -46,7 +46,7 @@ def _server_contract(src):
         return False, "缺 discover HTTP 工作线程（同步 HTTP获取 仍在事件循环？）"
     if "异步 段落 发现路由" not in src:
         return False, "缺 discover 异步信封（协程侧轮询）"
-    if "等待 发现路由(服务, 请求)" not in src:
+    if "等待 发现路由(请求)" not in src:
         return False, "discover 路由未走异步信封"
     if "HTTP获取(地址, 10, 头)" not in src:
         return False, "discover 超时预算被改（必须是 10s）"
@@ -67,7 +67,7 @@ def test_静态契约_discover走线程加异步轮询():
 def test_反跑_同步HTTP获取静态契约立红():
     src = _read(WEB_LIGHT)
     # 把异步信封换成同步直调（T-0638 旧写法）→ 静态契约必须立红
-    mutated = src.replace("等待 发现路由(服务, 请求)", "服务.处理发现模型(请求)", 1)
+    mutated = src.replace("等待 发现路由(请求)", "全局服务.处理发现模型(请求)", 1)
     assert mutated != src, "反跑未生效：找不到异步路由调用"
     ok, why = _server_contract(mutated)
     assert not ok, "反跑失败：同步直调下静态契约仍绿（判据假绿）\n" + why

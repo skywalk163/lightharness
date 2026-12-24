@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T-1251 门禁：macOS x64/arm64 原生独立产物构建与验收记录。
+"""T-1253 门禁：macOS x64/arm64 原生独立产物构建与验收记录。
 
 仓库不提交二进制，本门禁不依赖构建机的 /tmp 产物；它校验
 `docs/native_build_macos.md` 中两架构指纹、构建命令、原始冒烟输出、
@@ -100,11 +100,31 @@ def test_macos_doc_records_smoke_outputs_and_known_blockers_honestly():
         "未签名",
         "未公证",
         "未完成项",
+        "T-1253",
+        "获取脚本路径",
+        "errno",
+        "EAGAIN",
+        "HARNESS_WEB_LIFETIME",
+        "全局服务",
+        "值语义",
+        "串行",
+        "创建任务",
+        "HARNESS_WEB_MOCK",
+        "NATIVE-MOCK-OK-1253",
+        "HEALTH_STATUS 200",
+        "STREAM_STATUS 200",
+        "NONSTREAM_STATUS 200",
+        "NATURAL_EXIT True RC 0",
+        "SECRET_LEAK False",
+        "Web 冒烟通过",
+        "passed_web_e2e",
+        "RESULT=PASS",
     ):
         assert token in text, "macOS 验收文档缺少如实记录要素：%s" % token
-    # 失败必须如实写失败：不得伪报 Web 冒烟通过
-    assert "RESULT=PASS" not in text
-    assert "Web 冒烟未通过" in text or "冒烟未通过" in text
+    # T-1253 已修复阻断：必须如实记录通过，同时保留 T-1251 历史失败记录
+    assert "RESULT=PASS" in text
+    assert "Web 冒烟通过" in text
+    assert "Web 冒烟未通过" in text
     assert "待实机" in text or "待 arm64 实机" in text
 
 
@@ -125,6 +145,7 @@ def test_macos_evidence_json_has_real_fingerprints_for_both_arches():
         assert any("libSystem.B.dylib" in lib for lib in item["otool_l"])
         assert item["smoke_status"] in (
             "failed_startup_sigbus",
+            "passed_web_e2e",
             "pending_arm64_hardware",
         )
 
@@ -135,7 +156,7 @@ def test_macos_evidence_json_has_real_fingerprints_for_both_arches():
     assert "x86_64" in x64["file"] and "arm64" not in x64["file"]
     assert "arm64" in arm64["file"] and "x86_64" not in arm64["file"]
     assert x64["sha256"] != arm64["sha256"]
-    assert x64["smoke_status"] == "failed_startup_sigbus"
+    assert x64["smoke_status"] == "passed_web_e2e"
     assert arm64["smoke_status"] == "pending_arm64_hardware"
 
     text = _doc()

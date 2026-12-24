@@ -1,0 +1,92 @@
+# 纯光明实现 —— errno.light：光明内建 errno 模块（原生腿，lightharness 本地覆盖）
+#
+# 与 light 编译器 stdlib/errno.light 同接口，补上 macOS/BSD 的 errno 数值档：
+#   - Windows：poller后端() == "WSAPoll" → Windows 值；
+#   - Linux：/proc/self/exe 或 /proc/version 存在 → Linux 值；
+#   - macOS/FreeBSD：其余 POSIX → BSD/Darwin 值。
+# 背景：原实现只区分 Windows/Linux，macOS 上 errno.EAGAIN 返回 11（Linux），
+# 而 Darwin 的 EAGAIN 是 35，导致 HTTP服务端 的 accept 分支把正常 EAGAIN
+# 当致命错误、处理循环提前退出。Python 腿仍用真 Python errno，本文件不可见。
+
+导出 EAGAIN EWOULDBLOCK EINTR ECONNABORTED EMFILE ENFILE ENOBUFS ENOMEM
+导出 EPIPE ECONNRESET ETIMEDOUT EINPROGRESS EALREADY EADDRINUSE EACCES
+导出 EINVAL ENOTCONN ESHUTDOWN EISCONN
+导出 是视窗 是达尔文或BSD 取错误码
+
+段落 是视窗():
+  设 后端 为 poller后端()
+  如果 后端 等于 "WSAPoll":
+    返回 真
+  结束。
+  返回 假
+
+段落 是达尔文或BSD():
+  如果 是视窗():
+    返回 假
+  如果 文件存在("/proc/self/exe") 或 文件存在("/proc/version"):
+    返回 假
+  返回 真
+
+段落 取错误码(位置值, 窗口值, 达尔文值=空):
+  如果 是视窗():
+    返回 窗口值
+  如果 达尔文值 != 空 且 是达尔文或BSD():
+    返回 达尔文值
+  返回 位置值
+
+段落 EAGAIN():
+  返回 取错误码(11, 10035, 35)
+
+段落 EWOULDBLOCK():
+  返回 取错误码(11, 10035, 35)
+
+段落 EINTR():
+  返回 取错误码(4, 10004, 4)
+
+段落 ECONNABORTED():
+  返回 取错误码(103, 10053, 53)
+
+段落 EMFILE():
+  返回 取错误码(24, 10024, 24)
+
+段落 ENFILE():
+  返回 取错误码(23, 10023, 23)
+
+段落 ENOBUFS():
+  返回 取错误码(105, 10055, 55)
+
+段落 ENOMEM():
+  返回 取错误码(12, 10014, 12)
+
+段落 EPIPE():
+  返回 取错误码(32, 32, 32)
+
+段落 ECONNRESET():
+  返回 取错误码(104, 10054, 54)
+
+段落 ETIMEDOUT():
+  返回 取错误码(110, 10060, 60)
+
+段落 EINPROGRESS():
+  返回 取错误码(115, 10036, 36)
+
+段落 EALREADY():
+  返回 取错误码(114, 10037, 37)
+
+段落 EADDRINUSE():
+  返回 取错误码(98, 10048, 48)
+
+段落 EACCES():
+  返回 取错误码(13, 10013, 13)
+
+段落 EINVAL():
+  返回 取错误码(22, 10022, 22)
+
+段落 ENOTCONN():
+  返回 取错误码(107, 10057, 57)
+
+段落 ESHUTDOWN():
+  返回 取错误码(108, 10058, 58)
+
+段落 EISCONN():
+  返回 取错误码(106, 10056, 56)

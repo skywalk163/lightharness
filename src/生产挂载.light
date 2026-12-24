@@ -47,6 +47,19 @@
 # 与 lightplugin/集成/生产挂载.light 导出签名一致：挂载全部插件(注册表)
 # 返回传入的注册表（真实实现挂载完成后原样返回）。
 段落 挂载全部插件(注册表):
+  设 模式 为 环境变量("HARNESS_PROD_MOUNT", "")
+  设 原生标记 为 环境变量("HARNESS_NATIVE_RUNTIME", "")
+  # 原生独立产物未内置 lightplugin，且原生腿没有动态编译 .light 的能力；
+  # 默认跳过动态插件挂载（不会抛出异常触发 try/jmp_buf 崩溃），
+  # 需要强制旧路径时显式设 HARNESS_PROD_MOUNT=require。
+  如果 模式 == "skip":
+    打印 "生产挂载: 按 HARNESS_PROD_MOUNT=skip 跳过 lightplugin 插件挂载"
+    设 保留表 为 注册表
+    返回 保留表
+  如果 原生标记 == "1" 且 模式 != "require" 且 模式 != "dynamic":
+    打印 "生产挂载: 原生独立产物跳过 lightplugin 动态插件挂载（lightplugin 未内置；可设 HARNESS_PROD_MOUNT=require 强制）"
+    设 保留表 为 注册表
+    返回 保留表
   设 真模块 为 _取真实生产挂载模块()
   返回 真模块.挂载全部插件(注册表)
 
