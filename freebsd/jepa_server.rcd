@@ -1,0 +1,131 @@
+#!/bin/sh
+# jepa_server -- jepa.cpp jepa-server (JEPA image embedding HTTP service)
+# PROVIDE: jepa_server
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+#
+# 0.88 生产参数（jepa.cpp 0.5.0）：
+#   binary : /home/workbuddy/jepa.cpp/build/jepa-server
+#   args   : -m models/gguf/lejepa-vits16-pretrain-in1k-f16.gguf --workers 2 -t 6 --port 8080
+#   cwd    : /home/workbuddy/jepa.cpp
+#   listen : 127.0.0.1:8080（无 TLS/无鉴权/仅回环）
+#
+# 安装：freebsd/安装_jepa_server.sh（root 运行，幂等）
+# 配置写入 /etc/rc.conf.d/jepa_server（也可直接写 /etc/rc.conf）：
+#   jepa_server_enable="YES"
+#   jepa_server_user="workbuddy"
+#   jepa_server_dir="/home/workbuddy/jepa.cpp"
+#   jepa_server_bin="/home/workbuddy/jepa.cpp/build/jepa-server"
+#   jepa_server_port="8080"
+# 可选覆盖：
+#   jepa_server_model / jepa_server_workers / jepa_server_threads /
+#   jepa_server_args / jepa_server_log / jepa_server_health_wait
+#
+# 说明：
+#   * 用 daemon(8) -r 托管：进程崩溃自动拉起；-P 记录 supervisor pid。
+#   * 不给 daemon 传 -u：rc.subr 已按 ${name}_user 做 su -m 降权；pidfile 放在
+#     workbuddy 可写的 jepa_server_dir 下（/var/run 对 workbuddy 只读）。
+#   * jepa_server_chdir + jepa_server_env(HOME=...) 交给 rc.subr 处理，
+#     避免模型相对路径失效、避免以 root 的 HOME 写产物。
+
+. /etc/rc.subr
+
+name="jepa_server"
+rcvar="jepa_server_enable"
+
+load_rc_config $name
+
+: ${jepa_server_enable:="NO"}
+: ${jepa_server_user:="workbuddy"}
+: ${jepa_server_dir:="/home/workbuddy/jepa.cpp"}
+: ${jepa_server_bin:="${jepa_server_dir}/build/jepa-server"}
+: ${jepa_server_port:="8080"}
+: ${jepa_server_model:="models/gguf/lejepa-vits16-pretrain-in1k-f16.gguf"}
+: ${jepa_server_workers:="2"}
+: ${jepa_server_threads:="6"}
+: ${jepa_server_args:="-m ${jepa_server_model} --workers ${jepa_server_workers} -t ${jepa_server_threads} --port ${jepa_server_port}"}
+: ${jepa_server_log:="${jepa_server_dir}/jepa-server.log"}
+: ${jepa_server_health_wait:="60"}
+
+pidfile="${jepa_server_dir}/jepa_server.pid"
+command="/usr/sbin/daemon"
+command_args="-r -P ${pidfile} -o ${jepa_server_log} ${jepa_server_bin} ${jepa_server_args}"
+required_dirs="${jepa_server_dir}"
+required_files="${jepa_server_bin}"
+
+# rc.subr 支持的标准变量：切换工作目录 / 降权用户 / 注入 HOME
+jepa_server_chdir="${jepa_server_dir}"
+jepa_server_home=$(eval echo "~${jepa_server_user}" 2>/dev/null)
+if [ -z "$jepa_server_home" ]; then
+    jepa_server_home="${jepa_server_dir}"
+fi
+: ${jepa_server_env:="HOME=${jepa_server_home}"}
+
+# 探测 /health：HTTP 200 且 JSON 含 "status"（jepa-server 健康体自带 status/model/embed_dim）
+jepa_server_health_probe() {
+    fetch -q -T 3 -o - "http://127.0.0.1:${jepa_server_port}/health" 2>/dev/null | grep -q '"status"'
+}
+
+# 启动后等待 /health 就绪再返回（rc.subr 的 precmd 在拉起进程「之前」执行，
+# 所以「等就绪」必须挂在 start_postcmd；超时只打印并返回非 0 提示，安装脚本会再校验 health）
+jepa_server_wait_ready() {
+    _i=0
+    while [ "$_i" -lt "${jepa_server_health_wait}" ]; do
+        if jepa_server_health_probe; then
+            echo "jepa_server: health OK on 127.0.0.1:${jepa_server_port} (${_i}s)"
+            return 0
+        fi
+        sleep 1
+        _i=$((_i + 1))
+    done
+    echo "jepa_server: health check timed out after ${jepa_server_health_wait}s (see ${jepa_server_log})" >&2
+    return 1
+}
+
+# 启动前轻校验：二进制与目录存在（实际检查由 rc.subr required_* 承担）
+
+# 停止：先停 daemon（发 SIGTERM），等端口释放；兜底清掉残留的 jepa-server 子进程
+jepa_server_stop() {
+    _pid=""
+    if [ -f "$pidfile" ]; then
+        _pid=$(cat "$pidfile" 2>/dev/null)
+    fi
+    if [ -n "$_pid" ]; then
+        kill -TERM "$_pid" 2>/dev/null
+    fi
+    _i=0
+    while [ "$_i" -lt 15 ]; do
+        if ! pgrep -f "[j]epa-server.*--port ${jepa_server_port}" >/dev/null 2>&1 && \
+           ! sockstat -l -p "${jepa_server_port}" 2>/dev/null | grep -q ":${jepa_server_port}"; then
+            break
+        fi
+        sleep 1
+        _i=$((_i + 1))
+    done
+    pkill -f "[j]epa-server.*--port ${jepa_server_port}" 2>/dev/null
+    rm -f "$pidfile"
+    return 0
+}
+
+# 状态：pidfile 存活或进程名匹配 --port 即运行中（兼容 pidfile 过期/旧 nohup 进程）
+jepa_server_status() {
+    if [ -f "$pidfile" ]; then
+        _pid=$(cat "$pidfile" 2>/dev/null)
+        if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+            echo "jepa_server is running as pid ${_pid} (port ${jepa_server_port})"
+            return 0
+        fi
+    fi
+    if pgrep -f "[j]epa-server.*--port ${jepa_server_port}" >/dev/null 2>&1; then
+        echo "jepa_server is RUNNING (port ${jepa_server_port}; pidfile stale/missing)"
+        return 0
+    fi
+    echo "jepa_server is NOT running"
+    return 1
+}
+
+start_postcmd="jepa_server_wait_ready"
+stop_cmd="jepa_server_stop"
+status_cmd="jepa_server_status"
+
+run_rc_command "$1"
