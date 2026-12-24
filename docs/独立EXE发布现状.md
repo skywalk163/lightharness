@@ -1,22 +1,24 @@
 # lightharness 独立 EXE 发布现状
 
-> 更新时间：2026-12-24（T-1260 换机复测更新；T-1252 签核与 2026-12-18/2026-12-16 历史记录保留在下方）。
+> 更新时间：2026-12-24（T-1275 + T-1274/T-1279 修复更新；T-1260 换机复测、T-1252 签核与 2026-12-18/2026-12-16 历史记录保留在下方）。
 > 本文件记录历史实测结论与当前原生编译发布状态；未验证/被阻断项一律如实标注，不伪报已有可用独立 EXE。
 
-## 0. 当前签核状态（2026-12-24，T-1260 复测更新）
+## 0. 当前签核状态（2026-12-24，T-1275 + T-1279/T-1274 修复更新）
 
 四平台原生独立产物均已由各自构建任务真实产出（built），但**发布状态全部仍为 blocked**，
 未签名、未公证、未完成真实 LLM API 验收（pending）；**未发布**。T-1253 已修复 macOS x64
 Web 启动阻断并完成实机 mock 验收；T-1260 换机复测 Windows x64 新产物 Web mock E2E 通过
-（需保留 `OS=Windows_NT`），但 Linux x64 新产物在真实 Linux 内核（Ubuntu 22.04 / Linux 6.6.95）
-与 FreeBSD Linux 兼容层都在写出端口文件后/首批请求后 SIGSEGV RC=-11，Linux Web E2E 仍 blocked；
-T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射 `dv_try_pop` 的 try 栈
-泄漏（最小复现与日志见 `docs/native_build_linux.md` §4.6），需到 light 仓另开任务修复。
+（需保留 `OS=Windows_NT`），T-1275 已修复其 `artifact_dir`/启动延迟/sessions 三项缺陷；
+Linux x64 原 T-1274 定位的 light 编译器 try 栈泄漏（`尝试` 块内 `返回` 不发射 `dv_try_pop`，
+try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL / `setjmp(NULL)` 触发 SIGSEGV RC=-11）
+已由 light 仓 T-1279 修复并合入 light main `ced4c2c42`，T-1274/T-1279 修复后重建产物
+（36296568 B，sha256 `f79dba92...`）Web mock E2E 全链路通过、自然退出 RC=0；发布仍因
+未签名/未公证/真实 LLM API pending 保持 blocked。
 
 | 平台 | 构建 | 签名 / 公证 | 原生冒烟 | 发布状态 | 证据 |
 | --- | --- | --- | --- | --- | --- |
-| `linux-x64` | built（36197832 B） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help`/`--cli version` 通过；Web 端点部分轮次 200 后进程 SIGSEGV RC=-11，Web E2E blocked | blocked | `docs/native_build_linux.md` |
-| `windows-x64` | built（37058560 B，T-1260 新产物） | Authenticode blocked（无证书，未签名） | `--help`/`--cli version` 通过；Web mock E2E 通过（3 轮自然退出 RC=0，需 `OS=Windows_NT`） | blocked | `docs/native_build_windows.md` |
+| `linux-x64` | built（36296568 B，T-1274/T-1279 修复后产物） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help`/`--cli version` 通过；Web mock E2E 通过（`/api/health` 200、webui 首页 200、流式含 `[DONE]`、非流式 200、自然退出 RC=0；sessions 非空） | blocked | `docs/native_build_linux.md` |
+| `windows-x64` | built（37518848 B，T-1275 新产物；T-1260 旧产物 37058560 B） | Authenticode blocked（无证书，未签名） | `--help`/`--cli version` 通过；缺陷 5.2/5.3/5.4 已修复；Web mock E2E 通过（3 轮自然退出 RC=0，`OS=Windows_NT` 保留为环境前提） | blocked | `docs/native_build_windows.md` |
 | `darwin-x64` | built（36021264 B，T-1253 产物） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | `--help`/`--cli version` 通过；Web mock E2E passed_web_e2e | blocked | `docs/native_build_macos.md` |
 | `darwin-arm64` | built（29102486 B） | codesign / notarytool / stapler blocked（0 valid identities，未签名/未公证） | 架构/`otool -L` 已核对；运行验收 pending（待 arm64 实机，不作 T-1260 硬前置） | blocked | `docs/native_build_macos.md` |
 
@@ -24,23 +26,36 @@ T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` �
   `<!-- NATIVE_RELEASE_SIGNOFF_BEGIN -->` 机器可读区块；当前不发布、不提供已签名或未签名的
   正式安装包；
 - T-1260 复测结论（2026-12-24）：
-  - Windows x64：新构建 `lightharness-windows-x64.exe`（37058560 B，sha256 `e5dc9296...`）
+  - Windows x64：T-1260 构建 `lightharness-windows-x64.exe`（37058560 B，sha256 `e5dc9296...`）
     三轮 Web mock E2E 全通（`/api/health`、webui 首页、mock 流式含 `[DONE]`、非流式、
     自然退出 RC=0）；最小环境**必须保留 `OS=Windows_NT`**，否则原生 HTTP 偶发连接重置；
-    已知缺陷 5.2 `artifact_dir` 缺省解析父目录、5.3 `sessions/web_*.jsonl` 0 字节、
-    5.4 启动约 10~11 秒延迟仍登记；
-  - Linux x64：新构建 `lightharness-linux-x64`（36197832 B，sha256 `a50da3fc...`）在真实
-    Linux 内核与 FreeBSD Linux 兼容层均可写出端口文件、部分轮次 HTTP 200，但进程在无请求时
-    写出端口文件后约 0.07 秒也会以 SIGSEGV RC=-11 退出；T-1274 已定位根因为 light 编译器
-    codegen 在 `尝试` 块内 `返回` 时不发射 `dv_try_pop`，全局 try 栈每轮 accept 循环泄漏 1 层
-    （`文件存在` 经 `errno.是达尔文或BSD` 被调用），try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后
-    `setjmp(NULL)` 触发崩溃（原猜测的 `新建选择器()`/`探测就绪()` 只是崩溃点）；根因在
-    light-merge，超出本仓允许路径，需另开 light 仓任务修复，Linux Web E2E 仍 blocked；
+    当时已知缺陷 5.2 `artifact_dir` 缺省解析父目录、5.3 `sessions/web_*.jsonl` 0 字节、
+    5.4 启动约 10~11 秒延迟；
+  - T-1275 修复（2026-12-24）：新构建 `lightharness-windows-x64.exe`
+    （37518848 B，sha256 `55c2a2f0dc45fc3622511b95c15c445d060054898a0b90018bd0a90340d90c27`）
+    已修复 5.2/5.3/5.4：无 `HARNESS_ARTIFACT_DIR`/`OS` 时 `artifact_dir` 等于产物目录、
+    `--cli` 1.19~2.41s 且无 `ps` 噪声、mock 对话后 `sessions/web_*.jsonl` 含 user/assistant 消息，
+    `_index.json` 列出会话且消息数/最后更新正确；`OS=Windows_NT` 仍保留为最小环境前提，
+    实现不再依赖它定位产物目录。另修复原生腿 try 栈泄漏（`尝试:` 块内 `返回` 漏弹
+    `__dv_try_level`，累计 16 层后 setjmp 收到空 jmp_buf 触发 0xC0000005）：
+    `文件系统.文件存在`/`保存索引替换` 在会话读写路径中每次成功都泄漏一层，改为
+    「结果变量 + 块外返回」的 `存储文件存在`/`路径存在` 与成功标志循环。
+    签名/公证与真实 LLM API 验收仍 blocked/pending。
+  - Linux x64：T-1260 构建 `lightharness-linux-x64`（36197832 B，sha256 `a50da3fc...`）在真实
+    Linux 内核（Ubuntu 22.04 / Linux 6.6.95）与 FreeBSD Linux 兼容层均在写出端口文件后/首批请求后
+    SIGSEGV RC=-11；T-1274 已定位根因为 light 编译器 codegen 在 `尝试` 块内 `返回` 时不发射
+    `dv_try_pop`，全局 try 栈每轮 accept 循环泄漏 1 层（`文件存在` 经 `errno.是达尔文或BSD` 被调用），
+    try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后 `setjmp(NULL)` 触发崩溃（原猜测的
+    `新建选择器()`/`探测就绪()` 只是崩溃点）。T-1279 已在 light 仓修复并合入 main `ced4c2c42`；
+    T-1274/T-1279 修复后重建 `lightharness-linux-x64`（36296568 B，sha256
+    `f79dba922d71d811bcc13400c4549c7a6ffc520256e0eac3adfbeefa18de566d`）在 fb98 Linux 兼容层
+    Web mock E2E 通过（`/api/health` 200、webui 首页 200、流式含 `[DONE]`、非流式 200、
+    自然退出 RC=0），sessions 落盘非空（T-1275 同族修复生效）；仍 blocked（未签名/真实 LLM API pending）；
   - macOS x64 依 T-1253 记录通过 Web mock E2E，仍因未签名/未公证不能发布；darwin-arm64 待
     实机，不伪造通过；
-- 阻断原因：Linux 原生 try 栈泄漏崩溃（T-1274 定位，T-1260 登记）、Windows 签名/公证缺证书与
-  `artifact_dir` 等已知缺陷（T-1253 已解除旧的 `当前目录`/`生产挂载`/`_动态加载`/失效 try
-  栈帧阻断）、macOS 签名与公证凭据缺失；
+- 阻断原因：Linux 原生 try 栈泄漏崩溃（T-1274 定位，light T-1279 已修复）已解除；当前阻断为各
+  平台签名/公证缺凭据、真实 LLM API 验收 pending（Windows 允许路径外 stdlib `尝试:` 内 `返回`
+  长驻风险仍登记，Windows 签名/公证缺证书），以及 macOS 签名与公证凭据缺失；
 - 真实 LLM API 验收：**pending**（本次签核环境 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
   `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` 均未设置，无 `.env`）；
 - 签名/公证：**blocked**（本机 `security find-identity -v -p codesigning` 为

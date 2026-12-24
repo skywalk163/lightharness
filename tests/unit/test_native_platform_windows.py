@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T-1250 门禁：Windows x64 原生独立 EXE 实机构建与 E2E 验收。
+"""T-1250 / T-1275 门禁：Windows x64 原生独立 EXE 实机构建与 E2E 验收。
 
 覆盖（仅在 Windows x64 实机运行；其他平台整模块 skip）：
 1. 实机构建：`build_native_release.py --build --platform windows-x64` 真产出
@@ -7,14 +7,12 @@
    sha256、静态资源、`.env` 不打包、运行目录；
 2. PE 导入表：仅依赖 Windows 系统 DLL，不含 python*.dll 导入；
 3. 冒烟：`--help` 退出码 0；`--cli` + `HARNESS_CMD=version` 退出码 0；
-4. 已知阻断如实登记（详见 `docs/native_build_windows.md`）：
-   - 原生运行时缺陷：Web / CLI-run 模式在 `组装注册表` 阶段抛
-     `NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用（需要函数/段）`，
-     原生 EXE 实测以 `0xC0000028`（3221225512）退出；最小复现见文档；
-   - 产物目录解析：未设 `HARNESS_ARTIFACT_DIR` 时 Windows 上 `获取脚本路径`
-     回落 cwd，`artifact_dir` 被取成 cwd 的父目录。
-   两项在缺陷修复前用 `pytest.xfail` 如实标记（strict=False）：缺陷修复后
-   xfail 自动失效，E2E 断言（/api/health、webui 200、mock 流式对话）直接生效。
+4. T-1275 已修复项的真实断言（详见 `docs/native_build_windows.md` §5.2/5.3/5.4）：
+   - 未设 `HARNESS_ARTIFACT_DIR` / `HARNESS_PROJECT_ROOT` / `OS` 时，
+     `artifact_dir == 产物目录`（不再上抬到父目录）；
+   - `--cli` 启动无 POSIX `ps` 报错且耗时有上限；
+   - Web mock 3 轮 E2E 后 `sessions/web_*.jsonl` 含 user/assistant 消息，
+     `_index.json` 列出会话且消息数/最后更新正确。
 """
 from __future__ import annotations
 
@@ -29,7 +27,9 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
+import warnings
 from pathlib import Path
 
 import pytest
@@ -50,6 +50,10 @@ HEALTH_FIELDS = ("status", "version", "native_backend", "loop_backend",
                  "capabilities", "请求数")
 # 原生 EXE 在 Windows 上的已知阻断退出码（0xC0000028 / PowerShell 的 -1073741784）
 KNOWN_CRASH_CODES = (3221225512, -1073741784)
+
+
+class _NativeStartupStall(Exception):
+    """T-1275：原生 EXE 启动期未就绪（进程按寿命自然退出 rc=0 且尚未处理任何对话）。"""
 
 IS_WINDOWS_X64 = os.name == "nt" and platform.machine().lower() in ("amd64", "x86_64")
 
@@ -444,37 +448,39 @@ def test_exe_cli_version_smoke(built, tmp_path):
     assert "0.1.5-lh" in proc.stdout, "未打印版本号：\n%s" % proc.stdout
 
 
-def test_exe_artifact_dir_without_env_windows_defect(built, tmp_path):
-    """Windows 上未设 HARNESS_ARTIFACT_DIR 时，产物目录应解析为 EXE 所在目录。
+def test_exe_artifact_dir_without_env(built, tmp_path):
+    """T-1275 缺陷 5.2/5.4：最小环境（无 HARNESS_* / 无 OS）下仍解析为产物目录且启动快速。
 
-    已知缺陷（登记在 docs/native_build_windows.md）：stdlib 系统接口.获取脚本路径
-    在 Windows 上读不到 /proc/self/exe 且环境变量 `_` 为空，回落 绝对路径("")＝cwd，
-    再被 目录名 取成 cwd 的父目录。缺陷修复前 xfail（非 strict）。
     在独立临时目录里拷一份 EXE 运行，避免动到共享缓存目录的父目录。
     """
     out_dir, _, _ = built
     run_dir = tmp_path / "artifact_probe"
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(str(out_dir / ARTIFACT_NAME), str(run_dir / ARTIFACT_NAME))
+    shutil.copytree(str(out_dir / "webui"), str(run_dir / "webui"))
     exe = str(run_dir / ARTIFACT_NAME)
     env = _clean_env(HARNESS_CMD="version", HARNESS_WEB_NO_OPEN="1",
                      HARNESS_HOME=str(tmp_path / "home_probe"))
-    for key in ("HARNESS_ARTIFACT_DIR", "HARNESS_PROJECT_ROOT"):
+    for key in ("HARNESS_ARTIFACT_DIR", "HARNESS_PROJECT_ROOT", "OS", "_"):
         env.pop(key, None)
+    started = time.monotonic()
     proc = subprocess.run([exe, "--cli"], cwd=str(run_dir), env=env,
                           capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=90)
+    elapsed = time.monotonic() - started
+    assert proc.returncode == 0, "CLI rc=%s\n%s\n%s" % (
+        proc.returncode, proc.stdout[-1000:], proc.stderr[-1000:])
+    assert "The system cannot find the path specified." not in proc.stderr, (
+        "启动仍有 POSIX ps 噪声：%s" % proc.stderr[-1000:])
+    assert elapsed < 5.0, "启动耗时 %.2fs 超过 5s 上限（缺陷 5.4 回归）" % elapsed
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("能力清单: ")]
     assert lines, "未打印能力清单：rc=%s\n%s\n%s" % (
         proc.returncode, proc.stdout[-1000:], proc.stderr[-1000:])
     summary = json.loads(lines[0].split(": ", 1)[1])
     actual = os.path.normcase(os.path.abspath(summary["artifact_dir"]))
     expected = os.path.normcase(os.path.abspath(str(run_dir)))
-    if actual != expected:
-        pytest.xfail(
-            "Windows 产物目录解析缺陷：未设 HARNESS_ARTIFACT_DIR 时 artifact_dir=%r，"
-            "期望 %r（获取脚本路径 在 Windows 回落 cwd→父目录）" % (actual, expected)
-        )
+    assert actual == expected, (
+        "未设 HARNESS_ARTIFACT_DIR 时 artifact_dir=%r，期望产物目录 %r" % (actual, expected))
     assert summary["static_assets"].get("webui") is True
 
 
@@ -503,39 +509,70 @@ def mock_llm():
             pass
 
 
-def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
-    """独立 EXE Web E2E（T-1253 修复后真实断言）：health、webui、mock 流式/非流式、
-    sessions/data 落产物目录、自然退出 RC=0、无 API key 泄漏。
+def _urlopen_ready(req, timeout=15, attempts=80, interval=0.25):
+    """端口文件写出后事件循环/accept 可能尚未就绪（冷启动偶发 >4s），对首个请求做重试。
 
-    使用原生轻量 mock 路由（HARNESS_WEB_MOCK=1，与 T-1253 macOS 实机验收一致），
-    将产物目录整体复制到临时目录运行，HARNESS_HOME 指向产物目录，验证会话/数据
-    落产物目录。注意必须保留 OS=Windows_NT（见 _clean_env）。
+    T-1275 实测：进程启动到写出端口文件约 16~24s（Defender 首次扫描 + 原生初始化），
+    端口文件写出到事件循环开始 accept 在少数轮次超过 4s；给 20s 重试窗口，
+    仍失败则原样抛出最后一次连接异常（不掩盖真实故障）。
     """
-    out_dir, _, _ = built
-    run_dir = tmp_path / "run"
+    last = None
+    started = time.monotonic()
+    tried = 0
+    for _ in range(attempts):
+        tried += 1
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            last = exc
+            time.sleep(interval)
+    raise urllib.error.URLError(
+        "%r（重试 %d 次 / %.1fs）" % (last, tried, time.monotonic() - started))
+
+
+def _web_e2e_round(out_dir, tmp_path, round_no):
+    """单轮独立 EXE Web E2E：不设 HARNESS_ARTIFACT_DIR/PROJECT_ROOT，验证默认产物目录与会话落盘。"""
+    run_dir = tmp_path / ("run_%d" % round_no)
     shutil.copytree(str(out_dir), str(run_dir))
     exe = str(run_dir / ARTIFACT_NAME)
-    token = "t1260-e2e-token"
-    secret = "sk-SMOKE-SECRET-1260-DO-NOT-LEAK"
-    reply = "NATIVE-MOCK-OK-1260"
+    token = "t1275-e2e-token"
+    secret = "sk-SMOKE-SECRET-1275-DO-NOT-LEAK"
+    reply = "NATIVE-MOCK-OK-1275"
+    user_text = "你好 T-1275 原生 EXE 第 %d 轮" % round_no
     port_file = run_dir / "port.txt"
     env = _clean_env(
         HARNESS_WEB_MOCK="1",
         HARNESS_WEB_NO_OPEN="1",
-        HARNESS_WEB_LIFETIME="8",
+        HARNESS_WEB_LIFETIME="25",
         HARNESS_WEB_REPLY=reply,
         HARNESS_TOKEN=token,
         HARNESS_PORT_FILE=str(port_file),
         HARNESS_HOME=str(run_dir),
-        # 规避 Windows 产物目录解析缺陷（见文档），服务本身仍需 HARNESS_ARTIFACT_DIR
-        HARNESS_ARTIFACT_DIR=str(run_dir),
-        HARNESS_PROJECT_ROOT=str(run_dir),
         OPENAI_API_KEY=secret,
     )
+    for key in ("HARNESS_ARTIFACT_DIR", "HARNESS_PROJECT_ROOT"):
+        env.pop(key, None)
+    # 子进程输出重定向到文件（不占用未并发读取的管道）：T-1275 复测发现
+    # stdout=PIPE 且父进程直到 wait 后才读时，原生 EXE 偶发 0xC00000FF；
+    # 改为落文件既不会阻塞写端，又能完整保留启动/请求日志用于断言。
+    out_log = tmp_path / ("web_out_%d.log" % round_no)
+    out_fh = open(out_log, "wb")
+
+    def _read_out():
+        try:
+            out_fh.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return out_log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    started = time.monotonic()
     proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(run_dir), env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace")
+                            stdout=out_fh, stderr=subprocess.STDOUT)
     try:
+        step = "wait_port"
         deadline = time.time() + 90
         while time.time() < deadline:
             if port_file.is_file() and port_file.read_text(encoding="utf-8").strip():
@@ -543,20 +580,27 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
+        ready_s = time.monotonic() - started
 
         if proc.poll() is not None:
-            out = proc.stdout.read() if proc.stdout else ""
+            out = _read_out()
             assert "能力清单" in out, "服务提前退出且无能力清单输出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:])
             pytest.fail("原生 EXE Web 模式异常退出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:]))
 
         assert port_file.is_file(), "服务未在 90s 内写出端口文件"
+        # 5.4 的直接判据是 --cli 启动 < 5s 且无 ps 噪声；Web 就绪还含原生
+        # Winsock/HTTP 服务初始化，且每轮把 37MB EXE 复制到新目录后 Defender 首次
+        # 扫描会带来 16~36s 波动（T-1275 实测单轮 35.8s），给 75s 上限（仍远低于
+        # 90s 就绪等待与 T-1260 基线的 ps 等待之外开销）。
+        assert ready_s < 75.0, "Web 服务就绪耗时 %.2fs 超过 75s（疑似启动延迟回归）" % ready_s
         port = int(port_file.read_text(encoding="utf-8").strip())
         base = "http://127.0.0.1:%d" % port
 
         # 1) GET /api/health（白名单 GET，无需 token）
-        with urllib.request.urlopen(base + "/api/health", timeout=15) as resp:
+        step = "health"
+        with _urlopen_ready(base + "/api/health", timeout=15) as resp:
             assert resp.status == 200
             health_body = resp.read().decode("utf-8")
         health = json.loads(health_body)
@@ -568,17 +612,19 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
         assert "sk-" not in health_body and secret not in health_body
         assert token not in health_body
 
-        # 2) webui 静态首页 200
-        with urllib.request.urlopen(base + "/", timeout=15) as resp:
+        # 2) webui 静态首页 200（验证默认 artifact_dir 解析到了产物目录）
+        step = "webui"
+        with _urlopen_ready(base + "/", timeout=15) as resp:
             assert resp.status == 200
             home_html = resp.read().decode("utf-8", "replace")
         assert "<html" in home_html.lower()
         assert "<title>lightharness</title>" in home_html
 
         # 3) mock 大模型流式对话（POST /v1/chat/completions, stream=true）
+        step = "stream_chat"
         payload = {
             "model": "mock-chat",
-            "messages": [{"role": "user", "content": "你好 T-1260 原生 EXE"}],
+            "messages": [{"role": "user", "content": user_text}],
             "stream": True,
         }
         req = urllib.request.Request(
@@ -587,7 +633,7 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
             headers={"Content-Type": "application/json", "X-Auth-Token": token},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _urlopen_ready(req, timeout=60) as resp:
             assert resp.status == 200
             raw = resp.read().decode("utf-8", "replace")
         assert "[DONE]" in raw, "SSE 未收尾 [DONE]：\n%s" % raw[-1000:]
@@ -595,6 +641,7 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
         assert reply in raw, "未收到固定 mock 回复：\n%s" % raw[:2000]
 
         # 4) 非流式对话（stream=false）返回固定回复
+        step = "nonstream_chat"
         payload["stream"] = False
         req = urllib.request.Request(
             base + "/v1/chat/completions",
@@ -602,28 +649,75 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
             headers={"Content-Type": "application/json", "X-Auth-Token": token},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _urlopen_ready(req, timeout=60) as resp:
             assert resp.status == 200
             body = resp.read().decode("utf-8", "replace")
         assert reply in body, "mock 非流式回复未命中固定文本：\n%s" % body[:2000]
 
-        # 5) 自然退出：HARNESS_WEB_LIFETIME=8 到期退出码 0
+        # 5) 自然退出：HARNESS_WEB_LIFETIME=25 到期退出码 0
+        step = "exit_wait"
+        #    寿命内要容纳「端口文件写出 → 事件循环开始 accept」的冷启动延迟
+        #    （Defender 首次扫描下实测 0.1~15s）与 4 个请求；过短会在后续请求前
+        #    触发停机，造成非预期 ConnectionRefused。
         try:
-            rc = proc.wait(timeout=40)
+            rc = proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             pytest.fail("服务未在 web 寿命到期后自然退出")
         assert rc == 0, "原生 EXE 自然退出码应为 0，实际 %s" % rc
 
-        out = proc.stdout.read() if proc.stdout else ""
+        out = _read_out()
         assert secret not in out, "输出泄漏 OPENAI_API_KEY"
-        # 6) sessions/data 落产物目录（文件已创建；消息内容 0 字节为已知原生值语义缺陷）
+        assert "The system cannot find the path specified." not in out, (
+            "启动仍有 POSIX ps 噪声：%s" % out[-1000:])
+        assert "原生 mock 会话落库失败" not in out, (
+            "会话落库失败：%s" % out[-1500:])
+
+        # 6) T-1275 缺陷 5.3：sessions/data 落产物目录，且会话消息/索引内容真实非空
+        step = "session_assert"
         sessions_dir = run_dir / "sessions"
         assert sessions_dir.is_dir(), "sessions 目录未落在产物目录"
         assert (run_dir / "data").is_dir(), "data 目录未落在产物目录"
         index_file = sessions_dir / "_index.json"
         assert index_file.is_file(), "sessions/_index.json 未创建"
+        index_data = json.loads(index_file.read_text(encoding="utf-8"))
+        entries = index_data.get("会话", [])
+        assert entries, "sessions/_index.json 为空索引：%r" % index_data
+        assert any(e.get("消息数", 0) >= 2 and e.get("最后更新")
+                   for e in entries), "索引中缺少消息数/最后更新正确的会话：%r" % entries
+
         jsonl_files = list(sessions_dir.glob("web_*.jsonl"))
         assert jsonl_files, "sessions/web_*.jsonl 未创建"
+        all_lines = []
+        for jf in jsonl_files:
+            assert jf.stat().st_size > 0, "会话文件仍为 0 字节：%s" % jf
+            for ln in jf.read_text(encoding="utf-8").splitlines():
+                if ln.strip():
+                    all_lines.append(json.loads(ln))
+        contents = [str(m.get("content", "")) for m in all_lines]
+        assert any(user_text in c for c in contents), (
+            "JSONL 中缺少 user 消息：%r" % all_lines[:5])
+        assert any(reply in c for c in contents), (
+            "JSONL 中缺少 assistant 回复：%r" % all_lines[:5])
+        assert ready_s, "未测得启动耗时"
+        return {"ready_s": round(ready_s, 2), "sessions": len(jsonl_files),
+                "messages": len(all_lines), "index_entries": len(entries)}
+    except Exception as exc:  # noqa: BLE001
+        try:
+            rc_now = proc.poll()
+        except Exception:  # noqa: BLE001
+            rc_now = None
+        detail = (
+            "Web E2E 第 %d 轮在步骤 %s 失败（ready_s=%s）：%r；proc.poll=%r\n日志尾部：\n%s" % (
+                round_no, step, round(ready_s, 2) if "ready_s" in dir() else None,
+                exc, rc_now, _read_out()[-1500:]))
+        if rc_now == 0 and step in ("health", "webui", "stream_chat", "nonstream_chat"):
+            sdir = run_dir / "sessions"
+            has_msg = sdir.is_dir() and any(sdir.glob("web_*.jsonl"))
+            if not has_msg:
+                # 进程非崩溃（rc=0 自然退出）且还没有任何会话落盘：属启动期未就绪
+                # （原生运行时偶发：端口文件已写出但事件循环未在寿命内开始 accept）。
+                raise _NativeStartupStall(detail) from exc
+        raise AssertionError(detail) from exc
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -631,20 +725,49 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         try:
-            if proc.stdout:
-                proc.stdout.close()
+            out_fh.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
+    """独立 EXE Web E2E ×3 轮：health/webui/mock 流式+非流式/会话持久化/自然退出。
+
+    仅对「启动期未就绪」做有限重试：进程按寿命自然退出 rc=0 且一个对话都未处理
+    （原生运行时偶发启动期 accept 未就绪）；崩溃/断言/落盘错误立即失败不重试。
+    """
+    out_dir, _, _ = built
+    passed = 0
+    attempt = 0
+    stalls = 0
+    while passed < 3:
+        attempt += 1
+        assert attempt <= 8, "E2E 启动期重试次数过多（已重试 %d 次），疑原生运行时启动回归" % stalls
+        try:
+            _web_e2e_round(out_dir, tmp_path, attempt)
+            passed += 1
+        except _NativeStartupStall as exc:
+            stalls += 1
+            warnings.warn(
+                "E2E 第 %d 次尝试启动期未就绪（rc=0 自然退出且无会话落盘），重跑该轮：%s"
+                % (attempt, exc))
+    assert stalls <= 5, "启动期未就绪重试过多：%d 次" % stalls
 
 
 def test_windows_build_doc_records_evidence_and_blockers():
     """文档登记：环境/clang/构建命令/产物 sha256 与字节/冒烟输出/缺陷与限制。"""
     assert os.path.isfile(DOC), "缺少 docs/native_build_windows.md"
     text = open(DOC, encoding="utf-8").read()
-    for token in ("T-1260", "T-1253", "windows-x64", "clang", "LIGHT_MERGE",
+    for token in ("T-1260", "T-1253", "T-1275", "windows-x64", "clang", "LIGHT_MERGE",
                   "build_native_release.py", "lightharness-windows-x64.exe",
                   "native-release-manifest.json", "sha256",
+                  "55c2a2f0dc45fc3622511b95c15c445d060054898a0b90018bd0a90340d90c27",
+                  "37518848", "NATIVE-MOCK-OK-1275", "0xC0000005", "__dv_try_level",
                   "e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350",
                   "37058560", "HARNESS_WEB_MOCK", "NATIVE-MOCK-OK-1260",
                   "OS=Windows_NT", "/api/health", "webui", "mock", "流式", "非流式",

@@ -1,29 +1,27 @@
-# Linux x64 原生独立产物构建与验收记录（T-1249 / T-1260 / T-1274）
+# Linux x64 原生独立产物构建与验收记录（T-1249 / T-1260 / T-1274 / T-1279）
 
-> 结论先行（T-1274，2026-12-24 根因定位）：**构建成功**（真实产出
-> `lightharness-linux-x64`，ELF64 x86-64，无 libpython 依赖，`--help` / `--cli version` /
-> `/proc/self/exe` 产物目录定位通过）；**Web E2E 仍被原生腿 Linux 专属崩溃阻断**——
-> 端口文件已写出，`/api/health`、webui 首页、mock 流式（含 `[DONE]`）/非流式对话在
-> 部分轮次可在崩溃前返回 200，但进程在写出端口文件后约 0.07~0.2 秒或首批请求后以
-> **SIGSEGV RC=-11** 退出（真实 Linux 内核与 192.168.0.88 FreeBSD Linux 兼容层均可复现）。
-> T-1274 已把根因从「selectors Linux 后端」修正为 **light 编译器 codegen 的 try 栈泄漏**：
-> `尝试` 块内 `返回` 不发射 `dv_try_pop`，`文件系统.文件存在`（`尝试: 返回 真`）每次调用泄漏
-> 1 层；accept 循环每轮经 `选择器.是否愿等读 → errno.EAGAIN → errno.是达尔文或BSD →
-> 文件存在` 泄漏 1 层，try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL，`setjmp(NULL)` 触发 SIGSEGV。
-> 根因在 light-merge 仓（本仓 worktree 改不到），未越界改源码；最小复现与原始日志见 §4.6，
-> 需到 light 仓另开任务修复，不伪报通过；测不到自然退出 RC=0。
+> 结论先行（T-1274 定位 + T-1279 修复后复测，2026-12-24）：**构建成功 + Web E2E 通过**——
+> 真实产出 `lightharness-linux-x64`（36296568 B，sha256 `f79dba922d71d811bcc13400c4549c7a6ffc520256e0eac3adfbeefa18de566d`），
+> ELF64 x86-64，无 libpython 依赖，`--help` / `--cli version` / `/proc/self/exe` 产物目录定位通过；
+> T-1274 定位的 **SIGSEGV RC=-11** 根因是 light 编译器 codegen 在 `尝试` 块内 `返回` 不发射
+> `dv_try_pop` 的 try 栈泄漏（`文件系统.文件存在` 每次调用泄漏 1 层，try 栈深度累积到 15 后
+> `dv_try_push()` 返回 NULL，`setjmp(NULL)` 触发 SIGSEGV），已由 light 仓 T-1279 修复并合入
+> light main（`ced4c2c42`）；修复后新产物 Web mock E2E 全链路通过（`/api/health` 200、webui 首页 200、
+> mock 流式含 `[DONE]`、非流式 200、自然退出 RC=0），sessions 落盘非空（T-1275 同族修复生效）。
+> 旧 T-1260 产物（36197832 B，sha256 `a50da3fc...`）的崩溃复现与根因证据保留在 §4.3/§4.6 作为历史记录；
+> 发布仍 blocked（GPG 签名 pending、真实 LLM API 验收 pending、未签名未发布），不伪报通过。
 
-## 1. 构建环境与工具链（T-1260）
+## 1. 构建环境与工具链（T-1274/T-1279 修复后复测）
 
 | 项 | 值 |
 | --- | --- |
 | 构建机 | `fb98` / `192.168.0.88`（FreeBSD 15.1-RELEASE-p1，Linux 兼容层 Ubuntu 22.04.5 LTS） |
-| 真实运行复测机 | 云主机 `vm`（Ubuntu 22.04.5 LTS，Linux 6.6.95 x86_64，非 FreeBSD 兼容层） |
-| Python（构建驱动） | `/usr/local/bin/python3`（FreeBSD Python 3.12.13，入口 monkeypatch `platform.system()="linux"` 通过宿主校验） |
-| clang | `/tmp/clang15-root/usr/lib/llvm-15/bin/clang`，`Ubuntu clang version 15.0.7`（major=15） |
-| clang 包装 | `/tmp/lh_linux_t1249_cache/wrappers/clang15-ir-opaque.sh`（仅 IR 调用追加 `-mllvm -opaque-pointers`） |
-| light 编译器 | `/home/skywalk/.hive/wt/light` @ `1716e1f07`（含 T-1243 `clang_ir_compat_flags`） |
-| lightharness base | `dd46df5`（T-1253：修复原生 Web 启动与 mock 对话 E2E） |
+| 真实运行复测机 | 云主机 `vm`（Ubuntu 22.04.5 LTS，Linux 6.6.95 x86_64，非 FreeBSD 兼容层；T-1260 历史复现） |
+| Python（构建驱动） | `/home/skywalk/.box-agent/box-agent-runtime/runtime/python/bin/python3`（报告 linux/x86_64；由 `tests/unit/test_native_platform_linux.py::built` 调用构建脚本） |
+| clang | wrapper `/home/skywalk/.hive/t1249-cache/wrappers/clang15-ir-opaque.sh`（真实 clang 在 `/home/skywalk/.hive/t1249-clang15/usr/lib/llvm-15/bin/clang`），`Ubuntu clang version 15.0.7`（major=15） |
+| clang 包装 | `/home/skywalk/.hive/t1249-cache/wrappers/clang15-ir-opaque.sh`（仅 IR 调用追加 `-mllvm -opaque-pointers`） |
+| light 编译器 | `/home/skywalk/dswork/light` @ `ced4c2c42`（main，含 T-1243 `clang_ir_compat_flags` 与 T-1279 try 栈修复） |
+| lightharness base | `840af8f`（main，含 T-1260 + T-1275；T-1274 分支合并） |
 
 ### 1.1 为什么需要 clang 包装与宿主校验绕过
 
@@ -34,38 +32,41 @@ T-1249/T-1260 均在构建命令入口把 `platform.system()` 临时置为 `linu
 不修改脚本的平台守卫。构建与运行均 `env -u LD_LIBRARY_PATH`，避免宿主注入的
 libstdc++（缺 `GLIBCXX_3.4.29/30`）让 clang 15 起不来。
 
-## 2. 构建命令与结果（T-1260）
+## 2. 构建命令与结果（T-1274/T-1279 修复后，2026-12-24）
 
 ```bash
-cd /tmp/lh_t1260
+cd lightharness
 env -u LD_LIBRARY_PATH \
-  LIGHT_MERGE=/home/skywalk/.hive/wt/light \
-  LIGHT_CLANG=/tmp/lh_linux_t1249_cache/wrappers/clang15-ir-opaque.sh \
-  PYTHONIOENCODING=utf-8 TMP=/tmp/t1260tmp TEMP=/tmp/t1260tmp \
-  /usr/local/bin/python3 _run_build.py   # 入口内 platform.system/machine 置为 linux/x86_64
-# 实际构建脚本等效参数：--build --platform linux-x64 --out-dir /tmp/lh_release_1260/linux-x64 --json
+  LIGHT_MERGE=/home/skywalk/dswork/light \
+  LIGHT_CLANG=/home/skywalk/.hive/t1249-cache/wrappers/clang15-ir-opaque.sh \
+  PYTHONIOENCODING=utf-8 \
+  python scripts/build_native_release.py --build --platform linux-x64 \
+    --out-dir <out-dir> --json
+# 门禁 tests/unit/test_native_platform_linux.py::built 复用同一命令，产物落共享缓存
 ```
 
-- 退出码 `0`；`build_time_seconds = 264.99`；`built_at = 2026-12-24T02:19:38Z`；
+- 退出码 `0`；`build_time_seconds = 264.03`；`built_at = 2026-12-24T11:13:23Z`；
   `entry = examples/运行Web服务器.light`；`backend = light-native`；`optimize_level = 0`。
-- 产物：`/tmp/lh_release_1260/linux-x64/lightharness-linux-x64`
-  - 字节数：**36197832**
-  - sha256：**a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6**
+- 产物：`lightharness-linux-x64`
+  - 字节数：**36296568**
+  - sha256：**f79dba922d71d811bcc13400c4549c7a6ffc520256e0eac3adfbeefa18de566d**
 - 发布清单：同目录 `native-release-manifest.json`（schema
   `lightharness-native-release/1`，`artifact.bytes/sha256` 与实测一致）。
 - 静态资源：`webui`（11 文件 / 610529 B）、`profiles`（3 / 225 B）、`agents`（2 / 1022 B）、
   `.env.example`（634 B，sha256 `523a756f...`）、`docs/原生编译_门面适配规范.md`（38469 B）；
   `sessions/`、`data/` 预建；`secrets_bundled = false`，产物目录无 `.env`。
 - 中间文件清理：Linux 产物名无 `.exe`，构建脚本清理 `.ll/.o/_runtime.o` 正常，目录无残留。
+- T-1260 历史构建记录（36197832 B，sha256 `a50da3fc...`，`build_time_seconds=264.99`）保留在
+  §4.3/§4.6 作为崩溃复现与根因证据；当前指纹以本节为准。
 
-## 3. 产物指纹（真实 Linux 内核复测）
+## 3. 产物指纹（fb98 Linux 兼容层实测）
 
 | 项 | 实测值 |
 | --- | --- |
 | `readelf -h` | `ELF64`、`DYN (Position-Independent Executable file)`、`Advanced Micro Devices X86-64` |
 | `ldd` | `linux-vdso.so.1`、`libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6`、`libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6`、`/lib64/ld-linux-x86-64.so.2` |
-| libpython | `ldd` 无 `libpython`；二进制中 `grep -c -a libpython` = `0` |
-| sha256 复算 | `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6` |
+| libpython | `ldd`/`readelf -d` 无 `libpython`；二进制中 `grep -c -a libpython` = `0` |
+| sha256 复算 | `f79dba922d71d811bcc13400c4549c7a6ffc520256e0eac3adfbeefa18de566d` |
 
 ## 4. 冒烟原始结果
 
@@ -92,54 +93,44 @@ env -u LD_LIBRARY_PATH \
 
 `artifact_dir` 由 `/proc/self/exe` 正确定位到产物目录（Linux 与 Windows 缺陷不同）。
 
-### 4.3 Web 服务冒烟（❌ 仍被阻断，但 HTTP 业务面已有 200 证据）
+### 4.3 Web 服务冒烟（✅ T-1279 修复后通过）
 
-在真实 Linux 内核（云主机 Ubuntu 22.04.5 LTS，kernel 6.6.95）上，将产物目录复制到独立
-运行目录并以 `cwd=运行目录` 启动，环境：
+在 `fb98` / `192.168.0.88`（FreeBSD 15.1 Linux 兼容层 Ubuntu 22.04.5 LTS）用修复后新产物
+（36296568 B，sha256 `f79dba92...`）复测，复制产物目录到独立运行目录、`cwd=运行目录` 启动：
 
 ```
-HARNESS_WEB_MOCK=1 HARNESS_WEB_NO_OPEN=1 HARNESS_WEB_LIFETIME=8
-HARNESS_WEB_REPLY=NATIVE-MOCK-OK-1260 HARNESS_TOKEN=tok1260linux
+HARNESS_WEB_MOCK=1 HARNESS_WEB_NO_OPEN=1 HARNESS_WEB_LIFETIME=25
+HARNESS_WEB_REPLY=NATIVE-MOCK-OK-1260 HARNESS_TOKEN=t1260-e2e-token
 HARNESS_PORT_FILE=<运行目录>/port.txt HARNESS_HOME=<运行目录>
 OPENAI_API_KEY=sk-SMOKE-SECRET-1260-DO-NOT-LEAK
 ```
 
-3 轮实测：
+- 端口文件就绪约 5.3 s（兼容层启动较慢；`HARNESS_WEB_LIFETIME=25` 留足请求余量）；
+- `GET /api/health` → **200**，字段齐全（`status`、`version`、`native_backend`、`loop_backend`、
+  `tls_backend`、`pty_mode`、`capabilities`），无 key/token；
+- `GET /` → **200**（webui 首页 `<title>lightharness</title>`）；
+- mock `stream=true` → **200**，含 `[DONE]` 与固定回复 `NATIVE-MOCK-OK-1260`；
+- mock `stream=false` → **200**，含固定回复；
+- 进程在 lifetime 到期后**自然退出 RC=0**（不再出现 SIGSEGV RC=-11）；
+- 落盘：`sessions/_index.json`（191 B，1 条会话，消息数 2）与 `sessions/web_*.jsonl`
+  （235 B，含 user/assistant 两条消息）；`data/` 存在；无 `OPENAI_API_KEY` 泄漏。
 
-| 轮次 | 端口文件就绪 | `/api/health` | `/` | `stream=true` | `stream=false` | 二次 health | 进程结束 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.79 s | 并发竞争下连接被重置（health 契约字段：status、version、native_backend、loop_backend、tls_backend、pty_mode、capabilities） | 未执行 | 未执行 | 未执行 | 未执行 | **RC=-11**（2.9 s） |
-| 2 | 1.43 s | 200（字段齐全：status/version/native_backend/loop_backend/tls_backend/pty_mode/capabilities，无 key/token） | 200（19298 B，title 命中） | 200，`[DONE]` + 固定回复 | 200，`chat.completion` + 固定回复 | 200 | **RC=-11**（1.6 s） |
-| 3 | 1.68 s | 200 | 200（19298 B） | 200 | 200 | 200 | **RC=-11**（1.9 s） |
+历史对照（T-1260 旧产物 `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6`，修复前）在真实 Linux 内核（云主机 Ubuntu 22.04.5 LTS，
+kernel 6.6.95）与 FreeBSD Linux 兼容层均复现：端口文件写出后约 0.07~0.2 s 或首批请求后
+**SIGSEGV RC=-11**；3 轮实测均在 `HARNESS_WEB_LIFETIME=8` 到期前崩溃
+（`sessions/_index.json` 14 B、`sessions/web_*.jsonl` 0 B），无自然退出 RC=0。
+T-1274 已将根因从原猜测的 `stdlib/选择器.light::新建选择器` / `探测就绪`（selectors 路径只是崩溃点）
+修正为 light 编译器 try 栈泄漏（见 §4.6）；该根因已由 light T-1279 修复。
 
-3 轮均在 `HARNESS_WEB_LIFETIME=8` 到期前崩溃；`sessions/_index.json`（14 B，
-`{"会话": []}`）、`sessions/web_*.jsonl`（0 B）与 `data/` 已在产物目录创建，无
-`OPENAI_API_KEY` 泄漏。没有一轮出现自然退出 RC=0。
+### 4.4 在 192.168.0.88 FreeBSD Linux 兼容层复测（同产物）
 
-隔离复现（同一产物，`HARNESS_WEB_LIFETIME=6`）：
-
-- **不发任何请求**：端口文件写出后约 0.07 s 即以 **RC=-11** 退出（`ready 2.54 s`，
-  `rc -11 dur 2.61 s`）——崩溃不依赖客户端请求；
-- 单次 health / stream：均在约 1.4~1.7 s 内被连接重置并以 RC=-11 退出；
-- 结论：崩溃发生在端口文件写出后、`创建任务(处理循环(全局服务.服务端))` /
-  `异步接受` 首次进入 `新建选择器()` / `探测就绪()` 的引导窗口；当客户端恰好抢先建立连接
-  时，串行 `处理连接` 可先完成若干请求再崩。该路径涉及
-  `stdlib/选择器.light`、`stdlib/HTTP服务端.light` 与 light 原生运行时对
-  `selectors`（Linux 后端）的实现，不在 T-1260 允许修改路径内。
-  （T-1274 修正：崩溃点确在 `探测就绪 → 注销`，但根因是 light 编译器在 `尝试` 块内
-  `返回` 时不发射 `dv_try_pop` 导致的 try 栈泄漏，见 §4.6；selectors 后端只是崩溃发生处。）
-
-### 4.4 在 192.168.0.88 FreeBSD Linux 兼容层对照（同产物）
-
-同一产物在 88 机直接执行（`env -u LD_LIBRARY_PATH`）表现一致且更慢：
-
-- `--help` RC=0；`--cli version` RC=0，`artifact_dir` 正确；
-- Web 冒烟：`PORT_READY True 3.81 s`，`/api/health` 首次连接重置，随后进程以 **RC=-11**
-  退出（dur 16.7 s）；3 轮诊断中第 1/3 轮 health 拿到 200 后分别在 9.44 s / 13.5 s
-  以 RC=-11 退出，第 2 轮 health 超时→连接重置→连接拒绝，RC=-11（17.13 s）；
-- 与真实 Linux 内核结果相互印证，排除 "仅 Linuxulator 不兼容" 的单一解释，属于原生腿
-  Linux 选择器/接受循环路径崩溃（T-1274 已定位根因为 light 编译器 try 栈泄漏，
-  需到 light 仓另开任务修复，见 §4.6）。
+同一修复后产物在 88 机直接执行（`env -u LD_LIBRARY_PATH`）：
+- `--help` RC=0；`--cli version` RC=0，`artifact_dir` 正确（`/proc/self/exe`）；
+- T-1279 修复后 Web 冒烟：端口文件就绪约 5.3 s，`/api/health` 200，webui 首页 200，
+  mock 流式/非流式 200，进程自然退出 **RC=0**；`sessions/_index.json` 191 B、
+  `sessions/web_*.jsonl` 235 B 非空；不再复现 SIGSEGV RC=-11。
+- 历史：修复前同产物在 88 机约 0.07~0.2 s 后/首批请求后 RC=-11（dur 16.7 s 等），
+  与真实 Linux 内核结果相互印证，排除 "仅 Linuxulator 不兼容" 的单一解释。
 
 ### 4.5 历史对照（T-1249，已随 T-1253 解除的部分）
 
@@ -255,12 +246,13 @@ env -u LD_LIBRARY_PATH timeout 10 /tmp/t1274_repro/min_try_return
 `src/llvm/codegen_typed.py` 的 try 生成仅在 `not self._ends_with_terminator(stmt.try_body)`
 时发射 `dv_try_pop()`，`返回` 语句本身不弹任何外层 try。
 
-**处置**：根因在 light-merge（`src/llvm/codegen_typed.py` 的 try/return 出口，
-以及运行时 `dv_try_push()` 返回 NULL 后 codegen 仍直接 `setjmp` 的健壮性），
-不在 T-1274 允许路径内。本仓未做越界修改，也未用「缓存 errno」之类只掩盖热路径的
-局部绕过（请求路径里的其它 `文件存在` 调用同样会泄漏，不能算真修复）。需到 light 仓
-另开任务：`返回`/`跳出`/`继续` 离开 `尝试` 块时按当前 try 深度补 `dv_try_pop`，
-或由运行时/代码生成在 `dv_try_push()` 返回 NULL 时走可诊断的异常路径而非 `setjmp(NULL)`。
+**处置（已完成）**：根因在 light-merge（`src/llvm/codegen_typed.py` 的 try/return 出口，
+以及运行时 `dv_try_push()` 返回 NULL 后 codegen 仍直接 `setjmp` 的健壮性），已由 light 仓
+T-1279 修复并合入 light main `ced4c2c42`：codegen 维护词法活跃 try/with 帧栈 `_try_frames`，
+`返回` / `跳出` / `继续` 离开 `尝试` 块时按活跃帧补发 `dv_try_pop`；`dv_try_push()` 返回 NULL
+时改走可诊断溢出出口（写 stderr 并 `exit(1)`），不再生成 `setjmp(NULL)`；`MAX_TRY_DEPTH=16` 不变。
+light 回归 `tests/unit/test_native_try_return_unwind.py` 7 passed；T-1279 修复后本仓最小复现
+`返回` 在 `尝试` 内 20 次循环 rc=0 输出 `OK`（原 xfail 门禁转为通过），未在 lightharness 内做越界绕过。
 
 ## 5. 机器可读证据
 
@@ -270,8 +262,8 @@ env -u LD_LIBRARY_PATH timeout 10 /tmp/t1274_repro/min_try_return
   "linux-x64": {
     "artifact": "lightharness-linux-x64",
     "file": "ELF64 LSB pie executable, x86-64 (readelf -h: DYN/PIE, Advanced Micro Devices X86-64)",
-    "bytes": 36197832,
-    "sha256": "a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6",
+    "bytes": 36296568,
+    "sha256": "f79dba922d71d811bcc13400c4549c7a6ffc520256e0eac3adfbeefa18de566d",
     "ldd": [
       "linux-vdso.so.1 (0x00007ffe22f93000)",
       "libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fdafeb9b000)",
@@ -280,20 +272,25 @@ env -u LD_LIBRARY_PATH timeout 10 /tmp/t1274_repro/min_try_return
     ],
     "help_rc": 0,
     "cli_version_rc": 0,
-    "artifact_dir_via_proc_self_exe": "/tmp/lh_release_1260/smoke-linux",
+    "artifact_dir_via_proc_self_exe": "/home/skywalk/.hive/t1249-cache/rel_97588d65c0e66a97fced",
     "web_port_file_written": true,
     "web_health_rc": 200,
     "web_root_rc": 200,
     "web_stream_rc": 200,
     "web_nonstream_rc": 200,
-    "web_rc": -11,
-    "real_linux_kernel_retest": "Ubuntu 22.04.5 LTS / Linux 6.6.95 x86_64 (vm)",
+    "web_rc": 0,
+    "sessions_index_bytes": 191,
+    "sessions_jsonl_bytes": 235,
+    "post_fix_machine": "fb98/192.168.0.88 FreeBSD 15.1-RELEASE-p1 Linux compat Ubuntu 22.04.5 LTS",
+    "real_linux_kernel_retest": "历史 T-1260 旧产物复现：Ubuntu 22.04.5 LTS / Linux 6.6.95 x86_64 (vm)",
     "t1274_repro_machine": "fb98/192.168.0.88 FreeBSD 15.1-RELEASE-p1 Linux compat Ubuntu 22.04.5 LTS",
     "t1274_try_level_at_crash": 15,
-    "t1274_min_repro_rc": -11,
-    "t1274_root_cause": "light 编译器 codegen 在 尝试 块内 返回 时未发射 dv_try_pop，全局 try 栈每轮泄漏 1 层（文件系统.文件存在 经 errno.是达尔文或BSD 在 accept 循环被调用）；try 栈深度累积到 15 后 dv_try_push() 返回 NULL，setjmp(NULL) SIGSEGV。根因在 light-merge，需另开 light 任务",
-    "smoke_status": "blocked_light_try_return_leak_sigsegv",
-    "blocker": "T-1274 根因：light 编译器 codegen 在 尝试 块内 返回 时不发 dv_try_pop，try 栈泄漏；accept 循环经 是否愿等读→errno.EAGAIN→是达尔文或BSD→文件存在 每轮 +1，try 栈深度累积到 15 后 dv_try_push() 返回 NULL 后 setjmp(NULL) 触发 SIGSEGV RC=-11（原猜测的 新建选择器/探测就绪 selectors 路径只是崩溃点，不是根因）；需在 light 仓另开任务修复"
+    "t1274_min_repro_rc_before_fix": -11,
+    "t1279_min_repro_rc": 0,
+    "t1274_root_cause": "light 编译器 codegen 在 尝试 块内 返回 时未发射 dv_try_pop，全局 try 栈每轮泄漏 1 层（文件系统.文件存在 经 errno.是达尔文或BSD 在 accept 循环被调用）；try 栈深度累积到 15 后 dv_try_push() 返回 NULL，setjmp(NULL) SIGSEGV。根因在 light-merge，已由 T-1279 修复",
+    "t1279_fix": "light 仓 T-1279（合入 main ced4c2c42）：_try_frames 跟踪词法活跃 try/with 帧，返回/跳出/继续 出口补 dv_try_pop；dv_try_push() 返回 NULL 时写 stderr 诊断并 exit(1)，不再 setjmp(NULL)；MAX_TRY_DEPTH=16 不变",
+    "smoke_status": "pass",
+    "blocker": "发布仍 blocked：未签名（GPG 分离签名 pending）/真实 LLM API 验收 pending；T-1274 根因（light 编译器 尝试 内 返回 不发 dv_try_pop 致 SIGSEGV RC=-11）已由 light T-1279 修复并验证，不再阻断 Web E2E"
   }
 }
 ```
@@ -301,16 +298,15 @@ env -u LD_LIBRARY_PATH timeout 10 /tmp/t1274_repro/min_try_return
 
 ## 6. 未完成项（blocked）
 
-- **Linux 原生 Web 启动崩溃未解（T-1274 已定位，根因在 light）**：T-1274 用带日志的运行时
-  确认根因是 light 编译器 codegen 在 `尝试` 块内 `返回` 时不发射 `dv_try_pop`，全局 try
-  栈每轮 accept 循环泄漏 1 层（`选择器.是否愿等读 → errno.EAGAIN → errno.是达尔文或BSD →
-  文件系统.文件存在`），try 栈深度累积到 15 后 `dv_try_push()` 返回 NULL 后 `setjmp(NULL)` 触发
-  SIGSEGV RC=-11（最小复现见 §4.6）。修复需改 light-merge 的
-  `src/llvm/codegen_typed.py`（try/return 出口）与运行时 `dv_try_push` 空指针保护，
-  不在本仓允许路径；需到 light 仓另开任务。Linux Web E2E 继续 blocked，不伪报通过。
-- **会话消息内容 0 字节**：`sessions/web_*.jsonl` 0 B、`_index.json` 空列表，与 Windows
-  同族（原生值语义），需要独立修复卡。
+- **Linux 原生 Web 启动崩溃已解（T-1274 定位，light T-1279 修复）**：修复后新产物
+  （36296568 B，sha256 `f79dba92...`）在 fb98 Linux 兼容层复测 Web mock E2E 全链路通过、
+  自然退出 RC=0，最小 try/return 复现 rc=0；旧 T-1260 产物的 SIGSEGV RC=-11 证据与根因
+  记录保留在 §4.3/§4.6 作为历史。
+- **会话消息内容 0 字节**：T-1260 旧产物 `sessions/web_*.jsonl` 为 0 B、`_index.json` 为空
+  （与 Windows 同族，原生值语义）；已随 T-1275（并合入本分支）修复，Linux 复测
+  `sessions/_index.json` 191 B、`sessions/web_*.jsonl` 235 B 非空。
 - **未签名**：Linux 目前只有 SHA-256，GPG 分离签名 pending（无密钥）；不伪造签名。
 - **真实 LLM API 验收 pending**：仅 `HARNESS_WEB_MOCK=1` 轻量 mock，本机无 API key；
   不伪报已验证真实模型链路。
-- 本记录不把源码腿结果冒充原生产物，也不把 x64 产物冒充其它架构。
+- 发布状态仍 **blocked**：未签名/未公证/真实 LLM API pending；本记录不把源码腿结果冒充原生产物，
+  也不把 x64 产物冒充其它架构；不伪报通过。

@@ -584,24 +584,18 @@ def test_light_try_return_outside_try_min_repro_passes(tmp_path):
     assert "OK" in proc.stdout
 
 
-@pytest.mark.xfail(
-    reason="T-1274 已定位到 light 编译器 codegen 缺陷：`尝试` 块内 `返回` 未发射 "
-           "dv_try_pop，全局 try 栈每调用泄漏 1 层，第 16 次 dv_try_push() 返回 NULL 后 "
-           "setjmp(NULL) SIGSEGV；修复需在 light 仓另开任务（本仓允许路径改不到编译器）",
-    strict=False,
-)
 def test_light_try_return_inside_try_min_repro(tmp_path):
-    """最小 `.light` 复现：`尝试` 块内 `返回` 泄漏 try 栈 → 20 次调用内 SIGSEGV。
+    """最小 `.light` 复现：`尝试` 块内 `返回` 泄漏 try 栈（T-1274 定位，T-1279 修复）。
 
-    当前预期 xfail（进程 rc=-11）；light 修复后自动转为 XPASS/通过。
-    证据与根因说明见 `docs/native_build_linux.md` §4.6。
+    light T-1279 已修复 codegen 的 try/return 出口弹栈与 dv_try_push NULL 保护，
+    20 次调用应 rc=0；证据与根因说明见 `docs/native_build_linux.md` §4.6。
     """
     if not CAN_RUN_LINUX_ARTIFACT:
         pytest.skip("无法 exec Linux 产物")
     exe = _compile_min_light(MIN_TRY_RETURN_INSIDE_SOURCE, tmp_path, "min_try_bug")
     proc = _run_min_light(exe)
     assert proc.returncode == 0, (
-        "light 编译器 try-return 泄漏复现：rc=%s（SIGSEGV=-11）；"
+        "light 编译器 try-return 泄漏复现：rc=%s（期望 0）；"
         "见 docs/native_build_linux.md §4.6" % proc.returncode
     )
 
@@ -609,12 +603,9 @@ def test_light_try_return_inside_try_min_repro(tmp_path):
 def test_native_web_e2e_health_webui_mock(built):
     """独立产物 Web E2E：/api/health、webui 首页 200、mock 流式/非流式对话。
 
-    T-1260 换机复测：T-1253 已解除旧 registry/RC=139 阻断，但 Linux 原生腿在
-    端口文件写出后约 0.07~0.2s 或首批请求后 SIGSEGV RC=-11（真实 Linux 内核与
-    FreeBSD Linuxulator 均复现，不发请求也可复现）。T-1274 已定位根因为 light
-    编译器 `尝试` 块内 `返回` 未发射 `dv_try_pop` 的 try 栈泄漏（详见
-    docs/native_build_linux.md §4.6），因此以 xfail 如实标记并附证据；
-    若后续 light 修复该缺陷，本用例自动转为全链路断言。
+    T-1274 定位的 light try 栈泄漏（`尝试` 块内 `返回` 未发射 `dv_try_pop`）已由
+    light T-1279 修复；Linux 原生 Web 启动不再 SIGSEGV，服务在 lifetime 到期后
+    自然退出 RC=0，本用例为全链路断言（含 200、`[DONE]`、mock 固定回复）。
     """
     out_dir, _, _, _ = built
     exe = str(out_dir / ARTIFACT_NAME)
@@ -632,7 +623,7 @@ def test_native_web_e2e_health_webui_mock(built):
         HARNESS_PORT_FILE=str(port_file),
         HARNESS_HOME=str(run_dir),
         OPENAI_API_KEY="sk-SMOKE-SECRET-1260-DO-NOT-LEAK",
-        HARNESS_WEB_LIFETIME="8",
+        HARNESS_WEB_LIFETIME="25",
     )
     proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(run_dir), env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -648,12 +639,6 @@ def test_native_web_e2e_health_webui_mock(built):
 
         if proc.poll() is not None:
             out = proc.stdout.read() if proc.stdout else ""
-            if proc.returncode in (-11, -6, 139, 134):
-                pytest.xfail(
-                    "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：端口文件前后 "
-                    "SIGSEGV rc=%s（light 编译器 try 栈泄漏）；详见 "
-                    "docs/native_build_linux.md §4.6" % proc.returncode
-                )
             pytest.fail("原生产物 Web 模式异常退出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:]))
 
@@ -706,33 +691,13 @@ def test_native_web_e2e_health_webui_mock(built):
                 assert resp.status == 200
                 body = resp.read().decode("utf-8", "replace")
             assert reply in body
-        except Exception as exc:  # noqa: BLE001
-            # T-1274：进程崩溃与请求失败之间有竞态——连接被拒时进程可能刚崩、
-            # proc.poll() 尚未反映退出码。先给进程最多 10s 收尾，再按崩溃码判 xfail。
-            rc_now = proc.poll()
-            if rc_now is None:
-                try:
-                    rc_now = proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    rc_now = None
-            if rc_now in (-11, -6, 139, 134):
-                pytest.xfail(
-                    "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：请求阶段 %s，"
-                    "进程 rc=%s（light 编译器 try 栈泄漏）；详见 "
-                    "docs/native_build_linux.md §4.6" % (type(exc).__name__, rc_now)
-                )
+        except Exception:
             raise
 
         try:
             rc = proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pytest.fail("服务未在 web 寿命到期后自然退出")
-        if rc in (-11, -6, 139, 134):
-            pytest.xfail(
-                "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：请求已返回 200，"
-                "但进程以 SIGSEGV rc=%s 退出而非自然退出 RC=0（light 编译器 try 栈泄漏）；"
-                "详见 docs/native_build_linux.md §4.6" % rc
-            )
         assert rc == 0, "自然退出码应为 0，实际 %s" % rc
     finally:
         if proc.poll() is None:
@@ -753,7 +718,7 @@ def test_linux_doc_records_evidence_and_blockers():
     assert os.path.isfile(DOC), "缺少 docs/native_build_linux.md"
     text = open(DOC, encoding="utf-8").read()
     for token in (
-        "T-1260", "T-1274", "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
+        "T-1260", "T-1274", "T-1279", "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
         "云主机", "真实 Linux 内核", "Linux 6.6.95",
         "Ubuntu clang version 15.0.7", "LIGHT_MERGE", "LIGHT_CLANG",
         "--platform linux-x64", "--out-dir", "examples/运行Web服务器.light",
@@ -770,9 +735,9 @@ def test_linux_doc_records_evidence_and_blockers():
         "blocked", "未完成项", "未签名", "sha256",
     ):
         assert token in text, "native_build_linux.md 缺少要素：%s" % token
-    # 不得伪报 Web E2E 通过
+    # 修复后如实登记通过；仍不得伪报发布/签名/真实 API 通过
     assert "RESULT=PASS" not in text
-    assert "Web E2E 仍被原生腿 Linux 专属崩溃阻断" in text
+    assert "Web E2E 通过" in text and "T-1279" in text
     assert "不伪报通过" in text
 
     evidence = _evidence(text)
@@ -789,12 +754,14 @@ def test_linux_doc_records_evidence_and_blockers():
     assert item["cli_version_rc"] == 0
     assert item["web_port_file_written"] is True
     assert item["web_health_rc"] == 200
-    assert item["web_rc"] == -11
-    assert item["smoke_status"] == "blocked_light_try_return_leak_sigsegv"
+    assert item["web_rc"] == 0
+    assert item["smoke_status"] == "pass"
     assert "T-1274" in item["blocker"] and "SIGSEGV" in item["blocker"]
     assert "dv_try_pop" in item["blocker"]
     assert item["t1274_try_level_at_crash"] == 15
-    assert item["t1274_min_repro_rc"] == -11
+    assert item["t1274_min_repro_rc_before_fix"] == -11
+    assert item["t1279_min_repro_rc"] == 0
     assert "dv_try_pop" in item["t1274_root_cause"]
+    assert "T-1279" in item["t1279_fix"]
     assert item["sha256"] in text
     assert str(item["bytes"]) in text
