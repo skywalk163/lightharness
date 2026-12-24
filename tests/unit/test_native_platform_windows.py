@@ -254,8 +254,11 @@ def _tree_digest(*roots):
 def _clean_env(**extra):
     """最小环境：避免宿主 shell 的 HARNESS_* / PYTHON* 污染原生 EXE 行为。"""
     env = {}
+    # 必须保留 OS=Windows_NT：原生腿的 是否Windows() 依赖该变量；缺失时
+    # 原生 Web 服务在部分启动批次中 accept 循环不工作（T-1260 实测 5/7 失败），
+    # 保留后连续多轮稳定通过。真实 Windows 环境默认自带该变量。
     for key in ("SystemRoot", "SystemDrive", "USERPROFILE", "TEMP", "TMP", "PATH",
-                "PATHEXT", "COMSPEC", "WINDIR"):
+                "PATHEXT", "COMSPEC", "WINDIR", "OS"):
         if os.environ.get(key):
             env[key] = os.environ[key]
     env.update(extra)
@@ -320,7 +323,13 @@ def built(tmp_path_factory):
                     shutil.rmtree(build_dir, ignore_errors=True)
                     yield out_dir, None, proc
                     return
-                # 清掉编译中间件（.ll/.o），缓存只保留分发产物
+                # T-1260 修复：Windows 上的 .ll/.o 按去 .exe 的主名生成，构建脚本
+                # 应自行清理干净；清理前断言，防止回归。
+                leftovers = [n for n in os.listdir(str(build_dir))
+                             if n.endswith((".ll", ".o"))]
+                assert not leftovers, (
+                    "构建脚本未清理 Windows 中间文件：%s" % leftovers)
+                # 兜底清掉编译中间件（.ll/.o），缓存只保留分发产物
                 for name in os.listdir(str(build_dir)):
                     if name.endswith((".ll", ".o")):
                         try:
@@ -494,34 +503,36 @@ def mock_llm():
             pass
 
 
-def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
-    """独立 EXE Web E2E：/api/health、webui 首页 200、mock 大模型流式对话。
+def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path):
+    """独立 EXE Web E2E（T-1253 修复后真实断言）：health、webui、mock 流式/非流式、
+    sessions/data 落产物目录、自然退出 RC=0、无 API key 泄漏。
 
-    当前被已知原生运行时缺陷阻断（组装注册表 抛 NotImplementedError → EXE 以
-    0xC0000028 退出）；此处如实 xfail 并附证据。缺陷修复后本用例自动转为全链路断言。
+    使用原生轻量 mock 路由（HARNESS_WEB_MOCK=1，与 T-1253 macOS 实机验收一致），
+    将产物目录整体复制到临时目录运行，HARNESS_HOME 指向产物目录，验证会话/数据
+    落产物目录。注意必须保留 OS=Windows_NT（见 _clean_env）。
     """
     out_dir, _, _ = built
-    exe = str(out_dir / ARTIFACT_NAME)
-    mock_port, mock_line = mock_llm
-    assert "MOCK_LLM_LISTENING" in mock_line
-
-    token = "t1250-e2e-token"
-    port_file = tmp_path / "port.txt"
-    home = tmp_path / "home"
+    run_dir = tmp_path / "run"
+    shutil.copytree(str(out_dir), str(run_dir))
+    exe = str(run_dir / ARTIFACT_NAME)
+    token = "t1260-e2e-token"
+    secret = "sk-SMOKE-SECRET-1260-DO-NOT-LEAK"
+    reply = "NATIVE-MOCK-OK-1260"
+    port_file = run_dir / "port.txt"
     env = _clean_env(
+        HARNESS_WEB_MOCK="1",
         HARNESS_WEB_NO_OPEN="1",
+        HARNESS_WEB_LIFETIME="8",
+        HARNESS_WEB_REPLY=reply,
         HARNESS_TOKEN=token,
         HARNESS_PORT_FILE=str(port_file),
-        HARNESS_ENDPOINT="http://127.0.0.1:%d/v1/chat/completions" % mock_port,
-        HARNESS_MODEL="mock-chat",
-        HARNESS_API_KEY="sk-test-only-t1250",
-        HARNESS_HOME=str(home),
-        HARNESS_WEB_LIFETIME="120",
-        # 规避 Windows 产物目录解析缺陷（见文档），让服务本身跑起来做 E2E
-        HARNESS_ARTIFACT_DIR=str(out_dir),
-        HARNESS_PROJECT_ROOT=str(out_dir),
+        HARNESS_HOME=str(run_dir),
+        # 规避 Windows 产物目录解析缺陷（见文档），服务本身仍需 HARNESS_ARTIFACT_DIR
+        HARNESS_ARTIFACT_DIR=str(run_dir),
+        HARNESS_PROJECT_ROOT=str(run_dir),
+        OPENAI_API_KEY=secret,
     )
-    proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(out_dir), env=env,
+    proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(run_dir), env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace")
     try:
@@ -537,14 +548,8 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
             out = proc.stdout.read() if proc.stdout else ""
             assert "能力清单" in out, "服务提前退出且无能力清单输出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:])
-            if proc.returncode in KNOWN_CRASH_CODES:
-                pytest.xfail(
-                    "已知原生运行时缺陷（T-1250 登记）：组装注册表 → 注册全部核心工具 → "
-                    "注册收口工具 抛 NotImplementedError「变量持有 dict 类型的值，不能作为函数调用」；"
-                    "原生 EXE 以 0x%08X 退出（能力清单后 ~2-3s）。详见 docs/native_build_windows.md"
-                    % (proc.returncode & 0xFFFFFFFF)
-                )
-            pytest.fail("原生 EXE Web 模式异常退出：rc=%s\n%s" % (proc.returncode, out[-2000:]))
+            pytest.fail("原生 EXE Web 模式异常退出：rc=%s\n%s" % (
+                proc.returncode, out[-2000:]))
 
         assert port_file.is_file(), "服务未在 90s 内写出端口文件"
         port = int(port_file.read_text(encoding="utf-8").strip())
@@ -560,7 +565,7 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
             assert field in health, "/api/health 缺少字段：%s" % field
         assert health["version"]
         assert isinstance(health["capabilities"], list) and health["capabilities"]
-        assert "sk-" not in health_body and "sk-test-only-t1250" not in health_body
+        assert "sk-" not in health_body and secret not in health_body
         assert token not in health_body
 
         # 2) webui 静态首页 200
@@ -573,7 +578,7 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
         # 3) mock 大模型流式对话（POST /v1/chat/completions, stream=true）
         payload = {
             "model": "mock-chat",
-            "messages": [{"role": "user", "content": "你好 T-1250 原生 EXE"}],
+            "messages": [{"role": "user", "content": "你好 T-1260 原生 EXE"}],
             "stream": True,
         }
         req = urllib.request.Request(
@@ -582,13 +587,43 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
             headers={"Content-Type": "application/json", "X-Auth-Token": token},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             assert resp.status == 200
             raw = resp.read().decode("utf-8", "replace")
         assert "[DONE]" in raw, "SSE 未收尾 [DONE]：\n%s" % raw[-1000:]
         assert "data:" in raw, "未收到 SSE data 帧：\n%s" % raw[:500]
-        assert ("mock-chat" in raw) or ("本地模拟模型" in raw), (
-            "未收到 mock 模型回复内容：\n%s" % raw[:2000])
+        assert reply in raw, "未收到固定 mock 回复：\n%s" % raw[:2000]
+
+        # 4) 非流式对话（stream=false）返回固定回复
+        payload["stream"] = False
+        req = urllib.request.Request(
+            base + "/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Auth-Token": token},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            assert resp.status == 200
+            body = resp.read().decode("utf-8", "replace")
+        assert reply in body, "mock 非流式回复未命中固定文本：\n%s" % body[:2000]
+
+        # 5) 自然退出：HARNESS_WEB_LIFETIME=8 到期退出码 0
+        try:
+            rc = proc.wait(timeout=40)
+        except subprocess.TimeoutExpired:
+            pytest.fail("服务未在 web 寿命到期后自然退出")
+        assert rc == 0, "原生 EXE 自然退出码应为 0，实际 %s" % rc
+
+        out = proc.stdout.read() if proc.stdout else ""
+        assert secret not in out, "输出泄漏 OPENAI_API_KEY"
+        # 6) sessions/data 落产物目录（文件已创建；消息内容 0 字节为已知原生值语义缺陷）
+        sessions_dir = run_dir / "sessions"
+        assert sessions_dir.is_dir(), "sessions 目录未落在产物目录"
+        assert (run_dir / "data").is_dir(), "data 目录未落在产物目录"
+        index_file = sessions_dir / "_index.json"
+        assert index_file.is_file(), "sessions/_index.json 未创建"
+        jsonl_files = list(sessions_dir.glob("web_*.jsonl"))
+        assert jsonl_files, "sessions/web_*.jsonl 未创建"
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -604,12 +639,18 @@ def test_exe_web_e2e_health_webui_mock_chat(built, tmp_path, mock_llm):
 
 
 def test_windows_build_doc_records_evidence_and_blockers():
-    """文档登记：环境/clang/构建命令/产物 sha256 与字节/冒烟输出/最小复现。"""
+    """文档登记：环境/clang/构建命令/产物 sha256 与字节/冒烟输出/缺陷与限制。"""
     assert os.path.isfile(DOC), "缺少 docs/native_build_windows.md"
     text = open(DOC, encoding="utf-8").read()
-    for token in ("windows-x64", "clang", "LIGHT_MERGE", "build_native_release.py",
-                  "lightharness-windows-x64.exe", "native-release-manifest.json",
-                  "sha256", "e3a3f3a17c6a3f126d69bf3e98a2c369bed945156437bd49da0bd1c6ec963d8a",
-                  "/api/health", "webui", "mock-chat", "NotImplementedError",
-                  "0xC0000028", "HARNESS_ARTIFACT_DIR", "获取脚本路径", "最小复现"):
+    for token in ("T-1260", "T-1253", "windows-x64", "clang", "LIGHT_MERGE",
+                  "build_native_release.py", "lightharness-windows-x64.exe",
+                  "native-release-manifest.json", "sha256",
+                  "e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350",
+                  "37058560", "HARNESS_WEB_MOCK", "NATIVE-MOCK-OK-1260",
+                  "OS=Windows_NT", "/api/health", "webui", "mock", "流式", "非流式",
+                  "RC=0", "sessions", "0 字节", "HARNESS_ARTIFACT_DIR", "获取脚本路径",
+                  "未签名", "0xC0000028", "NotImplementedError", "最小复现"):
         assert token in text, "native_build_windows.md 缺少要素：%s" % token
+    # 不得伪报已签名 / 真实 LLM 验收通过
+    assert "发布状态仍 blocked" in text or "未签名" in text
+    assert "真实 LLM API 验收仍 pending" in text

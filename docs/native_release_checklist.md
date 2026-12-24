@@ -59,3 +59,27 @@
   `python scripts/ci/check_log_redaction.py --self-test` 输出 `OK`；
 - 阻断：四平台原生 Web E2E 仍被运行时缺陷阻断（T-1253 跟踪），修复并补齐签名/公证与真实
   API 验收后重新签核；在此之前状态保持 `blocked`，不得对外称已发布。
+## 7. T-1260 换机复测与签核记录（2026-12-24）
+
+- 复测范围：在 Windows 10 x64 实机重新构建 `lightharness-windows-x64.exe`
+  （37058560 B，sha256 `e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350`），
+  并完成三轮 `HARNESS_WEB_MOCK=1` 原生 Web E2E（`/api/health` 200、webui 首页 200、
+  mock 流式含 `[DONE]`、非流式 200、自然退出 RC=0）；最小环境须保留 `OS=Windows_NT`；
+- Linux x64 新产物（36197832 B，sha256 `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6`）
+  在 192.168.0.88 构建，并在真实 Linux 内核（云主机 Ubuntu 22.04 / Linux 6.6.95）与
+  FreeBSD Linux 兼容层复跑：`--help` / `--cli version` 通过，Web 端点部分轮次 200，但进程
+  在写出端口文件后约 0.07 秒（无请求）或首批请求后 **SIGSEGV RC=-11** 退出，未出现自然退出
+  RC=0；根因在 `新建选择器()/探测就绪()` 的原生 selectors Linux 路径，超出本卡允许路径，
+  Linux Web E2E 继续 blocked；
+- macOS x64 依 T-1253 记录（36021264 B，sha256
+  `85f71438bd7ecfeb7acf9a1e892e185a5d84cd65ba981c72773dfa4279ff276f`）已通过 Web mock E2E；
+  darwin-arm64（29102486 B）仍待 arm64 实机，**不把 arm64 实机作为 T-1260 硬前置**；
+- 签名/公证：Windows Authenticode **blocked**（无证书，未签名）；macOS codesign +
+  notarytool + stapler **blocked**（`0 valid identities found`，未签名/未公证）；Linux
+  SHA-256 已记录、GPG 分离签名 pending（未提供）；
+- 真实 LLM API 验收：**pending**（无 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
+  `OPENAI_API_KEY` 等 key，无 `.env`），不伪造；mock E2E 不等同真实 API 验收；
+- 发布前门禁：`python -m pytest -q tests/unit/test_native_release_signoff.py` 与
+  `python scripts/build_native_release.py --check --json`（`ok=true`）执行通过；
+- 结论：**未发布**。四平台 `release=blocked` 保持；待 Linux 原生选择器崩溃修复、各平台
+  签名/公证和真实 LLM API 验收后重新签核，不伪造已签名、已公证、已发布状态。

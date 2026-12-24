@@ -468,13 +468,19 @@ def build_release(root: str, out_dir: str, platform_id: str | None = None) -> di
         if wrapper_dir:
             shutil.rmtree(wrapper_dir, ignore_errors=True)
 
-    # 清理编译器遗留的中间 IR（不把 .ll 留在发布目录）。
-    for leftover in (artifact_path + ".ll", artifact_path + "_runtime.o", artifact_path + ".o"):
-        try:
-            if os.path.isfile(leftover):
-                os.remove(leftover)
-        except OSError:
-            pass
+    # 清理编译器遗留的中间 IR（不把 .ll/.o 留在发布目录）。
+    # Windows 上编译器按不带 .exe 的主名写 IR/目标文件（如 foo.ll / foo.o），
+    # 只清理 artifact_path + ".ll" 会漏掉它们，因此同时清理去扩展名的主名。
+    leftover_bases = {artifact_path}
+    if artifact_path.lower().endswith(".exe"):
+        leftover_bases.add(artifact_path[:-4])
+    for leftover_base in leftover_bases:
+        for suffix in (".ll", "_runtime.o", ".o"):
+            try:
+                if os.path.isfile(leftover_base + suffix):
+                    os.remove(leftover_base + suffix)
+            except OSError:
+                pass
 
     artifact_abs = os.path.abspath(artifact_path)
     artifact_bytes = os.path.getsize(artifact_abs)

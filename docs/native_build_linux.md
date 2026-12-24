@@ -1,222 +1,146 @@
-# Linux x64 原生独立产物构建与验收记录（T-1249）
+# Linux x64 原生独立产物构建与验收记录（T-1249 / T-1260）
 
-> 结论先行：**构建成功**（真实产出 `lightharness-linux-x64`，ELF64 x86-64，无 libpython
-> 依赖，`--help` / `--cli version` 冒烟通过）；**Web E2E 未通过**，被原生腿缺陷阻断，
-> 不伪报。`/api/health`、webui 首页 200、mock 流式对话三项未能在原生产物上完成验收，
-> 阻断定位与最小探针见 §4.3；门禁 `tests/unit/test_native_platform_linux.py` 对阻断项
-> 以 `pytest.xfail` 如实标记，缺陷修复后自动转为全链路断言。
+> 结论先行（T-1260，2026-12-24 换机复测）：**构建成功**（真实产出
+> `lightharness-linux-x64`，ELF64 x86-64，无 libpython 依赖，`--help` / `--cli version` /
+> `/proc/self/exe` 产物目录定位通过）；**Web E2E 仍被原生腿 Linux 专属崩溃阻断**——
+> 端口文件已写出，`/api/health`、webui 首页、mock 流式（含 `[DONE]`）/非流式对话在
+> 部分轮次可在崩溃前返回 200，但进程在写出端口文件后约 0.07~0.2 秒或首批请求后以
+> **SIGSEGV RC=-11** 退出（真实 Linux 内核与 192.168.0.88 FreeBSD Linux 兼容层均可复现），
+> 不伪报通过；测不到自然退出 RC=0。
 
-> 环境边界（如实登记）：本轮构建/运行发生在 `192.168.0.88`（`fb98`）的
-> **FreeBSD 15.1 Linux 兼容层**（linuxulator + Ubuntu 22.04 用户态）。`uname -a` 显示
-> `Linux fb98 7.0.11 FreeBSD 15.1-RELEASE-p1 ... x86_64 GNU/Linux`，产物是真实的
-> Linux x86-64 ELF，`ldd` 只链 libc/libm/loader；但**未在独立 Linux 内核上实机复跑**，
-> 该缺口保留在 §6。
-
-## 1. 构建环境与工具链
+## 1. 构建环境与工具链（T-1260）
 
 | 项 | 值 |
 | --- | --- |
-| 构建机 | `fb98` / `192.168.0.88`（12 核 x86_64） |
-| 内核 | `FreeBSD 15.1-RELEASE-p1`（`Linux fb98 7.0.11 FreeBSD 15.1-RELEASE-p1 releng/15.1-n283582-0f691888dc56 GENERIC x86_64 GNU/Linux`） |
-| 用户态 | Ubuntu 22.04.5 LTS（Jammy，Linux 兼容层） |
-| Python（仅构建驱动） | box-agent 托管 Python 3.12.6 |
-| clang | `/tmp/clang15-root/usr/lib/llvm-15/bin/clang`（同一份 clang 15.0.7 也复制到共享路径 `/home/skywalk/.hive/t1249-clang15/usr/lib/llvm-15/bin/clang`，供 FreeBSD 侧 verify 调用）；`Ubuntu clang version 15.0.7`（major=15） |
-| clang 包装 | `/tmp/lh_release_1249/clang15-opaque.sh`（仅对 IR 调用追加 `-mllvm -opaque-pointers`，C 前端不加） |
-| light 编译器 | `/home/skywalk/dswork/light` @ `1716e1f07`（含 T-1243 `clang_ir_compat_flags`） |
-| lightharness base | `cffa34a`（含 T-1247/T-1248/T-1250/T-1251） |
+| 构建机 | `fb98` / `192.168.0.88`（FreeBSD 15.1-RELEASE-p1，Linux 兼容层 Ubuntu 22.04.5 LTS） |
+| 真实运行复测机 | 云主机 `vm`（Ubuntu 22.04.5 LTS，Linux 6.6.95 x86_64，非 FreeBSD 兼容层） |
+| Python（构建驱动） | `/usr/local/bin/python3`（FreeBSD Python 3.12.13，入口 monkeypatch `platform.system()="linux"` 通过宿主校验） |
+| clang | `/tmp/clang15-root/usr/lib/llvm-15/bin/clang`，`Ubuntu clang version 15.0.7`（major=15） |
+| clang 包装 | `/tmp/lh_linux_t1249_cache/wrappers/clang15-ir-opaque.sh`（仅 IR 调用追加 `-mllvm -opaque-pointers`） |
+| light 编译器 | `/home/skywalk/.hive/wt/light` @ `1716e1f07`（含 T-1243 `clang_ir_compat_flags`） |
+| lightharness base | `dd46df5`（T-1253：修复原生 Web 启动与 mock 对话 E2E） |
 
-### 1.1 为什么需要 clang 包装
+### 1.1 为什么需要 clang 包装与宿主校验绕过
 
-第一次按默认 `LIGHT_CLANG` 直接构建时，IR 验证阶段失败（退出码 2）：
+clang 15.0.7 仍不默认 opaque pointer，IR 验证阶段若不追加 `-mllvm -opaque-pointers` 会报
+`ptr type is only supported in -opaque-pointers mode` / `expected type`；
+`build_native_release.py` 的宿主平台校验在 FreeBSD 上会拒绝 `--platform linux-x64`，
+T-1249/T-1260 均在构建命令入口把 `platform.system()` 临时置为 `linux` 后调用同一脚本，
+不修改脚本的平台守卫。构建与运行均 `env -u LD_LIBRARY_PATH`，避免宿主注入的
+libstdc++（缺 `GLIBCXX_3.4.29/30`）让 clang 15 起不来。
 
-```text
-错误: 原生编译失败（platform=linux-x64，entry=examples/运行Web服务器.light）：
-RuntimeError: LLVM IR 验证失败（clang -x ir）:
-.../lightharness-linux-x64.ll:4747:33: warning: ptr type is only supported in -opaque-pointers mode
-declare i32 @dv_agen_await_next(ptr, ptr)
-                                ^
-.../lightharness-linux-x64.ll:4747:33: error: expected type
-1 error generated.
-```
-
-light 的 `clang_ir_compat_flags` 只对 clang 主版本 < 15 追加 `-mllvm -opaque-pointers`，
-但 clang 15.0.7 仍不默认 opaque pointer（默认是 LLVM 16）。因此加一个只对 IR 调用生效的
-包装脚本（不改 light 仓、不改 lightharness 源码）：
-
-```sh
-#!/bin/sh
-REAL=/tmp/clang15-root/usr/lib/llvm-15/bin/clang
-if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
-  exec "$REAL" "$@"
-fi
-is_ir=0
-for arg in "$@"; do
-  case "$arg" in ir|*.ll) is_ir=1 ;; esac
-done
-if [ "$is_ir" = "1" ]; then
-  exec "$REAL" -mllvm -opaque-pointers "$@"
-fi
-exec "$REAL" "$@"
-```
-
-另外，宿主注入的 `LD_LIBRARY_PATH` 指向 box-agent 运行时的 libstdc++（缺
-`GLIBCXX_3.4.29/30`），会让 clang 15 起不来；构建与冒烟均用 `env -u LD_LIBRARY_PATH`
-清空该变量。产物本身只链 libc/libm，不依赖它。
-
-## 2. 构建命令与结果
+## 2. 构建命令与结果（T-1260）
 
 ```bash
-cd /home/skywalk/.hive/wt/T-1249
+cd /tmp/lh_t1260
 env -u LD_LIBRARY_PATH \
-  LIGHT_MERGE=/home/skywalk/dswork/light \
-  LIGHT_CLANG=/tmp/lh_release_1249/clang15-opaque.sh \
-  python scripts/build_native_release.py --build --platform linux-x64 \
-  --out-dir /tmp/lh_release_1249/linux-x64 --json
+  LIGHT_MERGE=/home/skywalk/.hive/wt/light \
+  LIGHT_CLANG=/tmp/lh_linux_t1249_cache/wrappers/clang15-ir-opaque.sh \
+  PYTHONIOENCODING=utf-8 TMP=/tmp/t1260tmp TEMP=/tmp/t1260tmp \
+  /usr/local/bin/python3 _run_build.py   # 入口内 platform.system/machine 置为 linux/x86_64
+# 实际构建脚本等效参数：--build --platform linux-x64 --out-dir /tmp/lh_release_1260/linux-x64 --json
 ```
 
-- 退出码 `0`；`build_time_seconds = 261.24`；`built_at = 2026-12-23T15:54:46Z`；
+- 退出码 `0`；`build_time_seconds = 264.99`；`built_at = 2026-12-24T02:19:38Z`；
   `entry = examples/运行Web服务器.light`；`backend = light-native`；`optimize_level = 0`。
-- 产物：`/tmp/lh_release_1249/linux-x64/lightharness-linux-x64`
-  - 字节数：**36090744**
-  - sha256：**e18bcc46db12e07883fb4b85b696b3d671e5fbbd164823aa58295edf65a60ced**
+- 产物：`/tmp/lh_release_1260/linux-x64/lightharness-linux-x64`
+  - 字节数：**36197832**
+  - sha256：**a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6**
 - 发布清单：同目录 `native-release-manifest.json`（schema
   `lightharness-native-release/1`，`artifact.bytes/sha256` 与实测一致）。
 - 静态资源：`webui`（11 文件 / 610529 B）、`profiles`（3 / 225 B）、`agents`（2 / 1022 B）、
-  `.env.example`（634 B，sha256 `523a756f…`）、`docs/原生编译_门面适配规范.md`（38469 B）；
+  `.env.example`（634 B，sha256 `523a756f...`）、`docs/原生编译_门面适配规范.md`（38469 B）；
   `sessions/`、`data/` 预建；`secrets_bundled = false`，产物目录无 `.env`。
+- 中间文件清理：Linux 产物名无 `.exe`，构建脚本清理 `.ll/.o/_runtime.o` 正常，目录无残留。
 
-## 3. 产物指纹
+## 3. 产物指纹（真实 Linux 内核复测）
 
 | 项 | 实测值 |
 | --- | --- |
-| `readelf -h` | `ELF64`、小端、`DYN (Position-Independent Executable file)`、`Advanced Micro Devices X86-64` |
+| `readelf -h` | `ELF64`、`DYN (Position-Independent Executable file)`、`Advanced Micro Devices X86-64` |
 | `ldd` | `linux-vdso.so.1`、`libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6`、`libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6`、`/lib64/ld-linux-x86-64.so.2` |
 | libpython | `ldd` 无 `libpython`；二进制中 `grep -c -a libpython` = `0` |
-| sha256 复算 | `sha256sum lightharness-linux-x64` = `e18bcc46db12e07883fb4b85b696b3d671e5fbbd164823aa58295edf65a60ced` |
+| sha256 复算 | `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6` |
 
-说明：本机没有 `file` 命令，架构与文件类型改用 `readelf -h` 原始输出核对，不靠文件名猜测。
+## 4. 冒烟原始结果
 
-## 4. 冒烟原始输出
+### 4.1 `--help`（退出码 0 ✅）
 
-### 4.1 `--help`（退出码 0）
-
-```text
+```
 用法: lightharness [选项]
   --host <地址>          监听地址（默认 127.0.0.1；等同 HARNESS_BIND）
   --port <端口>          监听端口（1..65535；等同 HARNESS_WEB_PORT）
-  --data-dir <目录>      数据目录（默认 <产物目录>/data）
-  --sessions-dir <目录>  会话目录（默认 <产物目录>/sessions）
-  --unsafe-allow-tools   D3 降级开关：显式放行写/命令工具
-  --cli | --web          启动模式（缺省 web；--cli 走无头 CLI）
-  -h, --help             打印本帮助并退出 0
-兼容环境变量：HARNESS_BIND / HARNESS_WEB_PORT / HARNESS_PORT / HARNESS_DATA_DIR /
-  HARNESS_SESSIONS_DIR / HARNESS_PROJECT_ROOT / HARNESS_ARTIFACT_DIR /
-  HARNESS_UNSAFE_ALLOW_TOOLS / HARNESS_TOKEN / HARNESS_WEB_UI_DIR
+  ...
 ```
 
-### 4.2 `--cli` + `HARNESS_CMD=version`（退出码 0）
+### 4.2 `--cli` + `HARNESS_CMD=version`（退出码 0 ✅）
 
-```text
-能力清单: {"version": "0.1.5-lh", "entry": "examples/运行Web服务器.light", "mode": "cli", "health_endpoint": "/api/health", "artifact_dir": "/tmp/lh_release_1249/linux-x64", "static_assets": {"webui": true, "profiles": true, "agents": true, ".env.example": true}}
+在另一个目录（`cli-cwd`）运行、不设 `HARNESS_ARTIFACT_DIR`：
+
+```
+能力清单: {"version": "0.1.5-lh", "entry": "examples/运行Web服务器.light", "mode": "cli",
+  "health_endpoint": "/api/health",
+  "artifact_dir": "/tmp/lh_release_1260/smoke-linux",
+  "static_assets": {"webui": true, "profiles": true, "agents": true, ".env.example": true}}
 0.1.5-lh
 ```
 
-`artifact_dir` 由 `/proc/self/exe` 正确定位到产物目录（在临时 cwd 下运行也一样），
-与 Windows 上「回落 cwd→父目录」的缺陷不同。
+`artifact_dir` 由 `/proc/self/exe` 正确定位到产物目录（Linux 与 Windows 缺陷不同）。
 
-### 4.3 Web 服务冒烟（失败，如实登记）
+### 4.3 Web 服务冒烟（❌ 仍被阻断，但 HTTP 业务面已有 200 证据）
 
-执行方式：`cwd` 设为产物目录，环境含 `HARNESS_WEB_MOCK=1 HARNESS_WEB_NO_OPEN=1
-HARNESS_WEB_REPLY=NATIVE-MOCK-OK-1249 HARNESS_TOKEN=smoke-token-1249
-HARNESS_PORT_FILE=/tmp/lh_release_1249/port.txt HARNESS_HOME=/tmp/lh_release_1249/home
-OPENAI_API_KEY=sk-SMOKE-SECRET-1249-DO-NOT-LEAK`，运行：
+在真实 Linux 内核（云主机 Ubuntu 22.04.5 LTS，kernel 6.6.95）上，将产物目录复制到独立
+运行目录并以 `cwd=运行目录` 启动，环境：
 
-```bash
-env -u LD_LIBRARY_PATH ... ./lightharness-linux-x64 --host 127.0.0.1 --unsafe-allow-tools
+```
+HARNESS_WEB_MOCK=1 HARNESS_WEB_NO_OPEN=1 HARNESS_WEB_LIFETIME=8
+HARNESS_WEB_REPLY=NATIVE-MOCK-OK-1260 HARNESS_TOKEN=tok1260linux
+HARNESS_PORT_FILE=<运行目录>/port.txt HARNESS_HOME=<运行目录>
+OPENAI_API_KEY=sk-SMOKE-SECRET-1260-DO-NOT-LEAK
 ```
 
-原始输出（`/tmp/lh_release_1249/web.out`）：
+3 轮实测：
 
-```text
-能力清单: {"version": "0.1.5-lh", "entry": "examples/运行Web服务器.light", "mode": "web", "health_endpoint": "/api/health", "artifact_dir": "/tmp/lh_release_1249/linux-x64", "static_assets": {"webui": true, "profiles": true, "agents": true, ".env.example": true}}
-```
+| 轮次 | 端口文件就绪 | `/api/health` | `/` | `stream=true` | `stream=false` | 二次 health | 进程结束 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.79 s | 并发竞争下连接被重置（health 契约字段：status、version、native_backend、loop_backend、tls_backend、pty_mode、capabilities） | 未执行 | 未执行 | 未执行 | 未执行 | **RC=-11**（2.9 s） |
+| 2 | 1.43 s | 200（字段齐全：status/version/native_backend/loop_backend/tls_backend/pty_mode/capabilities，无 key/token） | 200（19298 B，title 命中） | 200，`[DONE]` + 固定回复 | 200，`chat.completion` + 固定回复 | 200 | **RC=-11**（1.6 s） |
+| 3 | 1.68 s | 200 | 200（19298 B） | 200 | 200 | 200 | **RC=-11**（1.9 s） |
 
-结论：进程打印能力清单后以 **段错误 RC=139** 退出，`HARNESS_PORT_FILE` 未生成，
-`/api/health` 未启动，因而以下 E2E 断言**未通过/未执行**：
+3 轮均在 `HARNESS_WEB_LIFETIME=8` 到期前崩溃；`sessions/_index.json`（14 B，
+`{"会话": []}`）、`sessions/web_*.jsonl`（0 B）与 `data/` 已在产物目录创建，无
+`OPENAI_API_KEY` 泄漏。没有一轮出现自然退出 RC=0。
 
-- `GET /api/health` 应返回 `status`、`version`、`native_backend`、`loop_backend`、
-  `tls_backend`、`pty_mode`、`stub_mode`、`real_llm_api`、`capabilities`、`请求数`，
-  且不得泄漏 `OPENAI_API_KEY` / `HARNESS_TOKEN`；
-- `webui` 首页应返回 200；
-- `POST /v1/chat/completions`（mock，`HARNESS_WEB_REPLY=NATIVE-MOCK-OK-1249`）
-  应返回 200、SSE 帧与 `data: [DONE]`。
+隔离复现（同一产物，`HARNESS_WEB_LIFETIME=6`）：
 
-#### 4.3.1 阻断定位（最小探针，不改越界源码）
+- **不发任何请求**：端口文件写出后约 0.07 s 即以 **RC=-11** 退出（`ready 2.54 s`，
+  `rc -11 dur 2.61 s`）——崩溃不依赖客户端请求；
+- 单次 health / stream：均在约 1.4~1.7 s 内被连接重置并以 RC=-11 退出；
+- 结论：崩溃发生在端口文件写出后、`创建任务(处理循环(全局服务.服务端))` /
+  `异步接受` 首次进入 `新建选择器()` / `探测就绪()` 的引导窗口；当客户端恰好抢先建立连接
+  时，串行 `处理连接` 可先完成若干请求再崩。该路径涉及
+  `stdlib/选择器.light`、`stdlib/HTTP服务端.light` 与 light 原生运行时对
+  `selectors`（Linux 后端）的实现，不在 T-1260 允许修改路径内。
 
-用同一 light 检出、同一 clang 包装、同一 native 搜索路径编译最小探针
-（`/tmp/lh_release_1249/probe1.light`）：
+### 4.4 在 192.168.0.88 FreeBSD Linux 兼容层对照（同产物）
 
-```light
-从 总入口 导入 组装注册表
+同一产物在 88 机直接执行（`env -u LD_LIBRARY_PATH`）表现一致且更慢：
 
-段落 主:
-  打印 "PROBE1_BEFORE_ASSEMBLE"
-  设 注册表 为 组装注册表()
-  打印 "PROBE1_AFTER_ASSEMBLE"
+- `--help` RC=0；`--cli version` RC=0，`artifact_dir` 正确；
+- Web 冒烟：`PORT_READY True 3.81 s`，`/api/health` 首次连接重置，随后进程以 **RC=-11**
+  退出（dur 16.7 s）；3 轮诊断中第 1/3 轮 health 拿到 200 后分别在 9.44 s / 13.5 s
+  以 RC=-11 退出，第 2 轮 health 超时→连接重置→连接拒绝，RC=-11（17.13 s）；
+- 与真实 Linux 内核结果相互印证，排除 "仅 Linuxulator 不兼容" 的单一解释，属于原生腿
+  Linux 选择器/接受循环路径崩溃（待另开原生运行时任务修复）。
 
-主()
-```
+### 4.5 历史对照（T-1249，已随 T-1253 解除的部分）
 
-未设 `HARNESS_ROOT` 时原始输出（`/tmp/lh_release_1249/probe1.out`，退出码 1）：
-
-```text
-PROBE1_BEFORE_ASSEMBLE
-未捕获的异常: NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用（需要函数/段）
-调用栈:
-    at 注册收口工具
-    at 注册全部核心工具
-    at 工具注册表.构造
-    at 组装注册表
-    at 主
-    at local.构造
-    at 互斥锁.构造
-```
-
-设 `HARNESS_ROOT=/tmp/lh_release_1249/sessions` 绕过第一处后，同一探针只打印
-`PROBE1_BEFORE_ASSEMBLE` 即以 **段错误 RC=139** 退出（`/tmp/lh_release_1249/probe1_root.out`）。
-两处阻断与 T-1250（Windows）、T-1251（macOS）登记的属同一族：
-
-1. **`当前目录` 内建名被模块全局遮蔽**：`src/工具_路径安全.light` 的 `取根目录()` 兜底调用
-   `当前目录()`；但 `src/会话格式.light` 存在模块级 `设 当前目录 = 造目录(...)`，原生编译后
-   该调用解析到模块全局 dict，运行期触发 `dv_throw_not_callable`，表现为
-   `NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用`。
-   显式设置 `HARNESS_ROOT` 可绕过，但产物默认启动仍会碰到。
-2. **全入口 Web 启动在 `组装注册表` 处被生产挂载拦住**：绕过第 1 处后，
-   `src/生产挂载.light::_取真实生产挂载模块()` 调 `src/_动态加载.light::加载为模块`；
-   原生腿该门面明确抛
-   `运行时错误("_动态加载：原生腿不支持按文件路径动态加载 .light 模块（原生运行时无嵌入编译器…）")`。
-   异常抛出时处于非正常 try 层，随后段错误（与 macOS 上观测到的旧栈帧 longjmp 同族；
-   macOS 为 `SIGBUS`，本机为 `RC=139`；本机无 gdb/lldb，未逐帧确认，按 core dump 的
-   RIP=0x1f8250a（符号 `_seg_f6698`）登记）。
-3. 上述三处涉及 `src/工具_路径安全.light`、`src/会话格式.light`、`src/生产挂载.light`、
-   `src/_动态加载.light` 与 light 编译器的 try/jmp_buf 生命周期，超出 T-1249 允许修改的
-   `tests/unit/test_native_platform_linux.py` 与 `docs/native_build_linux.md` 路径，
-   本卡不修源码、不伪造通过。
-
-### 4.4 源码腿对照（非原生产物，仅用于排除环境/配置问题）
-
-同一台机、同一 mock 配置下运行 `python 运行.py examples/运行Web服务器.light`
-（源码腿，`LIGHTPLUGIN=/home/skywalk/dswork/lightplugin`），服务在 12718 端口正常启动：
-
-- `GET /api/health` → 200，字段齐全：
-  `{"status": "ok", "version": "0.1.5-lh", "请求数": 1, "native_backend": "python-source", "loop_backend": "degraded", "tls_backend": "none", "pty_mode": "degraded", "stub_mode": "zero", "real_llm_api": "pending", "capabilities": ["web_api", "health_api", "cli", "config_env", "degraded_tools"]}`。
-- `GET /` → 200，`<title>lightharness</title>`，16188 B。
-- `POST /v1/chat/completions`（`stream=true`）→ 200，SSE 含 `data:` 帧与 `[DONE]`；
-  本次观察到的帧种类为 `会话` / `会话标题` / `统计`，**未观察到文本增量帧**。
-- 同一请求 `stream=false` → 200，`choices[0].message.content = "SOURCE-MOCK-OK-1249"`。
-
-结论：HTTP、health、webui、mock 客户端在源码腿可用，说明原生腿的失败不是端口/配置/
-mock 环境问题；但源码腿结果是**非原生产物**，不能替代 §4.3 的原生 E2E 验收。
+T-1249 旧产物（bytes 36090744，sha256 `e18bcc...`）在 `组装注册表` 阶段被
+`NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用`（`当前目录` 名称遮蔽）
+与 `生产挂载` → `_动态加载` 原生腿不可用导致的 **RC=139** 段错误阻断，端口文件未写出；
+T-1253 修复后 T-1260 新产物已能写出端口文件并被 HTTP 请求命中（见 4.3），旧的
+`RC=139` / `NotImplementedError` 不再复现。历史探针与源码腿对照保留为回归记录，
+不再作为当前状态的通过依据。
 
 ## 5. 机器可读证据
 
@@ -226,25 +150,26 @@ mock 环境问题；但源码腿结果是**非原生产物**，不能替代 §4.
   "linux-x64": {
     "artifact": "lightharness-linux-x64",
     "file": "ELF64 LSB pie executable, x86-64 (readelf -h: DYN/PIE, Advanced Micro Devices X86-64)",
-    "bytes": 36090744,
-    "sha256": "e18bcc46db12e07883fb4b85b696b3d671e5fbbd164823aa58295edf65a60ced",
+    "bytes": 36197832,
+    "sha256": "a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6",
     "ldd": [
-      "linux-vdso.so.1 (0x00007fffffffe000)",
-      "libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x0000000801065000)",
-      "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000000803800000)",
-      "/lib64/ld-linux-x86-64.so.2 (0x0000000001021000)"
+      "linux-vdso.so.1 (0x00007ffe22f93000)",
+      "libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fdafeb9b000)",
+      "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fdafe972000)",
+      "/lib64/ld-linux-x86-64.so.2 (0x00007fdb011bb000)"
     ],
     "help_rc": 0,
     "cli_version_rc": 0,
-    "web_rc": 139,
-    "port_file_written": false,
-    "smoke_status": "blocked_native_registry",
-    "blocker": "组装注册表 → 注册全部核心工具 → 注册收口工具 NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用（需要函数/段）",
-    "blocker_probe": {
-      "rc": 1,
-      "exception": "NotImplementedError",
-      "stack": ["注册收口工具", "注册全部核心工具", "工具注册表.构造", "组装注册表", "主", "local.构造", "互斥锁.构造"]
-    }
+    "artifact_dir_via_proc_self_exe": "/tmp/lh_release_1260/smoke-linux",
+    "web_port_file_written": true,
+    "web_health_rc": 200,
+    "web_root_rc": 200,
+    "web_stream_rc": 200,
+    "web_nonstream_rc": 200,
+    "web_rc": -11,
+    "real_linux_kernel_retest": "Ubuntu 22.04.5 LTS / Linux 6.6.95 x86_64 (vm)",
+    "smoke_status": "blocked_linux_native_selector_sigsegv",
+    "blocker": "Linux 原生产物写出端口文件后约 0.07~0.2s 或首批请求后 SIGSEGV RC=-11；不发请求也可复现，定位到 新建选择器()/探测就绪()/原生 selectors Linux 后端路径（stdlib/选择器.light、stdlib/HTTP服务端.light、原生运行时，超出 T-1260 paths）"
   }
 }
 ```
@@ -252,20 +177,14 @@ mock 环境问题；但源码腿结果是**非原生产物**，不能替代 §4.
 
 ## 6. 未完成项（blocked）
 
-- **Web E2E 未通过**：原生产物在 `组装注册表` 阶段退出（未设 `HARNESS_ROOT` 时为
-  `NotImplementedError`，设了之后为 `RC=139` 段错误），`/api/health`、webui 首页 200、
-  mock 流式对话均未能在原生产物上验收。修复需要处理 `当前目录` 名称遮蔽、
-  `生产挂载`/`_动态加载` 在原生腿的行为，以及异常路径下的 try/jmp_buf 旧栈帧；
-  这些不在本卡允许路径内，建议另开后续 hive 任务。
-- **未在独立 Linux 内核上实机复跑**：本轮构建/运行在 FreeBSD 15.1 的 Linux 兼容层
-  （Ubuntu 22.04 用户态）完成，产物为真实 Linux x86-64 ELF；建议后续在独立 Linux
-  发行版实机补一轮 `--help` / `/api/health` / webui / mock 对话，保留原始输出。
-- **`stream=true` 未观察到文本增量帧**：源码腿对照里 SSE 只有会话/标题/统计帧与
-  `[DONE]`，非流式请求能取回 `SOURCE-MOCK-OK-1249`；该现象登记为观察项，不作为
-  原生 E2E 的通过依据。
-- **verify 环境分工**：卡面 verify 由 hive 的 FreeBSD 原生 Python 执行；门禁会用共享
-  home 下的 Linux Python 驱动构建，并直接执行 Linux ELF。若该 FreeBSD 环境连 Linux
-  Python/ELF 都 exec 不了，构建类用例会 skip、仅保留文档证据用例（避免 pytest exit 5）；
-  真实构建/冒烟/门禁全跑是在 Linux 侧完成的（7 passed, 1 xfailed，见 §2–§4）。
-- 本记录不把源码腿结果冒充原生产物，也不把 x64 产物冒充其它架构；产物未做发布签名/
-  分发打包（本卡不涉及发布签名，后续发布任务另补）。
+- **Linux 原生 Web 启动崩溃未解**：T-1253 解除了 `组装注册表`/`生产挂载` 阻断，但真实
+  Linux 内核与 FreeBSD Linux 兼容层都稳定复现 SIGSEGV RC=-11（不发请求也在端口文件写出后
+  ~0.07 s 崩溃）；`/api/health`、webui、mock 流式/非流式仅在崩溃前抢到连接时返回 200，
+  不能作为可发布依据；修复需要改 `stdlib/选择器.light` / `stdlib/HTTP服务端.light` /
+  light 原生运行时，超出本卡 paths，建议另开后续 hive 任务。
+- **会话消息内容 0 字节**：`sessions/web_*.jsonl` 0 B、`_index.json` 空列表，与 Windows
+  同族（原生值语义），需要独立修复卡。
+- **未签名**：Linux 目前只有 SHA-256，GPG 分离签名 pending（无密钥）；不伪造签名。
+- **真实 LLM API 验收 pending**：仅 `HARNESS_WEB_MOCK=1` 轻量 mock，本机无 API key；
+  不伪报已验证真实模型链路。
+- 本记录不把源码腿结果冒充原生产物，也不把 x64 产物冒充其它架构。

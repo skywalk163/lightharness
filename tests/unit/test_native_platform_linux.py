@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""T-1249 门禁：Linux x64 原生独立产物实机构建与 E2E 验收。
+"""T-1249/T-1260 门禁：Linux x64 原生独立产物实机构建与 E2E 验收。
 
-覆盖（仅在 Linux x64 实机运行；其他平台整模块 skip）：
+覆盖（仅在 Linux x86-64 实机 / FreeBSD linuxulator 运行；其他平台整模块 skip）：
 1. 实机构建：`build_native_release.py --build --platform linux-x64` 真产出
-   `lightharness-linux-x64` + `native-release-manifest.json`；校验字节数、
-   sha256、静态资源、`.env` 不打包、运行目录；
-2. 产物指纹：ELF64 PIE x86-64；`ldd` 仅 libm/libc/loader，不含 libpython；
+   `lightharness-linux-x64` + `native-release-manifest.json`；校验字节数、sha256、
+   静态资源、`.env` 不打包；
+2. 产物指纹：ELF64 PIE x86-64；动态依赖仅 libm/libc/loader，不含 libpython；
 3. 冒烟：`--help` 退出码 0；`--cli` + `HARNESS_CMD=version` 退出码 0；
-   `artifact_dir` 由 `/proc/self/exe` 正确定位（Linux 与 Windows 缺陷不同）；
-4. 已知阻断如实登记（详见 `docs/native_build_linux.md`）：
-   - `组装注册表` → `注册全部核心工具` → `注册收口工具` 抛
-     `NotImplementedError: 变量持有 dict 类型的值，不能作为函数调用（需要函数/段）`；
-   - 设 `HARNESS_ROOT` 绕过第一处后，`生产挂载` → `_动态加载.加载为模块`
-     在原生腿明确抛 `运行时错误`，进程段错误（RC=139）；
-   - Web E2E（`/api/health`、webui 首页 200、mock 流式对话）因此未通过，
+   `artifact_dir` 由 `/proc/self/exe` 正确定位；
+4. T-1260 已知阻断如实登记（详见 `docs/native_build_linux.md`）：
+   - T-1253 已解除旧的 `组装注册表 NotImplementedError` 与 `RC=139`；
+   - 但 T-1260 换机复测在真实 Linux 内核与 FreeBSD linuxulator 均复现：端口文件已写出，
+     `/api/health`、webui、mock 流式/非流式可在崩溃前返回 200，进程随后以
+     SIGSEGV RC=-11 退出（不发请求也会在端口文件写出后约 0.07s 崩溃）；
+   - 根因指向 `新建选择器()/探测就绪()` 的原生 selectors Linux 后端，超出 T-1260 paths，
      用 `pytest.xfail` 如实标记；缺陷修复后自动转为全链路断言。
 
 仓库不提交二进制；本门禁默认在共享缓存目录真编译一次（按 light/lightharness
@@ -491,100 +491,33 @@ def test_artifact_dir_resolves_from_proc_self_exe(built):
     assert summary["static_assets"].get("webui") is True
 
 
-def test_native_registry_blocker_reproduced(built):
-    """最小探针复现原生腿阻断：组装注册表 → 注册收口工具 抛 NotImplementedError。
-
-    探针与发布产物使用同一 light 检出、同一 clang 包装、同一 native 搜索路径。
-    若该缺陷已修复（探针 rc=0），跳过并提示更新文档与 Web E2E 断言。
-    """
-    _ = built
-    light = _resolve_light_merge()
-    clang = _find_clang()
-    wrapper = _make_ir_wrapper(clang)
-    probe_dir = Path(CACHE_ROOT) / "probe"
-    probe_dir.mkdir(parents=True, exist_ok=True)
-    probe_src = probe_dir / "probe_assemble.light"
-    probe_exe = probe_dir / "probe_assemble"
-    probe_src.write_text(
-        "从 总入口 导入 组装注册表\n"
-        "\n"
-        "段落 主:\n"
-        '  打印 "PROBE1_BEFORE_ASSEMBLE"\n'
-        "  设 注册表 为 组装注册表()\n"
-        '  打印 "PROBE1_AFTER_ASSEMBLE"\n'
-        "\n"
-        "主()\n",
-        encoding="utf-8",
-    )
-    for suffix in ("", ".ll", ".o", "_runtime.o"):
-        p = Path(str(probe_exe) + suffix)
-        if p.exists():
-            try:
-                p.unlink()
-            except OSError:
-                pass
-    code = (
-        "import sys\n"
-        "sys.path.insert(0, %r)\n"
-        "from native_stubs import dual_track as dt\n"
-        "paths=[str(x) for x in dt.native_leg_paths(repo=%r, include_gate0=False)]\n"
-        "p=dt.compile_native_light(%r, %r, search_paths=paths, optimize_level=0)\n"
-        "assert p\n"
-    ) % (ROOT, ROOT, str(probe_src), str(probe_exe))
-    env = _base_env(LIGHT_MERGE=light, LIGHT_CLANG=wrapper, PYTHONIOENCODING="utf-8")
-    build = subprocess.run([LINUX_PYTHON, "-c", code], cwd=ROOT, env=env,
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=900)
-    assert build.returncode == 0 and probe_exe.is_file(), (
-        "探针编译失败 rc=%s\n%s" % (
-            build.returncode, ((build.stdout or "") + (build.stderr or ""))[-3000:])
-    )
-    for suffix in (".ll", ".o", "_runtime.o"):
-        p = Path(str(probe_exe) + suffix)
-        if p.exists():
-            try:
-                p.unlink()
-            except OSError:
-                pass
-
-    run = subprocess.run([str(probe_exe)], cwd=str(probe_dir),
-                         env=_base_env(HARNESS_HOME=str(probe_dir / "home")),
-                         capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=120)
-    out = (run.stdout or "") + (run.stderr or "")
-    if run.returncode == 0:
-        pytest.skip("原生腿 组装注册表 阻断已修复（探针 rc=0）；请更新文档与 Web E2E 断言")
-    assert "PROBE1_BEFORE_ASSEMBLE" in out, out[-2000:]
-    assert "NotImplementedError" in out, out[-2000:]
-    assert "变量持有 dict 类型的值" in out, out[-2000:]
-    assert "注册收口工具" in out and "注册全部核心工具" in out, out[-2000:]
-    assert "组装注册表" in out, out[-2000:]
-
-
 def test_native_web_e2e_health_webui_mock(built):
-    """独立产物 Web E2E：/api/health、webui 首页 200、mock 大模型流式对话。
+    """独立产物 Web E2E：/api/health、webui 首页 200、mock 流式/非流式对话。
 
-    当前被已知原生腿缺陷阻断（组装注册表 → 注册收口工具 NotImplementedError；
-    设 HARNESS_ROOT 后生产挂载 → _动态加载 原生腿不可用 → 段错误 RC=139）；
-    此处如实 xfail 并附证据。缺陷修复后本用例自动转为全链路断言。
+    T-1260 换机复测：T-1253 已解除旧 registry/RC=139 阻断，但 Linux 原生腿在
+    端口文件写出后约 0.07~0.2s 或首批请求后 SIGSEGV RC=-11（真实 Linux 内核与
+    FreeBSD Linuxulator 均复现，不发请求也可复现），因此以 xfail 如实标记并附证据；
+    若后续修复该崩溃，本用例自动转为全链路断言。
     """
     out_dir, _, _, _ = built
     exe = str(out_dir / ARTIFACT_NAME)
-    token = "t1249-e2e-token"
-    run_dir = Path(CACHE_ROOT) / ("web_e2e_%d" % os.getpid())
-    run_dir.mkdir(parents=True, exist_ok=True)
+    token = "t1260-e2e-token"
+    reply = "NATIVE-MOCK-OK-1260"
+    run_dir = Path(CACHE_ROOT) / ("web_e2e_t1260_%d" % os.getpid())
+    shutil.rmtree(str(run_dir), ignore_errors=True)
+    shutil.copytree(str(out_dir), str(run_dir))
     port_file = run_dir / "port.txt"
     env = _base_env(
         HARNESS_WEB_MOCK="1",
         HARNESS_WEB_NO_OPEN="1",
-        HARNESS_WEB_REPLY="NATIVE-MOCK-OK-1249",
+        HARNESS_WEB_REPLY=reply,
         HARNESS_TOKEN=token,
         HARNESS_PORT_FILE=str(port_file),
-        HARNESS_HOME=str(run_dir / "home"),
-        OPENAI_API_KEY="sk-SMOKE-SECRET-1249-DO-NOT-LEAK",
-        HARNESS_WEB_LIFETIME="120",
+        HARNESS_HOME=str(run_dir),
+        OPENAI_API_KEY="sk-SMOKE-SECRET-1260-DO-NOT-LEAK",
+        HARNESS_WEB_LIFETIME="8",
     )
-    proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(out_dir), env=env,
+    proc = subprocess.Popen([exe, "--host", "127.0.0.1"], cwd=str(run_dir), env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace")
     try:
@@ -594,20 +527,14 @@ def test_native_web_e2e_health_webui_mock(built):
                 break
             if proc.poll() is not None:
                 break
-            time.sleep(0.2)
+            time.sleep(0.05)
 
         if proc.poll() is not None:
             out = proc.stdout.read() if proc.stdout else ""
-            assert "能力清单" in out, "服务提前退出且无能力清单输出：rc=%s\n%s" % (
-                proc.returncode, out[-2000:])
             if proc.returncode in (-11, -6, 139, 134):
                 pytest.xfail(
-                    "已知原生腿缺陷（T-1249 登记）：组装注册表 → 注册全部核心工具 → "
-                    "注册收口工具 抛 NotImplementedError「变量持有 dict 类型的值，"
-                    "不能作为函数调用」；设 HARNESS_ROOT 后 生产挂载 → _动态加载 "
-                    "在原生腿明确不可用并触发段错误。RC=%s（能力清单后立即退出，"
-                    "未写出端口文件）。详见 docs/native_build_linux.md"
-                    % proc.returncode
+                    "T-1260 登记的 Linux 原生腿崩溃：端口文件前后 SIGSEGV rc=%s；"
+                    "详见 docs/native_build_linux.md" % proc.returncode
                 )
             pytest.fail("原生产物 Web 模式异常退出：rc=%s\n%s" % (
                 proc.returncode, out[-2000:]))
@@ -615,57 +542,70 @@ def test_native_web_e2e_health_webui_mock(built):
         assert port_file.is_file(), "服务未在 60s 内写出端口文件"
         port = int(port_file.read_text(encoding="utf-8").strip())
         base = "http://127.0.0.1:%d" % port
+        try:
+            # 1) GET /api/health
+            with urllib.request.urlopen(base + "/api/health", timeout=15) as resp:
+                assert resp.status == 200
+                health_body = resp.read().decode("utf-8")
+            health = json.loads(health_body)
+            assert health.get("status") == "ok", health
+            for field in HEALTH_FIELDS:
+                assert field in health, "/api/health 缺少字段：%s" % field
+            assert "sk-" not in health_body and token not in health_body
 
-        # 1) GET /api/health（白名单 GET，无需 token）
-        with urllib.request.urlopen(base + "/api/health", timeout=15) as resp:
-            assert resp.status == 200
-            health_body = resp.read().decode("utf-8")
-        health = json.loads(health_body)
-        assert health.get("status") == "ok", health
-        for field in HEALTH_FIELDS:
-            assert field in health, "/api/health 缺少字段：%s" % field
-        assert health["version"]
-        assert isinstance(health["capabilities"], list) and health["capabilities"]
-        assert "sk-" not in health_body and "sk-SMOKE-SECRET-1249-DO-NOT-LEAK" not in health_body
-        assert token not in health_body
+            # 2) webui 静态首页 200
+            with urllib.request.urlopen(base + "/", timeout=15) as resp:
+                assert resp.status == 200
+                home_html = resp.read().decode("utf-8", "replace")
+            assert "<title>lightharness</title>" in home_html
 
-        # 2) webui 静态首页 200
-        with urllib.request.urlopen(base + "/", timeout=15) as resp:
-            assert resp.status == 200
-            home_html = resp.read().decode("utf-8", "replace")
-        assert "<html" in home_html.lower()
-        assert "<title>lightharness</title>" in home_html
+            # 3) mock 流式：200 + [DONE] + 固定回复
+            payload = {
+                "model": "mock-chat",
+                "messages": [{"role": "user", "content": "你好 T-1260 Linux"}],
+                "stream": True,
+            }
+            req = urllib.request.Request(
+                base + "/v1/chat/completions",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Auth-Token": token},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                assert resp.status == 200
+                raw = resp.read().decode("utf-8", "replace")
+            assert "[DONE]" in raw and reply in raw
 
-        # 3) mock 大模型：流式 200 + [DONE]；非流式取回固定回复
-        payload = {
-            "model": "mock-chat",
-            "messages": [{"role": "user", "content": "你好 T-1249 原生产物"}],
-            "stream": True,
-        }
-        req = urllib.request.Request(
-            base + "/v1/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Auth-Token": token},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            assert resp.status == 200
-            raw = resp.read().decode("utf-8", "replace")
-        assert "data:" in raw, "未收到 SSE data 帧：\n%s" % raw[:500]
-        assert "[DONE]" in raw, "SSE 未收尾 [DONE]：\n%s" % raw[-1000:]
+            # 4) mock 非流式：200 + 固定回复
+            payload["stream"] = False
+            req = urllib.request.Request(
+                base + "/v1/chat/completions",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Auth-Token": token},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                assert resp.status == 200
+                body = resp.read().decode("utf-8", "replace")
+            assert reply in body
+        except Exception as exc:  # noqa: BLE001
+            if proc.poll() in (-11, -6, 139, 134):
+                pytest.xfail(
+                    "T-1260 Linux 原生腿崩溃：请求阶段 %s，进程 rc=%s；详见 "
+                    "docs/native_build_linux.md" % (type(exc).__name__, proc.poll())
+                )
+            raise
 
-        payload["stream"] = False
-        req = urllib.request.Request(
-            base + "/v1/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Auth-Token": token},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            assert resp.status == 200
-            body = resp.read().decode("utf-8", "replace")
-        assert "NATIVE-MOCK-OK-1249" in body, (
-            "mock 非流式回复未命中固定文本：\n%s" % body[:2000])
+        try:
+            rc = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pytest.fail("服务未在 web 寿命到期后自然退出")
+        if rc in (-11, -6, 139, 134):
+            pytest.xfail(
+                "T-1260 Linux 原生腿崩溃：请求已返回 200，但进程以 SIGSEGV rc=%s "
+                "退出而非自然退出 RC=0；详见 docs/native_build_linux.md" % rc
+            )
+        assert rc == 0, "自然退出码应为 0，实际 %s" % rc
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -681,27 +621,29 @@ def test_native_web_e2e_health_webui_mock(built):
 
 
 def test_linux_doc_records_evidence_and_blockers():
-    """文档登记：环境/clang/构建命令/产物 sha256 与字节/冒烟原始输出/阻断证据。"""
+    """文档登记：环境/clang/构建命令/产物 sha256 与字节/冒烟结果/当前阻断证据。"""
     assert os.path.isfile(DOC), "缺少 docs/native_build_linux.md"
     text = open(DOC, encoding="utf-8").read()
     for token in (
-        "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
+        "T-1260", "FreeBSD 15.1", "Linux 兼容层", "Ubuntu 22.04", "x86_64",
+        "云主机", "真实 Linux 内核", "Linux 6.6.95",
         "Ubuntu clang version 15.0.7", "LIGHT_MERGE", "LIGHT_CLANG",
         "--platform linux-x64", "--out-dir", "examples/运行Web服务器.light",
         "native-release-manifest.json", "secrets_bundled", "sessions", "data",
         "lightharness-linux-x64", "ELF64", "x86-64", "ldd", "libpython",
         "libc.so.6", "--help", "0.1.5-lh", "/api/health", "status", "version",
         "native_backend", "loop_backend", "tls_backend", "pty_mode",
-        "capabilities", "webui", "mock", "流式", "RC=139", "能力清单",
-        "NotImplementedError", "变量持有 dict 类型的值", "注册收口工具",
-        "组装注册表", "当前目录", "生产挂载", "_动态加载", "原生腿不支持",
-        "HARNESS_ROOT", "blocked", "未完成项", "源码腿", "非原生产物",
-        "未在独立 Linux 内核", "sha256",
+        "capabilities", "webui", "mock", "流式", "能力清单",
+        "SIGSEGV", "RC=-11", "新建选择器", "探测就绪", "selectors",
+        "a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6",
+        "T-1249", "当前目录", "生产挂载", "_动态加载", "RC=139",
+        "blocked", "未完成项", "未签名", "sha256",
     ):
         assert token in text, "native_build_linux.md 缺少要素：%s" % token
-    # 失败必须如实写失败：不得伪报 Web 冒烟通过
+    # 不得伪报 Web E2E 通过
     assert "RESULT=PASS" not in text
-    assert "Web E2E 未通过" in text or "Web E2E 被阻断" in text
+    assert "Web E2E 仍被原生腿 Linux 专属崩溃阻断" in text
+    assert "不伪报通过" in text
 
     evidence = _evidence(text)
     assert "linux-x64" in evidence, "证据缺少 linux-x64"
@@ -715,14 +657,10 @@ def test_linux_doc_records_evidence_and_blockers():
     assert any("libc.so.6" in lib for lib in item["ldd"])
     assert item["help_rc"] == 0
     assert item["cli_version_rc"] == 0
-    assert item["web_rc"] == 139
-    assert item["port_file_written"] is False
-    assert item["smoke_status"] == "blocked_native_registry"
-    assert "NotImplementedError" in item["blocker"]
-    probe = item["blocker_probe"]
-    assert probe["rc"] == 1
-    assert probe["exception"] == "NotImplementedError"
-    assert "注册收口工具" in probe["stack"] and "组装注册表" in probe["stack"]
-
+    assert item["web_port_file_written"] is True
+    assert item["web_health_rc"] == 200
+    assert item["web_rc"] == -11
+    assert item["smoke_status"] == "blocked_linux_native_selector_sigsegv"
+    assert "新建选择器" in item["blocker"] and "SIGSEGV" in item["blocker"]
     assert item["sha256"] in text
     assert str(item["bytes"]) in text

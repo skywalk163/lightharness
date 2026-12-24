@@ -63,3 +63,17 @@ python .e2e_full.py
 
 - 截图在 `.e2e_shots_full/`（每轮自动清空重建）
 - 测试脚本：`.e2e_full.py`（真实模式）、`.e2e_test.py`（mock 模式，无 key 时用）
+
+
+## T-1260 原生独立产物发布门禁复测（2026-12-24）
+
+- Windows x64 原生产物 Web mock E2E：在最小环境中运行 `lightharness-windows-x64.exe`，
+  必须保留系统环境变量 `OS=Windows_NT`（`stdlib/系统接口.light` 的 `是否Windows()` 依赖它；
+  缺失会导致原生 HTTP 间歇性连接重置/超时）。T-1260 在补齐 `OS=Windows_NT` 后
+  `HARNESS_WEB_MOCK=1` 三轮 E2E 全通：`/api/health` 200、webui 首页 200、mock 流式
+  （含 `[DONE]` 与固定回复）200、非流式 200、寿命到期自然退出 RC=0；
+- Linux x64 原生产物：`--help` / `--cli version` 通过，但写出端口文件后约 0.07 秒（无请求时）
+  或首批请求后即 SIGSEGV RC=-11（真实 Linux 内核与 FreeBSD Linux 兼容层均复现），
+  Web E2E 继续 blocked，详见 `docs/native_build_linux.md`；
+- 本文件所述三层 E2E（尤其第 3 层真实 API Playwright）仍需真实 API key 与浏览器环境，
+  T-1260 未执行，状态保持 pending，不把 mock 或源码腿结果当作真实 API E2E 通过。

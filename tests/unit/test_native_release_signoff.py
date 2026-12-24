@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T-1252 门禁：四平台发布签核状态、产物清单与发布文档一致性。
+"""T-1252/T-1260 门禁：四平台发布签核状态、产物清单与发布文档一致性。
 
 校验 docs/native_release_notes.md 的机器可读签核区块与各平台构建验收文档
 （linux/windows/macos）中的字节数/sha256 一致；同时校验 blocked/pending/未发布
@@ -110,23 +110,23 @@ def test_signoff_does_not_overclaim_release_signing_or_api():
     for name, item in signoff["platforms"].items():
         assert item["build"] == "built", "%s 应为 built" % name
         assert item["release"] == "blocked", "%s 发布状态应为 blocked" % name
-        assert item["smoke"]["web_e2e"] in ("blocked", "pending"), name
+        assert item["smoke"]["web_e2e"] in ("pass", "blocked", "pending"), name
 
     assert signoff["platforms"]["linux-x64"]["signing"] == "pending"
     assert signoff["platforms"]["linux-x64"]["smoke"]["web_e2e"] == "blocked"
     assert signoff["platforms"]["windows-x64"]["signing"] == "blocked"
-    assert signoff["platforms"]["windows-x64"]["smoke"]["web_e2e"] == "blocked"
+    assert signoff["platforms"]["windows-x64"]["smoke"]["web_e2e"] == "pass"
     for name in ("darwin-x64", "darwin-arm64"):
         assert signoff["platforms"][name]["signing"] == "blocked"
         assert signoff["platforms"][name]["notarization"] == "blocked"
-    assert signoff["platforms"]["darwin-x64"]["smoke"]["web_e2e"] == "blocked"
+    assert signoff["platforms"]["darwin-x64"]["smoke"]["web_e2e"] == "pass"
     assert signoff["platforms"]["darwin-arm64"]["smoke"]["web_e2e"] == "pending"
 
     notes = _read(NOTES)
     for token in (
         "blocked", "pending", "未签名", "未公证", "未发布", "不伪造",
         "DEEPSEEK_API_KEY", "HARNESS_API_KEY", "OPENAI_API_KEY",
-        "0 valid identities found", "T-1253",
+        "0 valid identities found", "T-1253", "T-1260", "SIGSEGV",
     ):
         assert token in notes, "发布说明缺少如实状态要素：%s" % token
 
@@ -137,7 +137,7 @@ def test_status_and_checklist_docs_keep_blocked_signoff_truthful():
         "2026-12-24", "blocked", "pending", "built", "未签名", "未公证", "未发布",
         "0 valid identities found", "T-1253", "linux-x64", "windows-x64",
         "darwin-x64", "darwin-arm64", "DEEPSEEK_API_KEY", "HARNESS_API_KEY",
-        "OPENAI_API_KEY", "不提供",
+        "OPENAI_API_KEY", "不提供", "T-1260", "SIGSEGV",
     ):
         assert token in status, "独立 EXE 发布现状缺少要素：%s" % token
 
@@ -146,7 +146,7 @@ def test_status_and_checklist_docs_keep_blocked_signoff_truthful():
         "## 6.", "2026-12-24", "blocked", "pending", "未发布", "未签名", "未公证",
         "Authenticode", "codesign", "notarytool", "stapler", "GPG", "SHA-256",
         "0 valid identities found", "DEEPSEEK_API_KEY", "HARNESS_API_KEY",
-        "OPENAI_API_KEY", "不伪造", "T-1253",
+        "OPENAI_API_KEY", "不伪造", "T-1253", "T-1260", "SIGSEGV",
     ):
         assert token in checklist, "发布检查清单缺少签核要素：%s" % token
 

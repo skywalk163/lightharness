@@ -1,29 +1,33 @@
-# lightharness 原生发布说明（T-0943 / T-1252 签核更新）
+# lightharness 原生发布说明（T-0943 / T-1252 签核 / T-1260 复测更新）
 
 ## 版本与状态
 
-- 记录日期：2026-12-16（初版）；签核更新：2026-12-24
-- 当前发布形态：**源码运行可用；四平台原生独立产物已真实构建（built），但发布状态为 blocked / 未发布**：
-  未签名、未公证，原生 Web E2E 被运行时缺陷阻断，真实 LLM API 验收 pending；
+- 记录日期：2026-12-16（初版）；T-1252 签核：2026-12-24；T-1260 换机复测：2026-12-24
+- 当前发布形态：**源码运行可用；四平台原生独立产物已真实构建（built），但发布状态全部仍为
+  blocked / 未发布**：未签名、未公证；真实 LLM API 验收 pending；`linux-x64` 原生产物 Web
+  E2E 仍被原生腿 Linux 专属崩溃阻断，其余平台也因签名/公证/API 验收未完成而不能发布；
   历史基线（2026-12-16）为 **preview / blocked**（Gate 0 No-Go，详见下方历史记录与
   `docs/独立EXE发布现状.md`）。
 - 受控阻断历史：Gate 0（T-0929）No-Go——类方法内 `生成`（YieldStmt）、对象式
   socket/selectors 方法链、`codecs.getincrementaldecoder` 链式工厂不被原生后端支持；
   批 A 30 文件中 11/30 通过、19 阻塞；批 B 异步组件依赖 `asyncio` 未解除。T-1249/T-1250/T-1251
-  已完成四平台真实构建，但原生运行时在 `组装注册表` 阶段的缺陷仍阻断 Web E2E（见第 1 节）。
+  已完成四平台真实构建；T-1253 已修复 macOS x64 原生独立产物 Web 启动阻断并完成实机
+  mock 流式/非流式验收（darwin-x64 Web E2E 通过）；T-1260 换机复测 Windows x64 新产物
+  Web mock E2E 通过（需保留 `OS=Windows_NT`），Linux x64 新产物在真实 Linux 内核与
+  FreeBSD Linux 兼容层均在写出端口文件后/首批请求后 SIGSEGV RC=-11（仍 blocked）。
 - 如实声明：当前**未产出**已签名/公证/可发布的原生安装包；未完成真实 LLM API 验收
   （本次签核环境 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` /
   `HARNESS_API_KEY` / `DEEPSEEK_API_KEY` 均未设置，仓库无 `.env`）；不伪造签名、公证、
   E2E 或 API 结果，不把 blocked/pending 写成已发布。
 
-## 1. 四平台签核矩阵（2026-12-24）
+## 1. 四平台签核矩阵（2026-12-24，T-1260 复测更新）
 
 | 平台 | 产物 | 字节 | sha256 | 构建 | 签名 / 公证 | 冒烟 / E2E | 发布状态 |
 | --- | --- | ---: | --- | --- | --- | --- | --- |
-| `linux-x64` | `lightharness-linux-x64` | `36090744` | `e18bcc46db12e07883fb4b85b696b3d671e5fbbd164823aa58295edf65a60ced` | built（FreeBSD Linux 兼容层，未在独立 Linux 内核复跑） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help` / `--cli version` 通过；Web E2E blocked（RC=139） | blocked（未签名/未发布） |
-| `windows-x64` | `lightharness-windows-x64.exe` | `36946432` | `e3a3f3a17c6a3f126d69bf3e98a2c369bed945156437bd49da0bd1c6ec963d8a` | built（win10 x64 实机） | Authenticode 签名 blocked（无证书/signtool，未签名） | `--help` / `--cli version` 通过；Web E2E blocked（0xC0000028） | blocked（未签名/未发布） |
-| `darwin-x64` | `lightharness-darwin-x64` | `35906288` | `3a78127b84847320f6c3cfdd43a87a23c534090acb92c24bd3b1b1a38ad25dbb` | built（macOS x64 实机） | Developer ID codesign + notarytool + stapler blocked（0 valid identities，未签名/未公证） | `--help` / `--cli version` 通过；Web E2E blocked（SIGBUS RC=-10） | blocked（未签名/未公证/未发布） |
-| `darwin-arm64` | `lightharness-darwin-arm64` | `29102486` | `8cd548d2f8af42943113f2ef762b3d78541ac704a850de9683c7995fa027b788` | built（LLVM 15.0.7 交叉编译） | Developer ID codesign + notarytool + stapler blocked（0 valid identities，未签名/未公证） | 架构/`otool -L` 已核对；运行验收 pending（待 arm64 实机） | blocked（未签名/未公证/未验证/未发布） |
+| `linux-x64` | `lightharness-linux-x64` | `36197832` | `a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6` | built（FreeBSD Linux 兼容层 T-1253 基线；已在真实 Linux 内核 Ubuntu 22.04 / Linux 6.6.95 复跑） | SHA-256 已记录；GPG 分离签名 pending（未提供） | `--help` / `--cli version` 通过；Web 端点部分轮次可返回 200，但进程写出端口文件后/首批请求后 SIGSEGV RC=-11，Web E2E blocked | blocked（未签名/未发布） |
+| `windows-x64` | `lightharness-windows-x64.exe` | `37058560` | `e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350` | built（Win10 x64 实机，T-1260 新产物） | Authenticode 签名 blocked（无证书/signtool，未签名） | `--help` / `--cli version` 通过；Web mock E2E 通过（需 `OS=Windows_NT`；3 轮自然退出 RC=0） | blocked（未签名/未发布） |
+| `darwin-x64` | `lightharness-darwin-x64` | `36021264` | `85f71438bd7ecfeb7acf9a1e892e185a5d84cd65ba981c72773dfa4279ff276f` | built（macOS x64 实机，T-1253 产物） | Developer ID codesign + notarytool + stapler blocked（0 valid identities，未签名/未公证） | `--help` / `--cli version` 通过；Web mock E2E passed_web_e2e（T-1253） | blocked（未签名/未公证/未发布） |
+| `darwin-arm64` | `lightharness-darwin-arm64` | `29102486` | `8cd548d2f8af42943113f2ef762b3d78541ac704a850de9683c7995fa027b788` | built（LLVM 15.0.7 交叉编译） | Developer ID codesign + notarytool + stapler blocked（0 valid identities，未签名/未公证） | 架构/`otool -L` 已核对；运行验收 pending（待 arm64 实机，不作为本卡硬前置） | blocked（未签名/未公证/未验证/未发布） |
 
 - 四平台产物 sha256 与各自 `docs/native_build_linux.md`、`docs/native_build_windows.md`、
   `docs/native_build_macos.md` 及构建机 `native-release-manifest.json` 一致；
@@ -33,9 +37,17 @@
 - 签名/公证：**blocked**（无证书与公证凭据）；`codesign -dv` 输出
   `code object is not signed at all`，`security find-identity -v -p codesigning` 为
   `0 valid identities found`；Windows Authenticode 与 macOS notarization/stapling 均未执行。
+- 已知原生腿缺陷（T-1260 实机复测登记）：
+  - Linux：`stdlib/选择器.light::新建选择器/探测就绪` 的原生 selectors Linux 路径在端口
+    文件写出后约 0.07~0.2 秒（甚至无请求时）SIGSEGV RC=-11；根因源码不在本卡允许路径，
+    需另开任务修复；Linux Web E2E 继续 blocked；
+  - Windows：未设 `HARNESS_ARTIFACT_DIR` 时 `artifact_dir` 缺省解析为父目录（5.2）；
+    `sessions/web_*.jsonl` 为 0 字节/`_index.json` 为空（5.3）；`获取脚本路径` 启动约
+    10~11 秒延迟（5.4）；均已写入 `docs/native_build_windows.md` 并保持发布 blocked。
 - 发布门禁：`python scripts/build_native_release.py --check --json` 返回 `ok=true`；
+  `python -m pytest -q tests/unit/test_native_release_signoff.py` 通过；
   `python scripts/ci/check_log_redaction.py --self-test` 输出 `OK`。
-- 结论：**未发布**；待 T-1253 等源码/运行时缺陷修复、各平台签名公证和真实 API 验收后再签核。
+- 结论：**未发布**；Linux 原生选择器崩溃修复、各平台签名公证和真实 API 验收完成后再签核。
 
 <!-- NATIVE_RELEASE_SIGNOFF_BEGIN -->
 ```json
@@ -51,8 +63,8 @@
   "platforms": {
     "linux-x64": {
       "artifact": "lightharness-linux-x64",
-      "bytes": 36090744,
-      "sha256": "e18bcc46db12e07883fb4b85b696b3d671e5fbbd164823aa58295edf65a60ced",
+      "bytes": 36197832,
+      "sha256": "a50da3fcc9f09328dfaef9a1d0c3ebefe75cf6815939a6ab8b88063d357a5fc6",
       "build": "built",
       "signing": "pending",
       "notarization": "not_applicable",
@@ -61,22 +73,22 @@
     },
     "windows-x64": {
       "artifact": "lightharness-windows-x64.exe",
-      "bytes": 36946432,
-      "sha256": "e3a3f3a17c6a3f126d69bf3e98a2c369bed945156437bd49da0bd1c6ec963d8a",
+      "bytes": 37058560,
+      "sha256": "e5dc92968cea7d85567d97bd2a222aa8a7ef18fdd485be655b1a75044bf60350",
       "build": "built",
       "signing": "blocked",
       "notarization": "not_applicable",
-      "smoke": {"help": "pass", "cli_version": "pass", "web_e2e": "blocked"},
+      "smoke": {"help": "pass", "cli_version": "pass", "web_e2e": "pass"},
       "release": "blocked"
     },
     "darwin-x64": {
       "artifact": "lightharness-darwin-x64",
-      "bytes": 35906288,
-      "sha256": "3a78127b84847320f6c3cfdd43a87a23c534090acb92c24bd3b1b1a38ad25dbb",
+      "bytes": 36021264,
+      "sha256": "85f71438bd7ecfeb7acf9a1e892e185a5d84cd65ba981c72773dfa4279ff276f",
       "build": "built",
       "signing": "blocked",
       "notarization": "blocked",
-      "smoke": {"help": "pass", "cli_version": "pass", "web_e2e": "blocked"},
+      "smoke": {"help": "pass", "cli_version": "pass", "web_e2e": "pass"},
       "release": "blocked"
     },
     "darwin-arm64": {
@@ -132,12 +144,14 @@
 
 ## 5. 已知边界与后续
 
-1. T-1249/T-1250/T-1251 产出的四平台产物均能通过 `--help` / `--cli version`，但 Web 模式
-   在 `组装注册表` 阶段被原生运行时缺陷阻断（当前目录名称遮蔽、原生生产挂载缺位、
-   失效 try/jmp_buf 栈帧，详见各平台构建文档与 T-1253）；修复前不能宣称 Web E2E 通过；
-2. T-1252 签核记录：缺少 Windows/macOS 签名证书、公证凭据与真实 API key，相关项按
-   blocked/pending 保留，不伪造；Linux x64 产物在 FreeBSD Linux 兼容层构建，尚未在独立
-   Linux 内核实机复跑；darwin-arm64 运行验收待 arm64 实机；
+1. T-1249/T-1250/T-1251 产出的四平台产物均能通过 `--help` / `--cli version`；T-1253 已修复
+   macOS x64 原生产物 Web 启动阻断并完成实机 mock 流式/非流式验收；T-1260 换机复测
+   Windows x64 新产物 Web mock E2E 通过（3 轮自然退出 RC=0，最小环境需保留 `OS=Windows_NT`），
+   Linux x64 新产物在真实 Linux 内核与 FreeBSD Linux 兼容层仍出现启动后/首批请求后
+   SIGSEGV RC=-11（不发请求也可在写出端口文件后约 0.07 秒复现），Linux Web E2E 继续 blocked；
+   详见 `docs/native_build_linux.md`、`docs/native_build_windows.md`、`docs/native_build_macos.md`；
+2. T-1252/T-1260 签核记录：缺少 Windows/macOS 签名证书、公证凭据与真实 API key，相关项按
+   blocked/pending 保留，不伪造；darwin-arm64 运行验收待 arm64 实机，不作为 T-1260 硬前置；
 3. 在具备 API key 的发布环境补做真实 LLM API 流式对话验收（脱敏记录），并完成签名/公证、
    ABI 基线与发布清单归档；
 4. 未签名、未公证、未发布状态不得对外称“已发布”；修复后重新执行签核并更新本文件。
