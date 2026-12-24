@@ -707,11 +707,19 @@ def test_native_web_e2e_health_webui_mock(built):
                 body = resp.read().decode("utf-8", "replace")
             assert reply in body
         except Exception as exc:  # noqa: BLE001
-            if proc.poll() in (-11, -6, 139, 134):
+            # T-1274：进程崩溃与请求失败之间有竞态——连接被拒时进程可能刚崩、
+            # proc.poll() 尚未反映退出码。先给进程最多 10s 收尾，再按崩溃码判 xfail。
+            rc_now = proc.poll()
+            if rc_now is None:
+                try:
+                    rc_now = proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    rc_now = None
+            if rc_now in (-11, -6, 139, 134):
                 pytest.xfail(
                     "T-1260 登记 / T-1274 定位根因的 Linux 原生腿崩溃：请求阶段 %s，"
                     "进程 rc=%s（light 编译器 try 栈泄漏）；详见 "
-                    "docs/native_build_linux.md §4.6" % (type(exc).__name__, proc.poll())
+                    "docs/native_build_linux.md §4.6" % (type(exc).__name__, rc_now)
                 )
             raise
 
