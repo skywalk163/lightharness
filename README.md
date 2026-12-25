@@ -233,6 +233,8 @@ python 运行.py examples/运行Web服务器.light
 | `DSH_BWRAP_BIN` / `DSH_JAIL_RUN_BIN` / `DSH_SANDBOX_EXEC_BIN` | 平台默认路径 | 覆盖各后端的沙箱运行器二进制路径；它们同时参与探测缓存键（换了就要 `清探测缓存()` 或重启） |
 | `DSH_JAIL_NETWORK` | `1` | FreeBSD jail 出网开关：默认联网（受控 NAT）；置 `0`/`false`/`no`/`off` 显式断网（等价 CLI `--no-network`），见下文「[FreeBSD jail 出网](#freebsd-jail-出网默认联网受控-nat显式断网)」 |
 | `DSH_JAIL_NET_SUBNET` / `DSH_JAIL_NET_GATEWAY` / `DSH_JAIL_NET_BRIDGE` | `10.0.10.0/24` / `10.0.10.1` / `bridge0` | 非默认 NAT 拓扑时覆盖；运行器会校验 pf nat 规则确实覆盖该子网，否则 fail-closed |
+| `HARNESS_LIGHT_CACHE_DIR` | `~/.lightharness/cache/light` | 纯 `.light` 模块编译产物（`marshal` 字节码）的磁盘缓存目录；`HARNESS_HOME` 设置时缺省跟随 `$HARNESS_HOME/cache/light`。源码或编译器变化自动失效，可随时删除；首次启动编译落盘，之后启动直接命中，大幅缩短启动时间 |
+| `LIGHT_NO_CACHE` / `NO_CACHE` / `HARNESS_LIGHT_CACHE` | — | 置 `LIGHT_NO_CACHE=1`、`NO_CACHE=1` 或 `HARNESS_LIGHT_CACHE=0` 时关闭磁盘编译缓存（仅进程内编译），用于排查缓存相关问题时回退旧行为 |
 
 示例：用真实模型启动且不自动开浏览器
 

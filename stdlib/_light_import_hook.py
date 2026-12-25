@@ -29,10 +29,14 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.abc
 import importlib.util
+import marshal
 import os
 import sys
+import tempfile
+import types
 
 __all__ = ['install', 'uninstall', 'LightFinder', 'LightLoader']
 
@@ -41,6 +45,15 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # 编译结果缓存：绝对路径 -> 生成的 Python 源码
 _CODE_CACHE: dict[str, str] = {}
+
+# T-1308：进程内代码对象缓存（(light_path, stdlib_dir) -> code object）
+_CODE_OBJ_CACHE: dict[tuple, types.CodeType] = {}
+
+# T-1308：磁盘编译缓存格式头 = 魔数 + 当前 Python 字节码 MAGIC_NUMBER
+_DISK_CACHE_HEADER = b'LHL1' + importlib.util.MAGIC_NUMBER
+
+# T-1308：编译器指纹缓存（进程内只算一次）
+_COMPILER_STAMP: str | None = None
 
 # 正在编译中的路径，防止循环导入导致无限递归
 _COMPILING: set[str] = set()
@@ -74,7 +87,156 @@ def _ensure_compiler_importable(stdlib_dir: str) -> None:
             sys.path.insert(0, cand)
 
 
-def _compile_light(light_path: str, stdlib_dir: str) -> str:
+def _disk_cache_disabled() -> bool:
+    """T-1308：磁盘编译缓存开关。LIGHT_NO_CACHE/NO_CACHE=1 或 HARNESS_LIGHT_CACHE=0 时禁用。"""
+    for name in ('LIGHT_NO_CACHE', 'NO_CACHE'):
+        if os.environ.get(name, '').strip().lower() in ('1', 'true', 'yes', 'on'):
+            return True
+    if os.environ.get('HARNESS_LIGHT_CACHE', '').strip().lower() in ('0', 'false', 'no', 'off'):
+        return True
+    return False
+
+
+def _cache_root() -> str:
+    """T-1308：磁盘缓存根目录（HARNESS_LIGHT_CACHE_DIR > HARNESS_HOME/cache/light > ~/.lightharness/cache/light）。"""
+    explicit = os.environ.get('HARNESS_LIGHT_CACHE_DIR', '').strip()
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    home = os.environ.get('HARNESS_HOME', '').strip()
+    base = (os.path.abspath(os.path.expanduser(home)) if home
+            else os.path.join(os.path.expanduser('~'), '.lightharness'))
+    return os.path.join(base, 'cache', 'light')
+
+
+def _compiler_stamp() -> str:
+    """T-1308：编译器指纹（Python 版本 + 编译器关键源文件内容/元数据，进程内只算一次）。
+
+    必须同时在「冷启动（即将编译）」与「热启动（纯命中，不 import 编译器）」下
+    得到同一个值，因此按 sys.path / LIGHT_MERGE 找 code_generator.py，不依赖
+    sys.modules 里已经导入编译器模块。
+    """
+    global _COMPILER_STAMP
+    if _COMPILER_STAMP is not None:
+        return _COMPILER_STAMP
+    h = hashlib.sha256()
+    h.update(('py:%s:%s\n' % (sys.version, getattr(importlib.util, 'MAGIC_NUMBER', b''))).encode('utf-8', 'replace'))
+    base_dir = None
+    search_dirs = list(sys.path)
+    env_root = os.environ.get('LIGHT_MERGE', '').strip()
+    if env_root:
+        search_dirs = [os.path.join(env_root, 'src')] + search_dirs
+    for p in search_dirs:
+        if not p:
+            continue
+        try:
+            cand = os.path.join(p, 'code_generator.py')
+            if os.path.isfile(cand):
+                base_dir = os.path.abspath(p)
+                break
+        except OSError:
+            continue
+    files = []
+    if base_dir:
+        for name in ('code_generator.py', 'light_parser_v3.py', 'parser_core.py',
+                     'parser_stmt.py', 'parser_expr.py', 'lexer.py'):
+            cand = os.path.join(base_dir, name)
+            if os.path.isfile(cand):
+                files.append(cand)
+    h.update(('base:%s\n' % (base_dir or '')).encode('utf-8', 'replace'))
+    for f in files:
+        try:
+            st = os.stat(f)
+            h.update(('%s:%d:%d\n' % (f, st.st_mtime_ns, st.st_size)).encode('utf-8', 'replace'))
+            with open(f, 'rb') as fh:
+                for chunk in iter(lambda: fh.read(65536), b''):
+                    h.update(chunk)
+        except OSError:
+            h.update(('%s:unreadable\n' % f).encode('utf-8', 'replace'))
+    _COMPILER_STAMP = h.hexdigest()[:32]
+    return _COMPILER_STAMP
+
+
+def _disk_cache_file(light_path: str, stdlib_dir: str, source: str) -> str:
+    """T-1308：缓存文件路径（按源码内容 + 路径 + stdlib 地板 + 编译器指纹寻址）。"""
+    h = hashlib.sha256()
+    h.update(b'LHLIGHT_DISK_CACHE_V1\0')
+    h.update(_compiler_stamp().encode('utf-8'))
+    h.update(b'\0')
+    h.update(os.path.abspath(light_path).encode('utf-8', 'surrogateescape'))
+    h.update(b'\0')
+    h.update(os.path.abspath(stdlib_dir).encode('utf-8', 'surrogateescape'))
+    h.update(b'\0')
+    h.update(hashlib.sha256(source.encode('utf-8')).digest())
+    key = h.hexdigest()
+    return os.path.join(_cache_root(), key[:2], key + '.lightc')
+
+
+def _load_disk_code(cache_file: str):
+    """T-1308：读磁盘缓存；任何损坏/格式不符都返回 None（调用方回退即时编译）。"""
+    try:
+        with open(cache_file, 'rb') as fh:
+            raw = fh.read()
+        if not raw.startswith(_DISK_CACHE_HEADER):
+            return None
+        obj = marshal.loads(raw[len(_DISK_CACHE_HEADER):])
+        if isinstance(obj, types.CodeType):
+            return obj
+    except Exception:
+        return None
+    return None
+
+
+def _store_disk_code(cache_file: str, code_obj) -> None:
+    """T-1308：原子写磁盘缓存（同目录临时文件 + os.replace）；任何失败静默忽略。"""
+    try:
+        d = os.path.dirname(cache_file)
+        os.makedirs(d, exist_ok=True)
+        payload = _DISK_CACHE_HEADER + marshal.dumps(code_obj)
+        fd, tmp = tempfile.mkstemp(prefix='.tmp-', suffix='.lightc', dir=d)
+        try:
+            with os.fdopen(fd, 'wb') as fh:
+                fh.write(payload)
+            os.replace(tmp, cache_file)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def _get_module_code(light_path: str, stdlib_dir: str):
+    """T-1308：取模块 code object（进程内缓存 → 磁盘缓存 → 即时编译并回填缓存）。"""
+    key = (os.path.abspath(light_path), os.path.abspath(stdlib_dir))
+    hit = _CODE_OBJ_CACHE.get(key)
+    if hit is not None:
+        return hit
+    source = None
+    cache_file = None
+    if not _disk_cache_disabled():
+        try:
+            with open(light_path, 'r', encoding='utf-8') as fh:
+                source = fh.read()
+            cache_file = _disk_cache_file(light_path, stdlib_dir, source)
+            code = _load_disk_code(cache_file)
+            if code is not None:
+                _CODE_OBJ_CACHE[key] = code
+                return code
+        except Exception:
+            cache_file = None
+    if source is None:
+        with open(light_path, 'r', encoding='utf-8') as fh:
+            source = fh.read()
+    generated = _compile_light(light_path, stdlib_dir, source=source)
+    code = compile(generated, key[0], 'exec')
+    if cache_file is not None:
+        _store_disk_code(cache_file, code)
+    _CODE_OBJ_CACHE[key] = code
+    return code
+
+
+def _compile_light(light_path: str, stdlib_dir: str, source: str | None = None) -> str:
     """把 .light 文件编译成 Python 源码（带缓存）。
 
     R108-B 修复：把 stdlib_dir 透传给 PythonCodeGenerator。
@@ -101,8 +263,9 @@ def _compile_light(light_path: str, stdlib_dir: str) -> str:
         from light_parser_v3 import LightParser
         from code_generator import PythonCodeGenerator
 
-        with open(light_path, 'r', encoding='utf-8') as fh:
-            source = fh.read()
+        if source is None:
+            with open(light_path, 'r', encoding='utf-8') as fh:
+                source = fh.read()
 
         module_ast = LightParser().parse(source)
         generated = PythonCodeGenerator(stdlib_dir=stdlib_dir).generate(module_ast)
@@ -210,10 +373,10 @@ class LightLoader(importlib.abc.Loader):
             )
         _COMPILING.add(key)
         try:
-            code = _compile_light(self.light_path, self.stdlib_dir)
+            code = _get_module_code(self.light_path, self.stdlib_dir)
             module.__file__ = self.light_path
             module.__light_source__ = self.light_path
-            exec(compile(code, self.light_path, 'exec'), module.__dict__)
+            exec(code, module.__dict__)
         finally:
             _COMPILING.discard(key)
 

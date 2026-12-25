@@ -6,6 +6,14 @@
 
 ## [未发布] — 2026-11-23
 
+### T-1308 启动提速：纯光明模块编译结果磁盘缓存（`_light_import_hook`）
+
+- **问题**：`python 运行.py examples/运行Web服务器.light` 每次启动都要即时解析/代码生成 200+ 个纯 `.light` 模块（`_CODE_CACHE` 仅进程内有效）；本机老 Mac（i5-1.6GHz）冷启动约 28s，FreeBSD 服务器因 CPU 快而体感不慢。
+- **改法**：`stdlib/_light_import_hook.py` 新增进程内 code object 缓存 + 进程外磁盘编译缓存（`marshal` 字节码 + `LHL1`/Python `MAGIC_NUMBER` 头），缓存键含源码 SHA-256、`light_path`、`stdlib_dir` 与编译器指纹（Python 版本 + 编译器关键源文件内容）；原子写盘，任何异常/损坏均静默回退即时编译。
+- **配置**：默认缓存目录 `~/.lightharness/cache/light`（可用 `HARNESS_LIGHT_CACHE_DIR` 覆盖，或跟随 `HARNESS_HOME/cache/light`）；`LIGHT_NO_CACHE=1` / `NO_CACHE=1` / `HARNESS_LIGHT_CACHE=0` 关闭。
+- **实测**：本机 Mac 冷启动 27.83s → 热启动 4.04s（约 7 倍，节省 ~24s）；首次启动仍会编译并落盘。
+- **判据**：`tests/test_T1308_startup_cache.py` 5 passed（冷/热命中、源码变更失效、关闭开关、缓存损坏回退、真实入口冷热启动）。
+
 ### T-1306 / T-1307 长任务自动续跑：撞 96 步上限自动起下一轮（对齐 dsh-v0.4.0-alpha.1）
 
 - **背景**：普通会话单轮撞 `max-steps`（缺省 96 步）就停下等用户点「继续」；对齐上游 `session-auto-resume` / `goal` 的续轮思路，补上「下一轮发起者」。
