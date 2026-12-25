@@ -6,6 +6,13 @@
 
 ## [未发布] — 2026-11-23
 
+### T-1306 / T-1307 长任务自动续跑：撞 96 步上限自动起下一轮（对齐 dsh-v0.4.0-alpha.1）
+
+- **背景**：普通会话单轮撞 `max-steps`（缺省 96 步）就停下等用户点「继续」；对齐上游 `session-auto-resume` / `goal` 的续轮思路，补上「下一轮发起者」。
+- **后端（T-1306）**：新增纯逻辑 `src/自动续跑.light`；`src/代理.light` 每轮结果补 `写类调用` 计数；`src/web服务器.light` 流式/非流式在 goal 不续时按 `max-steps` 自动续轮，默认 8 轮、范围 0..64、`自动续轮: 0` 或 `HARNESS_AUTO_CONTINUE_ROUNDS=0` 可关；连续 3 轮无写类调用即停；用户停止/`aborted`/`max-tokens`/`error`/`completed` 一律停。统计帧只增 `自动续轮`、`自动续轮上限` 两键；流式投 `{"种类":"自动续跑","轮次":k,"上限":m,"步数上限":N}` 帧。
+- **前端与提示（T-1307）**：`webui/app.js` 消费 `自动续跑` 帧显示「自动继续第 k/m 轮」；最终仍触顶时文案写明「已自动续跑 N 轮」并保留「继续」按钮；统计帧只增 `会话轮次`（会话级 `turn/start` 计数），顶栏/弹层轮次优先显示会话级、`轮次数` 旧口径不动；生产提示规划段补一句「阶段性进展简报」。
+- **判据**：`tests/test_T1306_auto_continue.py`、`tests/test_T1307_auto_continue_ui.py` 全绿；`tests/test_T0401_目标续跑.py`、`tests/test_T0407_收口接线.py`、`tests/test_T0454_前端可观测.py` 不回归。
+
 ### T-0923 GitHub Actions 2 红：显式安装 pnpm + 沙箱统一接受 Linux bwrap 后端（2026-12-16）
 
 - **现场**：run `49784139089`（`e6ae79e`）GitHub Ubuntu/Python 3.13 全量 `2 failed, 3543 passed, 23 skipped, 1 xfailed`，本地 `T-0916` 全绿。

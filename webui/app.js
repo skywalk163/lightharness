@@ -660,7 +660,7 @@
     if (sbDialogActionsEl) sbDialogActionsEl.hidden = (kind !== "context");
 
     if (kind === "activity") {
-      var turns = s ? pickStatNum(s, ["轮次数", "轮次", "累计轮次"]) : null;
+      var turns = s ? pickStatNum(s, ["会话轮次", "轮次数", "轮次", "累计轮次"]) : null;
       var cumSteps = s ? pickStatNum(s, ["累计步数"]) : null;
       if (cumSteps === null && s) cumSteps = pickStatNum(s, ["步数", "本轮步数"]);
       sbDialogValueEl.textContent =
@@ -912,7 +912,7 @@
     sbStatsSnapshot = s;
 
     // 段①：阶段/耗时由 renderPhase / updateTurnTimer 独占写入，这里只补轮次、步数、速率
-    var turns = s ? pickStatNum(s, ["轮次数", "轮次", "累计轮次"]) : null;
+    var turns = s ? pickStatNum(s, ["会话轮次", "轮次数", "轮次", "累计轮次"]) : null;
     var steps = s ? pickStatNum(s, ["步数", "本轮步数"]) : null;
     if (sbTurnsEl) sbTurnsEl.textContent = (turns === null) ? SB_PLACEHOLDER : String(Math.round(turns));
     if (sbStepsEl) sbStepsEl.textContent = (steps === null) ? SB_PLACEHOLDER : String(Math.round(steps));
@@ -968,8 +968,13 @@
     if (!reason) return;
     if (reason === "max-steps") {
       var steps = (typeof s["步数上限"] === "number") ? s["步数上限"] : "";
-      var row = addSystem("本轮达到步数上限" + (steps !== "" ? "（" + steps + " 步）" : "") +
-        "，已暂停。发送「继续」或 /goal 可接着跑。", false);
+      var autoRounds = (typeof s["自动续轮"] === "number") ? s["自动续轮"] : 0;
+      var stepsText = (steps !== "" ? "（" + steps + " 步）" : "");
+      var endText = (autoRounds > 0)
+        ? ("本轮达到步数上限" + stepsText + "，已自动续跑 " + autoRounds +
+           " 轮后仍触顶，已暂停。发送「继续」或 /goal 可接着跑。")
+        : ("本轮达到步数上限" + stepsText + "，已暂停。发送「继续」或 /goal 可接着跑。");
+      var row = addSystem(endText, false);
       if (row && row.appendChild) offerContinueButton(row);
     } else if (reason === "max-tokens") {
       addSystem("本轮输出被截断（达到输出上限）。发送「继续」可接着跑。", false);
@@ -3400,6 +3405,15 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
               if (!标题会话 || !sessionId || 标题会话 === sessionId) setSessionTitle(标题文本);
               if (window.Sidebar && 标题会话) Sidebar.updateTitleLocal(标题会话, 标题文本);
             }
+            continue;
+          }
+          // T-1307：自动续跑帧——max-steps 撞顶后服务端自动起下一轮，给用户一条进度系统行
+          if (json && json.种类 === "自动续跑") {
+            var acRound = (typeof json["轮次"] === "number") ? json["轮次"] : 0;
+            var acMax = (typeof json["上限"] === "number") ? json["上限"] : 0;
+            var acSteps = (typeof json["步数上限"] === "number" && json["步数上限"] > 0) ? json["步数上限"] : 0;
+            addSystem("已达步数上限，自动继续第 " + acRound + "/" + acMax + " 轮" +
+              (acSteps ? "（步数上限 " + acSteps + " 步）" : "") + "。", false);
             continue;
           }
           // E5：统计事件（无 choices，含 种类=统计）
