@@ -97,13 +97,14 @@ def _find_light_merge(lightplugin):
     explicit = os.environ.get('LIGHT_MERGE')
     if explicit:
         cands.append(explicit)
+    # T-1309：与 运行.py 同口径，同时存在时优先活跃的 light-merge 检出。
     for base in (os.path.dirname(ROOT), os.path.dirname(lightplugin or '')):
         if base:
-            cands.append(os.path.join(base, 'light'))
             cands.append(os.path.join(base, 'light-merge'))
+            cands.append(os.path.join(base, 'light'))
     cands += [
-        os.path.join(os.path.expanduser('~'), 'dswork', 'light'),
         os.path.join(os.path.expanduser('~'), 'dswork', 'light-merge'),
+        os.path.join(os.path.expanduser('~'), 'dswork', 'light'),
         '/home/skywalk/dswork/light',
     ]
     for c in cands:

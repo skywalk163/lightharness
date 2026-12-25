@@ -68,8 +68,11 @@ def _find_light_merge() -> str:
     if 显式:
         候选.append(显式)                                   # 显式指定永远最优先
     候选 += [
-        os.path.join(ROOT, '..', 'light'),                  # 本机布局：dswork/{light,lightharness}
+        # T-1309：同时存在时优先活跃的 light-merge 检出。旧 light 检出可能落后很多个
+        # 提交（缺 `类型名` 等新内建映射，生成裸调用 → 服务启动后 accept 立刻 NameError，
+        # 端口在听但网页打不开）；本机实测 light-merge 启动也更快。
         os.path.join(ROOT, '..', 'light-merge'),
+        os.path.join(ROOT, '..', 'light'),                  # 兼容只有 light 的布局
         os.path.join(ROOT, '..', 'duan-light-merge', 'light-merge'),
         os.path.join(ROOT, '..', '..', 'light'),
         r'G:\dswork\duan-light-merge\light-merge',          # 原 Windows 开发机，兜底

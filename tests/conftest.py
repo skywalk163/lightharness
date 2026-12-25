@@ -38,8 +38,10 @@ def _find_light_merge():
     if 显式:
         候选.append(显式)
     候选 += [
-        os.path.join(_ROOT, "..", "light"),                   # dswork/{light,lightharness}
+        # T-1309：与 运行.py 同步，同时存在时优先活跃的 light-merge 检出
+        # （旧 light 检出缺 类型名 等新内建映射，服务启动后 accept 会 NameError）。
         os.path.join(_ROOT, "..", "light-merge"),
+        os.path.join(_ROOT, "..", "light"),                   # 兼容只有 light 的布局
         os.path.join(_ROOT, "..", "duan-light-merge", "light-merge"),
         os.path.join(_ROOT, "..", "..", "light"),
         r"G:\dswork\duan-light-merge\light-merge",            # 原 Windows 开发机，兜底

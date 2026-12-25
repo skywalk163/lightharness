@@ -65,8 +65,9 @@ def _find_light_merge() -> str:
     if 显式:
         候选.append(显式)
     候选 += [
-        os.path.join(ROOT, '..', 'light'),
+        # T-1309：与 运行.py 同步，同时存在时优先活跃的 light-merge 检出。
         os.path.join(ROOT, '..', 'light-merge'),
+        os.path.join(ROOT, '..', 'light'),
         os.path.join(ROOT, '..', 'duan-light-merge', 'light-merge'),
         os.path.join(ROOT, '..', '..', 'light'),
         r'G:\dswork\duan-light-merge\light-merge',

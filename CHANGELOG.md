@@ -6,6 +6,13 @@
 
 ## [未发布] — 2026-11-23
 
+### T-1309 启动修复：同时存在 light / light-merge 时优先 light-merge 检出
+
+- **现象**：本机 `python 运行.py examples/运行Web服务器.light` 打印「web 服务已启动」但网页打不开。
+- **根因**：`运行.py::_find_light_merge` 把 `../light` 排在 `../light-merge` 前；本机 `../light` 是 2026-11-11 旧检出（落后 origin/main 254 提交），其 `src/code_generator.py` 缺 `类型名` 内建映射（T-0790），生成的 `stdlib/选择器.light` 落成裸调用 `类型名(e)`；启动后 accept 遇 EAGAIN 进 `是否愿等读` 抛 `NameError`，处理循环任务死掉，端口在听但无人响应。
+- **修复**：`运行.py`、`tests/conftest.py`、`scripts/互举反跑.py`、`tests/test_T1186_DSH真实生态.py` 四处编译器探测候选统一把 `light-merge` 放到 `light` 之前；显式 `LIGHT_MERGE` 仍最优先，只有 `light` 时行为不变。
+- **验证**：`tests/test_T1309_compiler_pick.py` 6 passed；本机用 light-merge 启动后 `/api/health` 返回 200、首页 200。
+
 ### T-1308 启动提速：纯光明模块编译结果磁盘缓存（`_light_import_hook`）
 
 - **问题**：`python 运行.py examples/运行Web服务器.light` 每次启动都要即时解析/代码生成 200+ 个纯 `.light` 模块（`_CODE_CACHE` 仅进程内有效）；本机老 Mac（i5-1.6GHz）冷启动约 28s，FreeBSD 服务器因 CPU 快而体感不慢。
