@@ -254,6 +254,29 @@ T-1279 修复并合入 light main `ced4c2c42`：codegen 维护词法活跃 try/w
 light 回归 `tests/unit/test_native_try_return_unwind.py` 7 passed；T-1279 修复后本仓最小复现
 `返回` 在 `尝试` 内 20 次循环 rc=0 输出 `OK`（原 xfail 门禁转为通过），未在 lightharness 内做越界绕过。
 
+### 4.7 T-1322 原生 HTTP 并发连接恢复（Windows 真原生实测；Linux 复跑待补）
+
+T-1321 修复原生协程调度公平性与 `创建任务` 句柄 `done()` 后，T-1322 在
+`stdlib/HTTP服务端.light::处理循环` 移除了 `原生运行时() != 真` 串行兜底：
+原生腿与 Python 腿统一每连接 `创建任务(处理连接(...))`，并用循环内局部
+`活动任务表` 按 `非 任务.done()` 裁剪（避免原生协程形参/属性克隆导致临时表与裁剪表脱节）；
+`并发模式=假` 仍保留为串行反跑开关。同步修复 `构造分块` 的十六进制长度：
+原生腿内建 `hex(14)` 返回大写 `"E"` 且无 `0x` 前缀（源腿为 `"0xe"`），原 `hex(n)[2:]`
+在原生腿得到空串 → chunk size 缺失、SSE 分片断流；改用双腿一致的
+`数值转十六进制小写` 后标准 chunked 解码通过。
+
+真原生编译/原生产物真跑（Windows 本机，`HARNESS_NATIVE_RUNTIME=1`）：
+`python -m pytest -q tests/unit/test_native_http_concurrency.py` → **5 passed**。
+时序证据（`-n 0 -s`）：2 个 `/slow`（1.2s）期间 health=0.019s、chat=0.118s、
+慢请求耗时 1.257s、重叠窗 0.819s；16 并发短请求全部 200 且总耗时 0.153s；
+SSE 首帧 0.000s、首末间隔 0.516s、流期间 health=0.025s；客户端中途断开后
+后续 21 请求全 200、`rc=0`、12 轮原生 `done()` 裁剪探针裁剪后存活 1；串行反跑开关
+`T1322_SERIAL=1` 下 slow=1.219s 时 health 被阻塞 0.985s（峰值=1）。
+回归：`tests/test_HTTP分块十六进制.py`、`tests/test_流式推流接线契约.py`、
+`tests/unit/test_native_gate0_vertical.py`、`tests/unit/test_native_event_loop_core.py`
+共 27 passed / 1 xpassed。Linux 原生产物复跑（fb98/真实 Linux 内核）尚未在本卡执行，
+口径仍以同门禁在 Linux 上复跑通过后为准。
+
 ## 5. 机器可读证据
 
 <!-- NATIVE_LINUX_EVIDENCE_BEGIN -->
@@ -308,5 +331,9 @@ light 回归 `tests/unit/test_native_try_return_unwind.py` 7 passed；T-1279 修
 - **未签名**：Linux 目前只有 SHA-256，GPG 分离签名 pending（无密钥）；不伪造签名。
 - **真实 LLM API 验收 pending**：仅 `HARNESS_WEB_MOCK=1` 轻量 mock，本机无 API key；
   不伪报已验证真实模型链路。
+- **T-1322 原生 HTTP 并发门禁 Linux 侧复跑 pending**：Windows 真原生编译/运行已 5 passed
+  （并发/SSE/断开/裁剪/串行反跑，见 §4.7），Linux 原生产物尚未重跑；另：原生协程形参按值
+  克隆（T-1321 已知语义边界），服务端字段计数/`停止()` 跨协程对象不共享，本卡未改 light 源码，
+  测试改用模块级全局观测；后续如需原生完整可观测计数应另开 light 运行时卡。
 - 发布状态仍 **blocked**：未签名/未公证/真实 LLM API pending；本记录不把源码腿结果冒充原生产物，
   也不把 x64 产物冒充其它架构；不伪报通过。

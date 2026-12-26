@@ -21,7 +21,8 @@
 3. Python 腿回归：运行.py 探针经 内置核心字典.字典值列表 求和；导入钩子下
    内置核心字典 仍走 .light 本源；src/总入口.py 不存在（Python 腿走 .light）；
 4. 原生探针：`从 内置核心字典 导入 字典值列表` 名字解析 + 原生编译通过
-   （运行期 `表.values()` 原生返回 空 属编译侧缺口，如实记录不强求）；
+   + 运行期返回真实值（T-1340 修掉 字典值列表 的 list()/.values() 原生缺口后，
+   LEN=2、SUM=3 与 Python 腿一致）；
 5. 消费方复测：`src/web服务器.light` 不再报 字典值列表（T-1115 已补 读取行，
    复测结果如实断言当前状态）。
 """
@@ -112,7 +113,16 @@ def test_structure_import_exports_and_lf():
     export_line = [ln for ln in d.splitlines() if ln.strip().startswith("导出 ")]
     assert export_line and "字典值列表" in export_line[0], "内置核心字典 导出缺 字典值列表"
     assert "段落 字典值列表(" in d, "内置核心字典 缺 字典值列表 实现段落"
-    assert "values()" in d[d.find("段落 字典值列表("):d.find("段落 字典值列表(") + 200]
+    impl_start = d.find("段落 字典值列表(")
+    impl_end = d.find("段落 字典项列表(")
+    assert impl_end > impl_start
+    impl = d[impl_start:impl_end]
+    assert "遍历 键 之 映射:" in impl and "结果.追加(映射[键])" in impl, (
+        "字典值列表 应为遍历键构造的纯光明实现（T-1340）：" + impl
+    )
+    assert "list(" not in impl and "values()" not in impl, (
+        "字典值列表 不得回退到原生 list()/.values() 缺口：" + impl
+    )
 
     for p in (ENTRY_LIGHT, DICT_LIGHT, __file__):
         _assert_lf(p)
@@ -219,11 +229,9 @@ def test_python_leg_hook_resolves_core_dict_light():
 def test_native_probe_dict_values_import_compiles(tmp_path):
     """T-1116 可选小探针：编译 `从 内置核心字典 导入 字典值列表` 并调用。
 
-    实测（2026-12-19）：探针可编译、可运行（rc=0），但运行期
-    `字典值列表({"a":1,"b":2})` 返回 `[null]`（LEN=1）；根因是原生腿
-    `表.values()` 方法返回 空（同探针实测 `表.keys()` 正常返回 `["a","b"]`、
-    `长(表)=2`）。属编译侧 dict.values 方法缺口（light 仓），本卡范围外，
-    如实记录不强求；故此处只钉「导入名解析 + 原生编译通过」。
+    历史（2026-12-19）运行期 `字典值列表({"a":1,"b":2})` 返回 `[null]`（LEN=1），
+    根因是 `list(...)` 与原生 `表.values()` 缺口；T-1340 改为遍历键构造后，
+    原生运行期应返回真实值：LEN=2、SUM=3，与 Python 腿一致。
     """
     src = tmp_path / "probe_dict_values.light"
     src.write_text(_PROBE, encoding="utf-8", newline="\n")
@@ -233,7 +241,15 @@ def test_native_probe_dict_values_import_compiles(tmp_path):
     )
     assert os.path.isfile(exe) and os.path.getsize(exe) > 0
     proc = dt.run_native(exe, timeout=120)
-    assert proc.returncode == 0, (proc.stdout + proc.stderr)[-1200:]
+    out = (proc.stdout or "") + (proc.stderr or "")
+    assert proc.returncode == 0, out[-1200:]
+    kv = {}
+    for ln in out.splitlines():
+        if "=" in ln and not ln.startswith(" "):
+            k, v = ln.split("=", 1)
+            kv[k.strip()] = v.strip()
+    assert kv.get("LEN") == "2", out[-1200:]
+    assert kv.get("SUM") == "3", out[-1200:]
 
 
 # ---------------------------------------------------------------------------
