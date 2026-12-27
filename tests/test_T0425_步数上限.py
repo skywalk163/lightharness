@@ -245,7 +245,10 @@ def test_端到端步数上限生效且统计帧回报(tmp_path):
             'HARNESS_HOME': str(work), 'HARNESS_WEB_NO_OPEN': '1', 'HARNESS_WEB_MOCK': '0',
             'HARNESS_ENDPOINT': f'http://127.0.0.1:{llm_port}', 'HARNESS_API_KEY': 'k',
             'HARNESS_MODEL': 'mock', 'HARNESS_PORT_FILE': str(work / 'port'),
-            'HARNESS_WEB_LIFETIME': '300', 'HARNESS_WEB_TOKEN': 'tok',
+            # T-1332：三服务并行启动后各自排队，第三套服务的 96 步缺省对话往往在
+            # 前两套之后才跑；FreeBSD 0.88 单跑整条用例约 345s，300s 寿命会在流式
+            # 返回中途自动退出并表现为 IncompleteRead。测试只验证步数上限，不验证寿命。
+            'HARNESS_WEB_LIFETIME': '1200', 'HARNESS_WEB_TOKEN': 'tok',
         })
         env.update(env_extra)
         proc = subprocess.Popen(
