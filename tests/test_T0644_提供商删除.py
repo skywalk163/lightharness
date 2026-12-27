@@ -143,7 +143,7 @@ _LIGHT = r'''
   设 根 为 路径连接(基, "t0644_root")
   设 环境路径 为 路径连接(基, "t0644.env")
   # 当前模型元数据：probe 不是当前来源，current-route 是
-  设 元数据 为 ["configured": 1, "mock": 0, "model": "deepseek-chat", "endpoint": "https://api.deepseek.com", "has_key": 0]
+  设 元数据 为 ["configured": 1, "mock": 0, "model": "deepseek-chat", "endpoint": "https://api.deepseek.com/chat/completions", "has_key": 0]
   等待 起服务(根, 基, 元数据)
 
   # a. POST 两个自定义提供商；GET 行里 可删除 必须为真
@@ -204,7 +204,7 @@ _LIGHT = r'''
   设 cfg 为 等待 请求("GET", "/api/config", "")
   设 cfg体 为 解析JSON(cfg["体"])
   断言相等(cfg体["model"], "deepseek-flash", "当前模型未切回内置")
-  断言相等(cfg体["endpoint"], "https://api.deepseek.com", "当前端点未切回内置")
+  断言相等(cfg体["endpoint"], "https://api.deepseek.com/chat/completions", "当前端点未切回内置")
   设 环境末 为 读取文件(环境路径)
   断言真(环境末.find("CURRENT_ROUTE_API_KEY=") < 0, "当前 provider 凭据未清")
   断言真(环境末.find("OPENAI_MODEL=deepseek-flash") >= 0, ".env 未回写内置模型")
@@ -221,7 +221,7 @@ _LIGHT = r'''
 
   # f. 反跑红线：重启后两行都不复活
   全局服务.停止()
-  等待 起服务(根, 基, ["configured": 0, "mock": 0, "model": "deepseek-flash", "endpoint": "https://api.deepseek.com", "has_key": 0])
+  等待 起服务(根, 基, ["configured": 0, "mock": 0, "model": "deepseek-flash", "endpoint": "https://api.deepseek.com/chat/completions", "has_key": 0])
   设 g3 为 等待 请求("GET", "/api/settings/providers", "")
   断言相等(g3["状态"], 200, "重启后GET_200")
   断言真(g3["体"].find("probe-route") < 0, "重启后 probe-route 复活")
@@ -354,7 +354,7 @@ def test_d_删当前模型先切回内置(behavior):
     assert "deepseek-official" in msg["消息"] and "已切回" in msg["消息"], msg
     cfg = json.loads(_line(out, "CONFIG_FINAL="))
     assert cfg["model"] == "deepseek-flash", cfg
-    assert cfg["endpoint"] == "https://api.deepseek.com", cfg
+    assert cfg["endpoint"] == "https://api.deepseek.com/chat/completions", cfg
 
 
 def test_e_env无关凭据行保留且只删目标行(behavior):

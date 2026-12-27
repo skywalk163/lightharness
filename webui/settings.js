@@ -563,22 +563,9 @@
     var provs = 模型页提供商行(model, ST.providers);
     for (var i = 0; i < provs.length; i++) {
       var p = provs[i] || {};
-      var cred = p["凭据"] || {};
-      var configured = (cred["configured"] === true || cred["configured"] === "真");
-      var dotClass = configured ? "is-ok" : "is-missing";
-      var dotAria = configured ? "API 密钥已配置" : "API 密钥缺失";
-      var canDel = (p["可删除"] === true || p["可删除"] === "真");
-      // §2.2：provider 行 = 显示名 + route + 凭据圆点 + 可删除才出删除 + 已声明才出「自定义」标签
-      var 已声明 = (p["已声明"] === true || p["已声明"] === "真");
-      h += '<div class="settings-model-provider" data-provider="' + esc(p["provider"] || "") + '">' +
-        '<span class="settings-cred-dot ' + dotClass + '" aria-label="' + esc(dotAria) + '"></span>' +
-        '<span class="settings-model-provider-name">' + esc(p["显示名"] != null ? p["显示名"] : p["provider"]) + "</span>" +
-        '<span class="settings-model-provider-id">' + esc(p["provider"] || "") + "</span>" +
-        (已声明 ? '<span class="settings-badge settings-badge-custom">自定义</span>' : "") +
-        '<span class="settings-model-provider-actions">' +
-        '<button type="button" class="settings-line-btn settings-model-edit-btn">编辑</button>' +
-        (canDel ? '<button type="button" class="settings-sc-btn settings-model-del-btn">删除</button>' : "") +
-        "</span></div>";
+      // T-1346：真实模型页复用同一套 渲染提供商行（含 settings-provider-row /
+      //   settings-provider-del 类名与「删除中…」禁用态、行内错误），避免两套类名脱节。
+      h += 渲染提供商行(p, true);
       h += 渲染提供商编辑卡(p, model);
     }
     // R108-G：发现候选弹窗叠加（同一视图状态驱动；候选为真实数组且非空才叠加，避免失败后空 overlay 挡住表单）
@@ -987,7 +974,8 @@
   }
 
   // 渲染提供商行(p) -> 显示名 + route + 凭据圆点 + 可删除才出删除 + 已声明才出「自定义」标签
-  function 渲染提供商行(p) {
+  // T-1346：带编辑=true 时同时输出「编辑」按钮（真实模型页复用本函数，与实际点击分派同一套类名）。
+  function 渲染提供商行(p, 带编辑) {
     var 凭据 = p["凭据"] || {};
     var configured = (凭据["configured"] === true || 凭据["configured"] === "真");
     var dotClass = configured ? "is-ok" : "is-missing";
@@ -1004,7 +992,8 @@
       '<span class="settings-model-provider-id">' + esc(p["provider"] || "") + "</span>" +
       (自定义 ? '<span class="settings-badge settings-badge-custom">自定义</span>' : "") +
       '<span class="settings-model-provider-actions">';
-    if (可删) h += '<button type="button" class="settings-sc-btn settings-provider-del"' +
+    if (带编辑) h += '<button type="button" class="settings-line-btn settings-model-edit-btn">编辑</button>';
+    if (可删) h += '<button type="button" class="settings-sc-btn settings-provider-del settings-model-del-btn"' +
       (删除中 ? ' disabled aria-disabled="true"' : "") + ">" +
       (删除中 ? "删除中…" : "删除") + "</button>";
     h += "</span></div>";
@@ -1529,13 +1518,15 @@
     ST.providersView["提交中"] = true;
     renderContent();
     var 模型集 = Array.isArray(模型表) ? 模型表.slice() : [];
-    var 目标模型 = 模型集[0] || route;
+    // T-1346：与后端口径一致 —— 模型列表为空时后端回退到默认模型 deepseek-flash（不是 route）
+    var 目标模型 = 模型集[0] || "deepseek-flash";
     var 载荷 = 组装提供商载荷({
       route: route, base: base, key: key, display: display, api: api0, 设当前: 设当前
     }, 模型集);
     var 发起提交 = function () {
       api("POST", "/api/settings/providers", 载荷)
         .then(function (res) {
+          var 实际模型 = (res && (res["当前模型"] || res["model"])) ? (res["当前模型"] || res["model"]) : 目标模型;
           ST.providersView["提交中"] = false;
           ST.providersView["提交错误"] = "";
           ST.providersView["baseURL"] = "";
@@ -1551,7 +1542,7 @@
           ST.providersView["采纳错误"] = "";
           暂存密钥 = ""; // 提交成功即清，绝不长期驻留
           if (res && (res["已设为当前"] === true || res["已设为当前"] === "真")) {
-            ST.providersView["切换提示"] = "当前模型已切换为 " + 目标模型;
+            ST.providersView["切换提示"] = "当前模型已切换为 " + 实际模型;
           }
           return api("GET", "/api/settings/providers");
         })
@@ -1627,7 +1618,8 @@
   // → 成功后重拉 GET /providers + renderContent()；失败把逐字消息写进该行错误位。
   // 删除中按钮 disabled + 「删除中…」，防重复点击；服务端回「已切换内置」必须显式提示。
   function onProviderDelete(btn) {
-    var row = btn && btn.closest ? btn.closest(".settings-provider-row") : null;
+    // T-1346：同时兼容两套行类名（真实模型页复用 渲染提供商行 后两者都在）
+    var row = btn && btn.closest ? btn.closest(".settings-provider-row, .settings-model-provider") : null;
     if (!row) return;
     var route = String(row.getAttribute("data-provider") || "");
     if (!route || !ST.providersView) return;
@@ -2312,13 +2304,14 @@
     if (t.closest(".settings-fetch-all")) { onFetchAll(); return; }
     if (t.closest(".settings-fetch-none")) { onFetchNone(); return; }
     if (t.closest(".settings-fetch-adopt")) { onFetchAdopt(t.closest(".settings-fetch-adopt")); return; }
-    if (t.closest(".settings-provider-del")) {
+    if (t.closest(".settings-provider-del, .settings-model-del-btn")) {
       // T-0638 契约保留此处 confirm 逐字文案；确认后才交给 onProviderDelete 真删
-      var pRow = t.closest(".settings-provider-row");
+      var pRow = t.closest(".settings-provider-row, .settings-model-provider");
       var prov = pRow ? pRow.getAttribute("data-provider") : "";
       var 已确认 = true;
       if (prov && window.confirm) 已确认 = window.confirm("删除 " + prov + "？");
       if (已确认) onProviderDelete(t.closest(".settings-provider-del"));
+      if (已确认 && !t.closest(".settings-provider-del")) onProviderDelete(t.closest(".settings-model-del-btn"));
       return;
     }
   }
@@ -2919,7 +2912,9 @@
     模拟模型预设: 取模拟模型预设,
     解析模型列表: 解析模型列表,
     模型页提供商行: 模型页提供商行,
-    提供商模型行: 提供商模型行
+    提供商模型行: 提供商模型行,
+    // T-1346：真实点击分派入口（供 node 判据驱动 renderModelHtml → 点击 → DELETE）
+    点击分派: onContentClick
   };
 
   // R108-G：C / F 线纯渲染导出点（.scratch/r108g_assert.mjs 驱动用）
