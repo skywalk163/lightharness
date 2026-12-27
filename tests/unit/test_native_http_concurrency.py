@@ -83,6 +83,7 @@ _SERVER_SRC = r'''导入 socket
     字典设置(观测, "峰值", 当前)
   设 路径 为 请求["路径"]
   如果 路径 == "/api/health":
+    字典设置(观测, "就绪", 1)
     字典设置(观测, "当前并发", 字典获取(观测, "当前并发", 1) - 1)
     字典设置(观测, "完成数", 字典获取(观测, "完成数", 0) + 1)
     返回 ["状态": 200, "头": ["Content-Type": "application/json; charset=utf-8"], "体": "{\"status\":\"ok\"}"]
@@ -114,6 +115,10 @@ _SERVER_SRC = r'''导入 socket
     设 服务.并发模式 为 假
   设 寿命 为 转浮点(环境变量("T1322_LIFE", "3.0"))
   设 循环任务 为 创建任务(处理循环(服务))
+  # T-1332：寿命从「首次 /api/health 命中」开始计时，避免机器繁忙时
+  # 就绪探测耗时（可能数秒）吃掉整个寿命，导致后续请求被提前停服误判。
+  当 字典获取(观测, "就绪", 0) == 0:
+    等待 异步睡眠(0.02)
   设 已过 为 0.0
   当 已过 < 寿命:
     等待 异步睡眠(0.05)
@@ -224,8 +229,14 @@ def _start_server(exe, tmp_path, *, serial=False, life=3.0):
         PYTHONIOENCODING="utf-8",
     )
     log_fh = open(log_path, "wb")
+    # T-1332：POSIX 下 light 原生 runtime 的 socket.send 用 flags=0（未带 MSG_NOSIGNAL），
+    # 客户端 RST 断开后服务端再写会触发 SIGPIPE 直接杀进程（rc=-13）。Python 解释器默认把
+    # SIGPIPE 置为 SIG_IGN；subprocess 默认 restore_signals=True 会在子进程恢复 SIG_DFL。
+    # 这里显式 restore_signals=False 让原生服务端继承 SIG_IGN（send 返回 EPIPE 由 连接中断 捕获），
+    # 断言口径不变；light runtime 侧后续应改为 MSG_NOSIGNAL 或启动时忽略 SIGPIPE。
     proc = subprocess.Popen([str(exe)], cwd=str(tmp_path), env=env,
-                            stdout=log_fh, stderr=subprocess.STDOUT)
+                            stdout=log_fh, stderr=subprocess.STDOUT,
+                            restore_signals=False)
     # 就绪探测：用真实 /api/health 重试（避免半开空连接污染错误计数）
     deadline = time.monotonic() + 20.0
     last_err = None

@@ -191,16 +191,16 @@ def test_录制回放mock本地服务器可被原生产物调用且不访问外�
 
 def test_终版清单与主线文件数一致且每文件有批次():
     data = _load_json("inventory_55.json")
-    assert data["total_files"] == 51
-    assert data["src_files"] == 30 and data["stdlib_files"] == 21
-    assert data["scanned_total_light"] == 384
+    assert data["total_files"] == 45
+    assert data["src_files"] == 27 and data["stdlib_files"] == 18
+    assert data["scanned_total_light"] == 387
     files = data["files"]
-    assert len(files) == 51
-    assert len({f["path"] for f in files}) == 51
-    assert sum(1 for f in files if f["dir"] == "src") == 30
-    assert sum(1 for f in files if f["dir"] == "stdlib") == 21
+    assert len(files) == 45
+    assert len({f["path"] for f in files}) == 45
+    assert sum(1 for f in files if f["dir"] == "src") == 27
+    assert sum(1 for f in files if f["dir"] == "stdlib") == 18
     assert set(data["batch_counts"]) == {"批0", "批A", "批B", "批C", "批D"}
-    assert sum(data["batch_counts"].values()) == 51
+    assert sum(data["batch_counts"].values()) == 45
     counted = {}
     for f in files:
         assert f["path"].endswith(".light")
@@ -217,7 +217,7 @@ def test_终版清单与主线文件数一致且每文件有批次():
     assert counted == data["batch_counts"]
     # 脚本重跑结果与 fixture 一致
     live = inv.build(ROOT)
-    assert live["total_files"] == 51
+    assert live["total_files"] == 45
     live_map = {f["path"]: (f["batch"], f["disposal"]) for f in live["files"]}
     doc_map = {f["path"]: (f["batch"], f["disposal"]) for f in files}
     assert live_map == doc_map
@@ -231,9 +231,9 @@ def test_0c报告覆盖清单与开发环境自检():
     for f in data["files"]:
         assert "`%s`" % f["path"] in text
     for marker in ("开发环境自检清单", "行尾", "TMP/TEMP", "编译器路径", "light-merge 路径",
-                   "录制-回放 LLM mock", "真后端行为基线", "终版 51 文件清单"):
+                   "录制-回放 LLM mock", "真后端行为基线", "终版 45 文件清单"):
         assert marker in text, marker
-    assert "去重后真依赖 = 51 文件（src 30 + stdlib 21）" in text
+    assert "去重后真依赖 = 45 文件（src 27 + stdlib 18）" in text
 
 
 def test_开发环境自检_行尾与工具链():

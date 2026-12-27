@@ -185,6 +185,9 @@ class _Server:
             'HARNESS_MODEL': 'mock',
             # 小窗口 + 小步数上限：一次长任务就会既压缩又撞步数上限（现场同款收口）
             'HARNESS_MODEL_CONTEXT_WINDOW': '200', 'HARNESS_MAX_STEPS': '8',
+            # T-1306 起默认开启自动续轮（撞 max-steps 会自动起下一轮）；本用例验证的是
+            # 单轮压缩后继续与统计帧结束原因，显式关闭自动续轮以隔离该行为。
+            'HARNESS_AUTO_CONTINUE_ROUNDS': '0',
         })
         self._log = open(self.log_path, 'w', encoding='utf-8')
         self.proc = subprocess.Popen([sys.executable, RUNNER, SERVER_SCRIPT],

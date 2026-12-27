@@ -260,7 +260,10 @@ def test_端到端步数上限生效且统计帧回报(tmp_path):
                 except Exception:
                     time.sleep(0.25)
             assert port, '服务没起来'
-            body = {'messages': [{'role': 'user', 'content': '一直跑别停'}], 'stream': True}
+            # T-1306 起默认开启自动续轮（撞 max-steps 会继续起下一轮，最多 8 轮）；
+            # 本用例只验证「单轮最大步数」契约，显式关掉自动续轮以隔离行为。
+            body = {'messages': [{'role': 'user', 'content': '一直跑别停'}], 'stream': True,
+                    '自动续轮': 0}
             body.update(body_extra)
             req = urllib.request.Request(
                 f'http://127.0.0.1:{port}/v1/chat/completions',

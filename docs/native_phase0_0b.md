@@ -1,7 +1,7 @@
 # Phase 0 · 0b 报告：入口传递闭包差集、根因归类、能力缺口与复议判定
 
-生成日期：2026-12-20（T-1134 对齐主线；历史基线 2026-12-16）  
-任务：T-0925  
+生成日期：2026-12-27（T-1332 对齐当前主线；历史基线 2026-12-20）
+任务：T-0925
 依赖：0a 真编译三桶（`docs/native_phase0_0a.md` JSON 附录）；脚本 `scripts/ci/native_closure_diff.py`。
 
 ## 1. 入口闭包口径与结果
@@ -12,15 +12,15 @@
 
 | 入口 | 闭包模块数 | src 模块 | stdlib 模块 | 复用外部门面 |
 |---|---:|---:|---:|---:|
-| `总入口` | 129 | 95 | 26 | 8 |
-| `运行Web服务器` | 166 | 123 | 32 | 11 |
-| **两入口并集（去重）** | **166** | — | — | **11** |
+| `总入口` | 130 | 95 | 27 | 8 |
+| `运行Web服务器` | 168 | 125 | 33 | 10 |
+| **两入口并集（去重）** | **168** | — | — | **10** |
 
-- 闭包内项目模块共 155 个；复用的外部门面：errno、os、re、selectors、socket、subprocess、sys、threading、time、uuid工具、字符串工具。
+- 闭包内项目模块共 158 个；复用的外部门面：os、re、selectors、socket、subprocess、sys、threading、time、uuid工具、字符串工具。
 
 ## 2. 闭包模块三分类
 
-**闭包模块总数 = 166；必须纯光明化 = 16；需降级桩替入闭包 = 7；已原生可编 = 143。**
+**闭包模块总数 = 168；必须纯光明化 = 16；需降级桩替入闭包 = 7；已原生可编 = 145。**
 
 ### 2.1 必须纯光明化的最小模块集（16 个）
 
@@ -57,9 +57,9 @@
 
 降级处置口径（D3 预设）：批0 模块以接口同形的纯光明桩替入闭包（如沙箱隔离统一禁用/降级实现，安全默认写死）；批D 模块按降级处置并只做边界验证。
 
-### 2.3 已原生可编（143 个）
+### 2.3 已原生可编（145 个）
 
-errno、os、re、selectors、socket、subprocess、sys、threading、time、uuid工具、字符串工具、_动态加载、acp内容、bash渲染、cli外壳、mcp接线、web_请求辅助、上下文、主目录路径、交付呈现、代理、代理团队、令牌估算、令牌计量、任务控制、会话、会话持久化根、会话格式、会话细节、会话队列、侦察预算、凭据、凭据链、协议深化、压缩、压缩命令、压缩摘要器、压缩策略、压缩配套、双端队列、启动配置、团队工具、子进程、字符串增强、字符串替换编辑器、定时、实时流、客户端、宿主IO、宿主默认后端、工作区路径、工作目录、工具_作业、工具_写文件、工具_搜索文件、工具_编辑文件、工具_网页、工具_读文件、工具执行、工具面装配、应用补丁、待办、快捷键、技能清单、技能目录、抓取策略、持久化、提供商枢纽、提示_MCP段、提示_协作段、提示_技能段、提示_权限段、提示_环境段、提示_纪律段、插件启停、插件执行、插件管理、插件面板、搜索提供商、文件系统工具、时间上下文、智能体指令、权限、核心工具、模型信息、模型目录、步数上限、沙箱升级、沙箱策略、流、消息、溢出、生产挂载、目标工具、目标折叠、目标续跑、目标轮驱动、系统提示、网络钩子GitHub、计划工具、计划模式、认证、设置引导、设置插件页、设置模型页、设置生效、设置页、设置页深化、设置预设页、遥测、重复提醒、钩子协议、预设、预设切换、预设挂载过滤、预设深化、预设组合、HTTP、JSON、JSON核心、SSE、临时文件、信号、内置核心列表、内置核心判型、内置核心字典、内置核心字符串、内置核心系统、内置核心转换、哈希、外部命令、操作系统、数学、文件流、文件系统、时间管理、正则表达式、环境、系统接口、线程、编码解码、路径运算、随机
+os、re、selectors、socket、subprocess、sys、threading、time、uuid工具、字符串工具、_动态加载、acp内容、bash渲染、cli外壳、mcp接线、web_请求辅助、上下文、主目录路径、交付呈现、代理、代理团队、令牌估算、令牌计量、任务控制、会话、会话持久化根、会话格式、会话细节、会话队列、侦察预算、凭据、凭据链、协议深化、压缩、压缩命令、压缩摘要器、压缩策略、压缩配套、原生入口、双端队列、启动配置、团队工具、子进程、字符串增强、字符串替换编辑器、定时、实时流、客户端、宿主IO、宿主默认后端、工作区路径、工作目录、工具_作业、工具_写文件、工具_搜索文件、工具_编辑文件、工具_网页、工具_读文件、工具执行、工具面装配、应用补丁、待办、快捷键、技能清单、技能目录、抓取策略、持久化、提供商枢纽、提示_MCP段、提示_协作段、提示_技能段、提示_权限段、提示_环境段、提示_纪律段、插件启停、插件执行、插件管理、插件面板、搜索提供商、文件系统工具、时间上下文、智能体指令、权限、核心工具、模型信息、模型目录、步数上限、沙箱升级、沙箱策略、流、消息、溢出、生产挂载、目标工具、目标折叠、目标续跑、目标轮驱动、系统提示、网络钩子GitHub、自动续跑、计划工具、计划模式、认证、设置引导、设置插件页、设置模型页、设置生效、设置页、设置页深化、设置预设页、遥测、重复提醒、钩子协议、预设、预设切换、预设挂载过滤、预设深化、预设组合、HTTP、JSON、JSON核心、SSE、errno、临时文件、信号、内置核心列表、内置核心判型、内置核心字典、内置核心字符串、内置核心系统、内置核心转换、哈希、外部命令、操作系统、数学、文件流、文件系统、时间管理、正则表达式、环境、系统接口、线程、编码解码、路径运算、随机
 
 ## 3. 其它错误桶根因归类（0a 统计）
 
@@ -68,9 +68,9 @@ errno、os、re、selectors、socket、subprocess、sys、threading、time、uui
 
 ## 4. 能力缺口清单
 
-### 4.1 缺失门面模块（12 个）
+### 4.1 缺失门面模块（9 个）
 
-asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shutil、signal、struct、tempfile
+codecs、ctypes、importlib、locale、resource、shutil、signal、struct、tempfile
 
 ### 4.2 0a 暴露的缺失 builtin/runtime 符号（0 个）
 
@@ -80,24 +80,24 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
 
 - 量化复议判定：**未触发复议**（必须纯光明化 16 / 阈值 70；语句类型 0 / 阈值 30）。
 - 结论：未触发复议：按原计划进批 0 / Gate 0，并在重新估算点复核批 A/B 量级
-- 批次分布：{"批A": 27, "批D": 4, "批B": 11, "批0": 7, "批C": 2}
+- 批次分布：{"批A": 27, "批D": 4, "批B": 5, "批0": 7, "批C": 2}
 - 建议会话数：{"批0": 1, "批A": 4, "批B": 3, "批C": 1, "批D": 1, "合计": 10}
-- 关键路径重估结论：批A 实际 27 文件（原估约25），按 8 路并行上限需 4 个批A会话；批B 11 模块仍是最难关键路径（原估 3 会话），批C 2、批D 4、批0 7。
+- 关键路径重估结论：批A 实际 27 文件（原估约25），按 8 路并行上限需 4 个批A会话；批B 5 模块仍是最难关键路径（原估 3 会话），批C 2、批D 4、批0 7。
 
 ## 6. 机器可读 JSON 附录
 
 ```json
 {
   "version": 1,
-  "generated_at": "2026-12-20T20:01:31",
+  "generated_at": "2026-12-27T19:44:27",
   "entries": {
     "总入口": {
       "path": "总入口",
       "counts": {
-        "total": 129,
-        "in_project": 121,
+        "total": 130,
+        "in_project": 122,
         "src": 95,
-        "stdlib": 26,
+        "stdlib": 27,
         "facade": 8
       },
       "external_python": [
@@ -113,11 +113,11 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "运行Web服务器": {
       "path": "examples/运行Web服务器.light",
       "counts": {
-        "total": 166,
-        "in_project": 155,
-        "src": 123,
-        "stdlib": 32,
-        "facade": 11
+        "total": 168,
+        "in_project": 158,
+        "src": 125,
+        "stdlib": 33,
+        "facade": 10
       },
       "external_python": [
         "codecs",
@@ -131,12 +131,12 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     }
   },
   "closure": {
-    "total_modules": 166,
-    "in_project_count": 155,
-    "external_facade_count": 11,
+    "total_modules": 168,
+    "in_project_count": 158,
+    "external_facade_count": 10,
     "must_pure_light_count": 16,
     "downgrade_stub_count": 7,
-    "native_ok_count": 143,
+    "native_ok_count": 145,
     "must_pure_light": [
       {
         "name": "agent",
@@ -506,11 +506,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     ],
     "native_ok": [
       {
-        "name": "errno",
-        "path": "light-merge/stdlib/errno.light",
-        "basis": "复用 light-merge/stdlib 纯光明同名门面"
-      },
-      {
         "name": "os",
         "path": "light-merge/stdlib/os.light",
         "basis": "复用 light-merge/stdlib 纯光明同名门面"
@@ -698,6 +693,11 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
       {
         "name": "压缩配套",
         "path": "src/压缩配套.light",
+        "basis": "无 Python 生态直接导入"
+      },
+      {
+        "name": "原生入口",
+        "path": "src/原生入口.light",
         "basis": "无 Python 生态直接导入"
       },
       {
@@ -1001,6 +1001,11 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
         "basis": "无 Python 生态直接导入"
       },
       {
+        "name": "自动续跑",
+        "path": "src/自动续跑.light",
+        "basis": "无 Python 生态直接导入"
+      },
+      {
         "name": "计划工具",
         "path": "src/计划工具.light",
         "basis": "无 Python 生态直接导入"
@@ -1108,6 +1113,11 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
       {
         "name": "SSE",
         "path": "stdlib/SSE.light",
+        "basis": "无 Python 生态直接导入（0a 可编桶/无阻断）"
+      },
+      {
+        "name": "errno",
+        "path": "stdlib/errno.light",
         "basis": "无 Python 生态直接导入（0a 可编桶/无阻断）"
       },
       {
@@ -1222,21 +1232,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
       }
     ],
     "modules": [
-      {
-        "key": "facade/errno",
-        "name": "errno",
-        "rel_path": "light-merge/stdlib/errno.light",
-        "kind": "facade",
-        "category": "已原生可编",
-        "batch": "已有门面（复用）",
-        "basis": "复用 light-merge/stdlib 纯光明同名门面",
-        "python_imports": [],
-        "families": [],
-        "facade_available": [
-          "errno"
-        ],
-        "facade_missing": []
-      },
       {
         "key": "facade/os",
         "name": "os",
@@ -1846,6 +1841,19 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
         "key": "src/压缩配套",
         "name": "压缩配套",
         "rel_path": "src/压缩配套.light",
+        "kind": "in_project",
+        "category": "已原生可编",
+        "batch": "无需改造",
+        "basis": "无 Python 生态直接导入",
+        "python_imports": [],
+        "families": [],
+        "facade_available": [],
+        "facade_missing": []
+      },
+      {
+        "key": "src/原生入口",
+        "name": "原生入口",
+        "rel_path": "src/原生入口.light",
         "kind": "in_project",
         "category": "已原生可编",
         "batch": "无需改造",
@@ -2887,6 +2895,19 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
         "facade_missing": []
       },
       {
+        "key": "src/自动续跑",
+        "name": "自动续跑",
+        "rel_path": "src/自动续跑.light",
+        "kind": "in_project",
+        "category": "已原生可编",
+        "batch": "无需改造",
+        "basis": "无 Python 生态直接导入",
+        "python_imports": [],
+        "families": [],
+        "facade_available": [],
+        "facade_missing": []
+      },
+      {
         "key": "src/计划工具",
         "name": "计划工具",
         "rel_path": "src/计划工具.light",
@@ -3187,6 +3208,19 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
         "key": "stdlib/SSE",
         "name": "SSE",
         "rel_path": "stdlib/SSE.light",
+        "kind": "in_project",
+        "category": "已原生可编",
+        "batch": "无需改造",
+        "basis": "无 Python 生态直接导入（0a 可编桶/无阻断）",
+        "python_imports": [],
+        "families": [],
+        "facade_available": [],
+        "facade_missing": []
+      },
+      {
+        "key": "stdlib/errno",
+        "name": "errno",
+        "rel_path": "stdlib/errno.light",
         "kind": "in_project",
         "category": "已原生可编",
         "batch": "无需改造",
@@ -3625,16 +3659,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
   "capability_gaps": {
     "missing_facades": [
       {
-        "module": "asyncio",
-        "used_by_count": 1,
-        "used_by": [
-          "src/中止.light"
-        ],
-        "needed_by_batches": [
-          "批A"
-        ]
-      },
-      {
         "module": "codecs",
         "used_by_count": 1,
         "used_by": [
@@ -3647,16 +3671,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
         "used_by_count": 1,
         "used_by": [
           "stdlib/伪终端.light"
-        ],
-        "needed_by_batches": [
-          "批A"
-        ]
-      },
-      {
-        "module": "heapq",
-        "used_by_count": 1,
-        "used_by": [
-          "stdlib/事件循环.light"
         ],
         "needed_by_batches": [
           "批A"
@@ -3679,16 +3693,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
           "进程树"
         ],
         "needed_by_batches": []
-      },
-      {
-        "module": "queue",
-        "used_by_count": 1,
-        "used_by": [
-          "stdlib/事件循环.light"
-        ],
-        "needed_by_batches": [
-          "批A"
-        ]
       },
       {
         "module": "resource",
@@ -3752,12 +3756,12 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "batch_counts": {
       "批A": 27,
       "批D": 4,
-      "批B": 11,
+      "批B": 5,
       "批0": 7,
       "批C": 2
     },
     "batch_a_files": 27,
-    "batch_b_files": 11,
+    "batch_b_files": 5,
     "suggested_sessions": {
       "批0": 1,
       "批A": 4,
@@ -3766,14 +3770,13 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
       "批D": 1,
       "合计": 10
     },
-    "critical_path_note": "批A 实际 27 文件（原估约25），按 8 路并行上限需 4 个批A会话；批B 11 模块仍是最难关键路径（原估 3 会话），批C 2、批D 4、批0 7。"
+    "critical_path_note": "批A 实际 27 文件（原估约25），按 8 路并行上限需 4 个批A会话；批B 5 模块仍是最难关键路径（原估 3 会话），批C 2、批D 4、批0 7。"
   },
   "inventory_55_batches": {
     "src/agent.light": "批A",
     "src/e2b客户端.light": "批D",
     "src/mcp客户端.light": "批A",
     "src/web服务器.light": "批A",
-    "src/中止.light": "批B",
     "src/代码运行时.light": "批D",
     "src/会话存储.light": "批A",
     "src/公共地址.light": "批A",
@@ -3785,7 +3788,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "src/工具_bash.light": "批A",
     "src/工具_路径安全.light": "批A",
     "src/异步PTY.light": "批B",
-    "src/异步代理.light": "批B",
     "src/异步子进程.light": "批B",
     "src/总入口.light": "批A",
     "src/插件安装.light": "批A",
@@ -3798,10 +3800,8 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "src/沙箱统一.light": "批0",
     "src/真实HTTP客户端.light": "批C",
     "src/终端.light": "批D",
-    "src/重试.light": "批B",
     "stdlib/HTTP服务端.light": "批B",
     "stdlib/JSONL.light": "批A",
-    "stdlib/事件循环.light": "批B",
     "stdlib/事件总线.light": "批A",
     "stdlib/代理工具集.light": "批A",
     "stdlib/代理运行时.light": "批A",
@@ -3810,7 +3810,6 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "stdlib/套接字.light": "批A",
     "stdlib/字符串处理.light": "批A",
     "stdlib/字符串工具轻量.light": "批A",
-    "stdlib/并发.light": "批B",
     "stdlib/度量.light": "批A",
     "stdlib/日期时间.light": "批A",
     "stdlib/日期时间轻量.light": "批A",
@@ -3818,8 +3817,7 @@ asyncio、codecs、ctypes、heapq、importlib、locale、queue、resource、shut
     "stdlib/流式.light": "批B",
     "stdlib/流式TLS.light": "批A",
     "stdlib/进程树.light": "批0",
-    "stdlib/选择器.light": "批B",
-    "stdlib/重试.light": "批B"
+    "stdlib/选择器.light": "批B"
   }
 }
 ```

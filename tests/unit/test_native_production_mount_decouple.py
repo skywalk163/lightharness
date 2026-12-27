@@ -274,7 +274,9 @@ def test_python_leg_still_mounts_real_plugins_via_shim(tmp_path):
         if "=" in line and not line.startswith(" "):
             k, v = line.split("=", 1)
             kv[k.strip()] = v.strip()
-    assert kv.get("工具数") == "149", out[-1500:]
+    # 149 = 既有内置+生产挂载插件工具面；T-1280/T-1288 起 lightplugin 生产挂载再并入
+    # JEPA 视觉向量 4 工具（jepa_health/jepa_embed_image/jepa_similarity/jepa_search_similar）→ 153
+    assert kv.get("工具数") == "153", out[-1500:]
     assert kv.get("回表同") == "True", kv
     assert kv.get("有待办") == "True" and kv.get("有会话") == "True" and kv.get("有工作区") == "True", kv
 

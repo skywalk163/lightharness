@@ -102,8 +102,8 @@ def test_能力缺口清单():
     _, doc = _doc_json()
     gaps = doc["capability_gaps"]
     miss = {x["module"] for x in gaps["missing_facades"]}
-    for n in ("asyncio", "codecs", "ctypes", "heapq", "importlib", "locale",
-              "queue", "resource", "shutil", "signal", "struct", "tempfile"):
+    for n in ("codecs", "ctypes", "importlib", "locale", "resource",
+              "shutil", "signal", "struct", "tempfile"):
         assert n in miss, n
     # 已有门面不得误报缺失（含 0a 门面对照表已列出的 subprocess / threading）
     for n in ("os", "sys", "time", "re", "socket", "selectors", "errno", "inspect",
@@ -121,7 +121,7 @@ def test_重估与批次建议覆盖五批():
     re_ = doc["reestimate"]
     bc = re_["batch_counts"]
     assert set(bc) == {"批0", "批A", "批B", "批C", "批D"}
-    assert sum(bc.values()) == 51
+    assert sum(bc.values()) == 45
     assert all(v > 0 for v in bc.values())
     ss = re_["suggested_sessions"]
     assert ss["合计"] == sum(ss[k] for k in ("批0", "批A", "批B", "批C", "批D"))

@@ -25,19 +25,19 @@ def _load_doc_json():
 
 def test_三桶计数自洽且与主线一致():
     _, data = _load_doc_json()
-    assert data["total"] == 91
-    assert data["ready"] + data["rejected"] + data["other"] == 91
+    assert data["total"] == 92
+    assert data["ready"] + data["rejected"] + data["other"] == 92
     assert len(data["buckets"][rdy.BUCKET_OK]) == data["ready"]
     assert len(data["buckets"][rdy.BUCKET_REJECTED]) == data["rejected"]
     assert len(data["buckets"][rdy.BUCKET_OTHER]) == data["other"]
-    assert len(data["details"]) == 91
+    assert len(data["details"]) == 92
     names = [d["module"] for d in data["details"]]
-    assert len(set(names)) == 91
-    # stdlib 顶层 .light 实测就是 91 个
+    assert len(set(names)) == 92
+    # stdlib 顶层 .light 实测就是 92 个
     actual = sorted(f[:-6] for f in os.listdir(os.path.join(ROOT, "stdlib")) if f.endswith(".light"))
     assert sorted(names) == actual
     assert data["compile_entry"] == "light compile --backend llvm-typed"
-    assert data["ready"] == 84 and data["rejected"] == 7 and data["other"] == 0
+    assert data["ready"] == 88 and data["rejected"] == 4 and data["other"] == 0
 
 
 def test_桶与原因类别口径合法():
@@ -56,7 +56,7 @@ def test_桶与原因类别口径合法():
             assert d.get("other_category") in ("语句层", "类型层", "同名段冲突", "搜索路径", "其它")
             assert d.get("minimal_repro")
     rej = [d for d in data["details"] if d["bucket"] == rdy.BUCKET_REJECTED]
-    assert sum(1 for d in rej if d["reason_category"] == "python_import") == 6
+    assert sum(1 for d in rej if d["reason_category"] == "python_import") == 3
     assert sum(1 for d in rej if d["reason_category"] == "decl0_shell") == 1
     assert sum(1 for d in rej if d["reason_category"] == "unsupported_native") == 0
     decl0 = next(d for d in rej if d["reason_category"] == "decl0_shell")
@@ -78,16 +78,16 @@ def test_拒绝与其它错误归类器():
 
 def test_依赖族扫描真依赖文件与去重口径():
     dep = rdy.dependency_scan(ROOT)
-    assert dep["total_files"] == 51
-    assert dep["src_total"] == 293 and dep["stdlib_total"] == 91
-    assert dep["scanned_total"] == 384
-    assert sum(1 for f in dep["files"] if f["path"].startswith("src/")) == 30
-    assert sum(1 for f in dep["files"] if f["path"].startswith("stdlib/")) == 21
-    assert len({f["path"] for f in dep["files"]}) == 51
+    assert dep["total_files"] == 45
+    assert dep["src_total"] == 295 and dep["stdlib_total"] == 92
+    assert dep["scanned_total"] == 387
+    assert sum(1 for f in dep["files"] if f["path"].startswith("src/")) == 27
+    assert sum(1 for f in dep["files"] if f["path"].startswith("stdlib/")) == 18
+    assert len({f["path"] for f in dep["files"]}) == 45
     assert dep["sum_family_entries"] == sum(x["count"] for x in dep["by_family"])
-    assert len(dep["by_family"]) == 7
+    assert len(dep["by_family"]) == 6
     families = {x["family"] for x in dep["by_family"]}
-    assert "asyncio 事件循环" in families
+    assert "asyncio 事件循环" not in families
     assert "socket / selectors / ssl" in families
     assert "subprocess / threading" in families
     assert "os / sys / time" in families
@@ -129,8 +129,8 @@ def test_门面对照表覆盖已有与缺失清单():
 
 def test_报告摘要与脚本可执行():
     text, data = _load_doc_json()
-    assert "三桶合计 = 91（可编 84 / 明确拒绝 7 / 其它错误 0）" in text
-    assert "真依赖文件 = 51 个（src 30 + stdlib 21）" in text
+    assert "三桶合计 = 92（可编 88 / 明确拒绝 4 / 其它错误 0）" in text
+    assert "真依赖文件 = 45 个（src 27 + stdlib 18）" in text
     assert "| **88" not in text
     assert os.path.isfile(os.path.join(CI_DIR, "llvm_stdlib_readiness.py"))
     # 单模块 --help 不触发编译

@@ -84,7 +84,8 @@ def test_静态契约_Enter走排队且插入有唯一入口():
     assert '造用户消息(本条id, 当轮原文, 本条状态)' in light, '消息层必须写当轮原文'
     proxy = open(os.path.join(ROOT, 'src', '代理.light'), 'r', encoding='utf-8').read()
     assert '设 收件落库器 为 空' in proxy and '段落 设收件落库器' in proxy
-    assert '收件落库器(己.会话对象.标识, 归一["id"], 归一["原文"], "steered")' in proxy, \
+    # T-1342：注入收件改用 取会话对象() 的权威当前会话（当前会话.标识），语义不变
+    assert '收件落库器(当前会话.标识, 归一["id"], 归一["原文"], "steered")' in proxy, \
         '代理注入收件时必须落消息层（同 id + 原文 + steered）'
 
 

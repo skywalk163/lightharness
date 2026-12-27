@@ -36,7 +36,7 @@ def _read(path):
 def _server_contract(src):
     needles = [
         "段落 处理删除提供商(路径)",
-        '  如果 方法 == "DELETE" 且 路径.查找("/api/settings/providers/") == 0:\n    设 响应 为 服务.处理删除提供商(路径)',
+        '  如果 方法 == "DELETE" 且 路径.查找("/api/settings/providers/") == 0:\n    设 响应 为 全局服务.处理删除提供商(路径)',
         "内置提供商不可删除",
         "模型目录.本仓可删除判定(展示行)",
         "写提供商目录(己.根, {\"提供商\": 新行表})",
@@ -92,7 +92,7 @@ def test_反跑_改回硬编码假可删除判据立红():
 
 def test_反跑_删掉DELETE路由静态契约立红():
     src = _read(WEB_LIGHT)
-    line = '  如果 方法 == "DELETE" 且 路径.查找("/api/settings/providers/") == 0:\n    设 响应 为 服务.处理删除提供商(路径)\n'
+    line = '  如果 方法 == "DELETE" 且 路径.查找("/api/settings/providers/") == 0:\n    设 响应 为 全局服务.处理删除提供商(路径)\n'
     # 只删路由分派那一行（白名单里缩进不同，不会误伤）
     assert line in src, "反跑未生效：找不到 DELETE 分派行"
     mutated = src.replace(line, "", 1)
@@ -239,7 +239,9 @@ _LIGHT = r'''
 def _run_behavior():
     wd = tempfile.mkdtemp(prefix="t0644_")
     lf = os.path.join(wd, "t0644_behavior.light")
-    with open(lf, "w", encoding="utf-8") as fh:
+    # Windows 文本模式会把 .light 落成 CRLF，而光明编译器按原始字节解析（不剥 \r），
+    # 类体「属性 模型名 等于 …」会被判语法错误；与 conftest 的 LF 口径一致，显式 newline="\n"。
+    with open(lf, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_LIGHT)
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"

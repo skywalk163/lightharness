@@ -3710,6 +3710,7 @@
         "src/定时.light"
       ],
       "字典删除": [
+        "src/web服务器.light",
         "src/会话.light",
         "src/凭据.light",
         "src/子进程.light",
@@ -3720,6 +3721,8 @@
       "字典包含键": [
         "src/bash渲染.light",
         "src/mcp客户端.light",
+        "src/web服务器.light",
+        "src/上下文.light",
         "src/代理团队.light",
         "src/令牌估算.light",
         "src/令牌计量.light",
@@ -3742,6 +3745,7 @@
         "src/工具_编辑文件.light",
         "src/工具_网页.light",
         "src/工具执行.light",
+        "src/工具面装配.light",
         "src/应用补丁.light",
         "src/技能清单.light",
         "src/技能目录.light",
@@ -3755,6 +3759,7 @@
         "src/自动续跑.light",
         "src/计划模式.light",
         "src/钩子协议.light",
+        "src/预设挂载过滤.light",
         "src/预设深化.light",
         "stdlib/事件总线.light",
         "stdlib/插件.light",
@@ -3763,6 +3768,8 @@
       "字典获取": [
         "examples/运行Web服务器.light",
         "src/acp内容.light",
+        "src/web服务器.light",
+        "src/上下文.light",
         "src/主目录路径.light",
         "src/代理.light",
         "src/代理团队.light",
@@ -3782,6 +3789,7 @@
         "src/工具_网页.light",
         "src/工具_路径安全.light",
         "src/工具执行.light",
+        "src/工具面装配.light",
         "src/插件管理.light",
         "src/搜索提供商.light",
         "src/文件系统工具.light",
@@ -3801,6 +3809,8 @@
       ],
       "字典设置": [
         "src/mcp客户端.light",
+        "src/web服务器.light",
+        "src/上下文.light",
         "src/代理.light",
         "src/凭据.light",
         "src/协议深化.light",
@@ -3810,6 +3820,7 @@
         "src/宿主默认后端.light",
         "src/工具.light",
         "src/工具执行.light",
+        "src/工具面装配.light",
         "src/快捷键.light",
         "src/总入口.light",
         "src/插件管理.light",
@@ -3820,11 +3831,13 @@
         "src/自动续跑.light",
         "src/设置插件页.light",
         "src/钩子协议.light",
+        "src/预设挂载过滤.light",
         "src/预设深化.light",
         "stdlib/随机.light"
       ],
       "字典键列表": [
         "src/mcp客户端.light",
+        "src/web服务器.light",
         "src/代理团队.light",
         "src/会话格式.light",
         "src/凭据.light",
@@ -3836,6 +3849,7 @@
         "src/宿主IO.light",
         "src/工具_作业.light",
         "src/工具执行.light",
+        "src/工具面装配.light",
         "src/应用补丁.light",
         "src/核心工具.light",
         "src/目标折叠.light",

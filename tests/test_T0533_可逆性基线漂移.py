@@ -186,9 +186,9 @@ def test_真实注册表两环境计数自推导(注册表dump):
             ('统计与逐名不符：' + k, out)
     assert sum(int(kv[中文键[档]]) for 档 in 档位键) == total, out
     assert kv.get('并集数') == kv.get('总数'), out
-    # 总数既可能是 160（无插件）也可能是 168（挂 lightplugin），两者都接受；
-    # 但绝不把任一值写成断言——只要求四档自洽。
-    assert total in (160, 168) or total > 168, ('注册表规模异常：%d' % total, out)
+    # 总数随生态插件增减漂移（160 无插件 / 167 挂 DSH3+JEPA4 / 168 …），不写死任何具体值；
+    # 只要求注册面已装配（>= MIN_REGISTRY）且四档自洽。
+    assert total >= MIN_REGISTRY and total <= 400, ('注册表规模异常：%d' % total, out)
 
 
 # ---------------------------------------------------------------- 3 反证自检

@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "generated_at": "2026-12-20T20:01:09",
+  "generated_at": "2026-12-27T19:44:25",
   "scan_rule": "src+stdlib 顶层 .light；Python 生态标准库名，导入行去重，大小写敏感（JSON/HTTP/Base64 视为光明模块）",
-  "total_files": 51,
-  "src_files": 30,
-  "stdlib_files": 21,
-  "scanned_total_light": 384,
+  "total_files": 45,
+  "src_files": 27,
+  "stdlib_files": 18,
+  "scanned_total_light": 387,
   "batch_counts": {
     "批A": 27,
     "批D": 4,
-    "批B": 11,
+    "批B": 5,
     "批0": 7,
     "批C": 2
   },
@@ -87,23 +87,6 @@
       ],
       "facade_missing": [],
       "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "src/中止.light",
-      "module": "中止",
-      "dir": "src",
-      "python_imports": [
-        "asyncio"
-      ],
-      "families": [
-        "asyncio 事件循环"
-      ],
-      "facade_available": [],
-      "facade_missing": [
-        "asyncio"
-      ],
-      "batch": "批B",
       "disposal": "纯光明化"
     },
     {
@@ -295,23 +278,6 @@
         "time"
       ],
       "facade_missing": [],
-      "batch": "批B",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "src/异步代理.light",
-      "module": "异步代理",
-      "dir": "src",
-      "python_imports": [
-        "asyncio"
-      ],
-      "families": [
-        "asyncio 事件循环"
-      ],
-      "facade_available": [],
-      "facade_missing": [
-        "asyncio"
-      ],
       "batch": "批B",
       "disposal": "纯光明化"
     },
@@ -547,23 +513,6 @@
       "disposal": "降级桩"
     },
     {
-      "path": "src/重试.light",
-      "module": "重试",
-      "dir": "src",
-      "python_imports": [
-        "asyncio"
-      ],
-      "families": [
-        "asyncio 事件循环"
-      ],
-      "facade_available": [],
-      "facade_missing": [
-        "asyncio"
-      ],
-      "batch": "批B",
-      "disposal": "纯光明化"
-    },
-    {
       "path": "stdlib/HTTP服务端.light",
       "module": "HTTP服务端",
       "dir": "stdlib",
@@ -600,36 +549,6 @@
       ],
       "facade_missing": [],
       "batch": "批A",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "stdlib/事件循环.light",
-      "module": "事件循环",
-      "dir": "stdlib",
-      "python_imports": [
-        "heapq",
-        "queue",
-        "selectors",
-        "sys",
-        "time",
-        "errno"
-      ],
-      "families": [
-        "杂项（traceback/locale/tempfile/shutil/signal/inspect/errno/queue/codecs/math/datetime/resource/heapq）",
-        "socket / selectors / ssl",
-        "os / sys / time"
-      ],
-      "facade_available": [
-        "selectors",
-        "sys",
-        "time",
-        "errno"
-      ],
-      "facade_missing": [
-        "heapq",
-        "queue"
-      ],
-      "batch": "批B",
       "disposal": "纯光明化"
     },
     {
@@ -797,27 +716,6 @@
       "disposal": "纯光明化"
     },
     {
-      "path": "stdlib/并发.light",
-      "module": "并发",
-      "dir": "stdlib",
-      "python_imports": [
-        "asyncio",
-        "time"
-      ],
-      "families": [
-        "asyncio 事件循环",
-        "os / sys / time"
-      ],
-      "facade_available": [
-        "time"
-      ],
-      "facade_missing": [
-        "asyncio"
-      ],
-      "batch": "批B",
-      "disposal": "纯光明化"
-    },
-    {
       "path": "stdlib/度量.light",
       "module": "度量",
       "dir": "stdlib",
@@ -980,23 +878,6 @@
         "time"
       ],
       "facade_missing": [],
-      "batch": "批B",
-      "disposal": "纯光明化"
-    },
-    {
-      "path": "stdlib/重试.light",
-      "module": "重试",
-      "dir": "stdlib",
-      "python_imports": [
-        "asyncio"
-      ],
-      "families": [
-        "asyncio 事件循环"
-      ],
-      "facade_available": [],
-      "facade_missing": [
-        "asyncio"
-      ],
       "batch": "批B",
       "disposal": "纯光明化"
     }

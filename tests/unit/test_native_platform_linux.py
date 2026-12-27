@@ -27,7 +27,6 @@
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -67,6 +66,10 @@ pytestmark = pytest.mark.timeout(1800)
 if not IS_LINUX_X64:
     pytest.skip("T-1249 仅 Linux x86-64 实机（含 FreeBSD linuxulator）验收",
                 allow_module_level=True)
+
+# T-1332：fcntl 是 POSIX 专属模块，Windows 上不存在；必须放在模块级 skip 之后导入，
+# 否则 Windows 全量测试在收集期就 ModuleNotFoundError（整片 pytest 中断）。
+import fcntl  # noqa: E402
 
 # 共享 home 下的缓存：hive verify 由 FreeBSD Python 执行，构建由 Linux Python 执行，
 # 两者必须看到同一份路径（linuxulator 与 FreeBSD 侧的 /tmp 不是同一命名空间）。
