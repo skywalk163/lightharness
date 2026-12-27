@@ -194,6 +194,28 @@ _ALL_FAILED = set()
 _ENV_RED_FAILED = set()
 
 
+def _record_failure(name, env_red=False):
+    """记录一条失败；静态分片时另写共享目录，供分片全部结束后跨片汇总报告。
+
+    T-1332：test_回归 在 FreeBSD 也按条拆分到 4 个独立 pytest 进程后，单进程
+    模块级集合只含本片失败；ci_test.py 设置 LH_SHARD_FAIL_DIR 后每片追加
+    failed_<idx>.tsv，report 用例读取目录里全部文件得到并集（不降判据强度）。
+    """
+    _ALL_FAILED.add(name)
+    if env_red:
+        _ENV_RED_FAILED.add(name)
+    report_dir = os.environ.get('LH_SHARD_FAIL_DIR')
+    if report_dir:
+        try:
+            os.makedirs(report_dir, exist_ok=True)
+            idx = os.environ.get('LH_SHARD_INDEX', str(os.getpid()))
+            path = os.path.join(report_dir, f'failed_{idx}.tsv')
+            with open(path, 'a', encoding='utf-8', newline='\n') as fh:
+                fh.write(f'{name}\t{1 if env_red else 0}\n')
+        except OSError:
+            pass
+
+
 def _collect():
     cases = []
     for f in sorted(glob.glob(os.path.join(EXAMPLES, '*.light'))):
@@ -268,8 +290,7 @@ def test_example_exit_code(name, fpath):
         # 仅 FreeBSD 启用：Linux/Windows 上台账条目本就绿（走下方 else 硬判绿）。
         eid = _ENV_RED_LEDGER_MAP.get(name, '?')
         if rc != 0:
-            _ALL_FAILED.add(name)
-            _ENV_RED_FAILED.add(name)
+            _record_failure(name, env_red=True)
             pytest.xfail(f'环境红台账 {eid} FreeBSD 确定性环境红（豁免），rc={rc}')
         else:
             pytest.skip(f'环境红台账 {eid} 本轮 rc=0（变绿，请复核销账）')
@@ -277,7 +298,7 @@ def test_example_exit_code(name, fpath):
     else:
         # 其它全部预期绿。若失败且不在台账内，即为新增回归红 —— 断言失败并明示。
         if rc != 0:
-            _ALL_FAILED.add(name)
+            _record_failure(name)
         if rc != 0 and _flaky_platform_hit(name):
             # R87-E flaky 登记豁免：本平台登记条目失败不判回归红（不排除偶发
             # 复现，处置与证据链见 tests/flaky_registry.txt 对应条目）。
@@ -300,6 +321,23 @@ def test_env_red_baseline_report():
     """
     if not sys.platform.startswith('freebsd'):
         pytest.skip('环境红台账仅 FreeBSD runner 适用（Windows/Linux 上台账条目本就绿）')
+    # T-1332：分片模式下合并所有分片写入的失败记录（在 ci_test.py 分片全部结束后复核）。
+    report_dir = os.environ.get('LH_SHARD_FAIL_DIR')
+    if report_dir and os.path.isdir(report_dir):
+        for fn in sorted(os.listdir(report_dir)):
+            if not (fn.startswith('failed_') and fn.endswith('.tsv')):
+                continue
+            try:
+                with open(os.path.join(report_dir, fn), encoding='utf-8') as fh:
+                    for raw in fh:
+                        parts = raw.rstrip('\n').split('\t')
+                        if not parts or not parts[0]:
+                            continue
+                        _ALL_FAILED.add(parts[0])
+                        if len(parts) >= 2 and parts[1] == '1':
+                            _ENV_RED_FAILED.add(parts[0])
+            except OSError:
+                continue
     # 回归红 = 本轮失败集合 − 环境红台账 − flaky 登记豁免（R87-E，平台匹配）
     flaky_exempt = {n for n in _ALL_FAILED if _flaky_platform_hit(n)}
     new_reds = _ALL_FAILED - ENV_RED_LEDGER - flaky_exempt

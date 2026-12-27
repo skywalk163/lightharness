@@ -20,8 +20,18 @@ named 'lexer'` —— 21 个测试模块集体 ERROR，看着像代码坏了，�
 """
 import os
 import sys
+import tempfile
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# T-1332：测试常把 HARNESS_HOME 指向全新临时目录，T-1308 纯光明模块磁盘缓存
+# 默认落在 HARNESS_HOME/cache/light，导致每个用例子进程都冷启动重新编译整套
+# 模块（Windows ~40-60s/次，并行全量下被 180s 超时杀成 E/F，全量拖到 1.5h+）。
+# 统一把测试的编译缓存指到系统临时目录下的共享目录（生产默认 ~/.lightharness
+# 也是跨进程共享的）；显式设置 HARNESS_LIGHT_CACHE_DIR / 关闭开关的用例不受影响。
+if not os.environ.get("HARNESS_LIGHT_CACHE_DIR"):
+    os.environ["HARNESS_LIGHT_CACHE_DIR"] = os.path.join(
+        tempfile.gettempdir(), "lh-light-cache-ci-v1")
 
 # T-0903 / G 组：任何入口都必须能 `import tests.*`。
 # `python -m pytest` 会把 cwd 放进 sys.path，但控制台 `pytest` 不会；此时
@@ -70,25 +80,47 @@ else:
 # 仅在 Windows 且调用方未显式 newline 时，对 .light 临时文件统一用 LF，保持四平台一致。
 if os.name == "nt":
     from pathlib import Path as _Path
+    import builtins as _builtins
     _orig_write_text = _Path.write_text
+    _orig_open = _builtins.open
 
     def _write_text_lf(self, data, encoding=None, errors=None, newline=None):
         if newline is None and self.suffix.lower() == ".light":
             newline = "\n"
         return _orig_write_text(self, data, encoding=encoding, errors=errors, newline=newline)
 
+    def _open_lf(file, mode="r", *args, **kwargs):
+        # T-1332：与上面 Path.write_text 同一口径——测试用内建 open(..., 'w') 写临时
+        # .light（T0497/T1153/T0466/T0638/T0645/T0646 等）在 Windows 默认落 CRLF，
+        # 光明编译器按字节读不剥 \r → 整批语法错误假红；未显式给 newline 时强制 LF。
+        try:
+            is_text_write = ("w" in mode or "a" in mode or "x" in mode or "+" in mode) and "b" not in mode
+            if is_text_write and "newline" not in kwargs and not isinstance(file, int):
+                name = os.fspath(file)
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", "surrogateescape")
+                if str(name).lower().endswith(".light"):
+                    kwargs["newline"] = "\n"
+        except Exception:  # noqa: BLE001 - 任何异常都回退原生 open
+            pass
+        return _orig_open(file, mode, *args, **kwargs)
+
     _Path.write_text = _write_text_lf
+    _builtins.open = _open_lf
 
 
 def pytest_collection_modifyitems(config, items):
     """并行分组/分片 + Windows 超时护栏（两个钩子合成一个，避免后者覆盖前者）。
 
     1) 默认（手动 `pytest`，xdist loadgroup）：按文件挂 xdist_group，保留 loadscope
-       同文件共用进程内状态的语义（T-0570 等）；test_回归.py 的 646 条参数化 examples
-       在非 FreeBSD 平台按均衡小批（每组 3-4 条）分组给 4 worker；单用例模块合并成
-       多条组，避免 xdist loadgroup 3.8.0 单条工作单元收尾预取死锁。
+       同文件共用进程内状态的语义（T-0570 等）；test_回归.py 的 600+ 参数化 examples
+       在所有平台（含 FreeBSD）按均衡小批（每组 3-4 条）分组给 4 worker；单用例模块
+       合并成多条组，避免 xdist loadgroup 3.8.0 单条工作单元收尾预取死锁。
+       T-1332：FreeBSD 不再把 test_回归 整文件钉给单个 worker——0.88 实测 648 例
+       串行需要数小时，会拖垮全量 CI；失败集合由 test_回归 的共享失败目录跨分片
+       汇总，report 在 ci_test.py 所有分片结束后单独复核，门禁强度不降。
     2) `scripts/ci_test.py` 全量门禁用静态分片：设置 LH_SHARD_COUNT/LH_SHARD_INDEX
-       时按「模块（文件）整包」做 LPT 均衡分成 N 片（test_回归.py 非 FreeBSD 例项
+       时按「模块（文件）整包」做 LPT 均衡分成 N 片（test_回归.py 例项在所有平台
        按条均衡），每片由独立 pytest 进程（-n 0）跑，彻底规避 xdist 调度器在 worker
        崩溃/收尾时的死锁；所有用例仍各跑一次，不 skip/xfail/删减。
     3) 未显式声明超时的普通用例按平台/核数放宽：Windows 180s；POSIX 低核机（≤2 核）
@@ -97,13 +129,17 @@ def pytest_collection_modifyitems(config, items):
     """
     import pytest
 
-    skip_split = sys.platform.startswith("freebsd")
     _cpus = os.cpu_count() or 1
 
     for item in items:
         if item.get_closest_marker("timeout") is None:
             if os.name == "nt":
                 item.add_marker(pytest.mark.timeout(180))
+            elif sys.platform.startswith("freebsd") and os.environ.get("LH_SHARD_COUNT"):
+                # T-1332：0.88 是多人共享高负载 FreeBSD 主机，模块级 fixture 冷编译
+                # 单次常 30~90s，原 60s 把 setup 直接杀成 ERROR（T0396/T0399/T048x/
+                # T0624/T0626 等整片假红）。全量静态分片时给普通用例 300s，显式 marker 不变。
+                item.add_marker(pytest.mark.timeout(300))
             elif _cpus <= 2:
                 item.add_marker(pytest.mark.timeout(300))
 
@@ -121,7 +157,7 @@ def pytest_collection_modifyitems(config, items):
             by_mod.setdefault(mod, []).append(item)
         units = []
         for mod, mod_items in by_mod.items():
-            if mod.endswith("test_回归.py") and not skip_split:
+            if mod.endswith("test_回归.py"):
                 for it in mod_items:
                     units.append([it])
             else:
@@ -156,7 +192,7 @@ def pytest_collection_modifyitems(config, items):
     singles = []
     first_multi_group = None
     for mod, mod_items in by_mod.items():
-        if mod.endswith("test_回归.py") and not skip_split:
+        if mod.endswith("test_回归.py"):
             n = len(mod_items)
             chunks = max(1, (n + 3) // 4)
             base, extra = divmod(n, chunks)

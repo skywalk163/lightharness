@@ -196,7 +196,7 @@ def test_代理按选项改变步数上限(tmp_path):
 # --------------------------------------------------------------------------- #
 # 4. 端到端：请求体 / 环境变量都能改掉实际生效步数，统计帧回报来源
 # --------------------------------------------------------------------------- #
-@pytest.mark.timeout(240)
+@pytest.mark.timeout(600)
 def test_端到端步数上限生效且统计帧回报(tmp_path):
     import http.server
     import socketserver
@@ -235,44 +235,52 @@ def test_端到端步数上限生效且统计帧回报(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     llm_port = srv.server_address[1]
 
-    def chat(env_extra, body_extra):
-        work = tmp_path / ('w%d' % abs(hash((str(env_extra), str(body_extra)))))
+    started = {}
+
+    def start(env_extra, key):
+        work = tmp_path / key
         work.mkdir(exist_ok=True)
         env = dict(os.environ)
         env.update({
             'HARNESS_HOME': str(work), 'HARNESS_WEB_NO_OPEN': '1', 'HARNESS_WEB_MOCK': '0',
             'HARNESS_ENDPOINT': f'http://127.0.0.1:{llm_port}', 'HARNESS_API_KEY': 'k',
             'HARNESS_MODEL': 'mock', 'HARNESS_PORT_FILE': str(work / 'port'),
-            'HARNESS_WEB_LIFETIME': '120', 'HARNESS_WEB_TOKEN': 'tok',
+            'HARNESS_WEB_LIFETIME': '300', 'HARNESS_WEB_TOKEN': 'tok',
         })
         env.update(env_extra)
-        LLM.calls = 0
         proc = subprocess.Popen(
             [sys.executable, RUNNER, os.path.join(ROOT, 'examples', '运行Web服务器.light')],
             cwd=str(work), env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            port = None
-            for _ in range(240):
-                try:
-                    port = int((work / 'port').read_text().strip())
-                    break
-                except Exception:
-                    time.sleep(0.25)
-            assert port, '服务没起来'
-            # T-1306 起默认开启自动续轮（撞 max-steps 会继续起下一轮，最多 8 轮）；
-            # 本用例只验证「单轮最大步数」契约，显式关掉自动续轮以隔离行为。
-            body = {'messages': [{'role': 'user', 'content': '一直跑别停'}], 'stream': True,
-                    '自动续轮': 0}
-            body.update(body_extra)
-            req = urllib.request.Request(
-                f'http://127.0.0.1:{port}/v1/chat/completions',
-                data=json.dumps(body).encode(),
-                headers={'Content-Type': 'application/json', 'X-Auth-Token': 'tok'})
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                raw = resp.read().decode('utf-8', 'replace')
-        finally:
-            proc.terminate()
+        started[key] = (work, proc)
+        return work, proc
+
+    def wait_port(work, proc):
+        port = None
+        for _ in range(240):
+            if proc.poll() is not None:
+                break
+            try:
+                port = int((work / 'port').read_text().strip())
+                break
+            except Exception:
+                time.sleep(0.25)
+        assert port, '服务没起来'
+        return port
+
+    def chat(port, body_extra):
+        LLM.calls = 0
+        # T-1306 起默认开启自动续轮（撞 max-steps 会继续起下一轮，最多 8 轮）；
+        # 本用例只验证「单轮最大步数」契约，显式关掉自动续轮以隔离行为。
+        body = {'messages': [{'role': 'user', 'content': '一直跑别停'}], 'stream': True,
+                '自动续轮': 0}
+        body.update(body_extra)
+        req = urllib.request.Request(
+            f'http://127.0.0.1:{port}/v1/chat/completions',
+            data=json.dumps(body).encode(),
+            headers={'Content-Type': 'application/json', 'X-Auth-Token': 'tok'})
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            raw = resp.read().decode('utf-8', 'replace')
         stat = None
         for line in raw.splitlines():
             if not line.startswith('data:'):
@@ -286,16 +294,22 @@ def test_端到端步数上限生效且统计帧回报(tmp_path):
                 continue
             if isinstance(j, dict) and j.get('种类') == '统计':
                 stat = j
-        # 同时回报「模型实际被调用了几次」= 这一轮真正跑了几步。
-        #   只看统计帧的 步数上限 字段是假判据：那个字段由服务端读出，
-        #   即使选项没传给代理，它照样显示正确值（反跑实测确实漏过）。
         stat = dict(stat or {})
         stat['_实际步数'] = LLM.calls
         return stat
 
     srv_shutdown = srv.shutdown
     try:
-        s1 = chat({}, {'最大步数': 3})
+        # T-1332：三套环境（请求体/环境变量/缺省）的服务并行冷启动，再依次对话；
+        # 原实现串行启动 3 个 Web 服务在 Windows 单跑已 198s，并行全量下必撞 240s
+        # 用例超时被杀（假红）。服务/断言完全不变，仅把启动从串行改并发。
+        w1, p1 = start({}, 'w1')
+        w2, p2 = start({'HARNESS_MAX_STEPS': '4'}, 'w2')
+        w3, p3 = start({}, 'w3')
+        port1 = wait_port(w1, p1)
+        port2 = wait_port(w2, p2)
+        port3 = wait_port(w3, p3)
+        s1 = chat(port1, {'最大步数': 3})
         assert s1 is not None, '缺统计帧'
         assert s1.get('步数上限') == 3, f'请求体 最大步数 应生效，统计帧={s1}'
         assert s1.get('步数上限来源') == '请求', s1
@@ -303,16 +317,18 @@ def test_端到端步数上限生效且统计帧回报(tmp_path):
         assert s1['_实际步数'] == 3, (
             f'请求体 最大步数=3 应真的只跑 3 步，实际模型被调 {s1["_实际步数"]} 次（旧实现固定 25）')
 
-        s2 = chat({'HARNESS_MAX_STEPS': '4'}, {})
+        s2 = chat(port2, {})
         assert s2 is not None, '缺统计帧'
         assert s2.get('步数上限') == 4, f'环境变量应生效，统计帧={s2}'
         assert s2.get('步数上限来源') == '环境', s2
         assert s2['_实际步数'] == 4, (
             f'环境变量=4 应真的只跑 4 步，实际 {s2["_实际步数"]} 次')
 
-        s3 = chat({}, {})
+        s3 = chat(port3, {})
         assert s3 is not None and s3.get('步数上限') == 96, f'缺省应仍为 96，统计帧={s3}'
         assert s3.get('步数上限来源') == '缺省', s3
-        assert s3['_实际步数'] == 96, f'缺省应跑 96 步，实际 {s3["_实际步数"]} 次' 
+        assert s3['_实际步数'] == 96, f'缺省应跑 96 步，实际 {s3["_实际步数"]} 次'
     finally:
+        for _w, _p in started.values():
+            _p.terminate()
         srv_shutdown()

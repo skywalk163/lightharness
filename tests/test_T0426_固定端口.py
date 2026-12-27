@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, '运行.py')
 SERVER = os.path.join(ROOT, 'examples', '运行Web服务器.light')
-BOOT_TIMEOUT = 90
+BOOT_TIMEOUT = 180
 
 
 def _free_port():
@@ -114,7 +114,12 @@ def test_端口被占用时回退且服务可用():
     want = _free_port()
     # 先占住
     holder = socket.socket()
-    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+        # Windows 的 SO_REUSEADDR 允许第二个 socket 复用同一端口，原测试在
+        # Windows 上会误拿到 want 自身；用独占绑定真正占住端口（T-1332）。
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     holder.bind(('127.0.0.1', want))
     holder.listen(1)
     proc, log, fh = _start(work, {'HARNESS_WEB_PORT': str(want)})

@@ -16,6 +16,8 @@ import importlib
 import json
 import os
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_JS = os.path.join(ROOT, 'webui', 'app.js')
 SIDEBAR_JS = os.path.join(ROOT, 'webui', 'sidebar.js')
@@ -64,51 +66,55 @@ def _new_chat(srv, text):
     })
 
 
-def test_首轮流式消息自动命名且推送标题帧(tmp_path):
-    mock = _T0557._Mock(tmp_path)
-    srv = _T0557._Server(tmp_path, mock)
+@pytest.fixture(scope='module')
+def _t0826_server(tmp_path_factory):
+    # T-1332：Windows 冷启动真服务 ~90-140s；两条 E2E 共用同一个服务/mock
+    # （各自创建独立 session，互不覆盖），避免起两次服务在并行全量里触发 180s 超时。
+    work = tmp_path_factory.mktemp('t0826')
+    mock = _T0557._Mock(work)
+    srv = _T0557._Server(work, mock)
     try:
-        first = '咱们的lightharness项目，运行新会话后，不像其它的 agent 那样自动给一个会话名'
-        st, body = _new_chat(srv, first)
-        assert st == 200, (st, body[:800])
-        frames = _frames(body)
-        sessions = [f for f in frames if f.get('种类') == '会话']
-        titled = [f for f in frames if f.get('种类') == '会话标题']
-        assert sessions, '流里缺会话绑定帧: %s' % frames[:5]
-        sid = sessions[0].get('session_id')
-        assert sid, sessions[0]
-        title = _title_of(srv, sid)
-        assert title and title != '新会话', '首轮流式消息后标题仍是默认值: %r' % title
-        assert title == 'lightharness项目', '标题应取首句并去掉口头前缀: %r' % title
-        assert titled, '流里缺「会话标题」帧（前端无法即时更新侧栏）'
-        assert titled[0].get('标题') == title, titled[0]
-
-        # b. 第二条不覆盖首条标题
-        st2, body2 = _new_chat(srv, '第二条消息不应该改标题')
-        assert st2 == 200, (st2, body2[:400])
-        assert _title_of(srv, sid) == title, '第二条消息覆盖了首条标题'
+        yield srv
     finally:
         srv.stop()
         mock.stop()
 
 
-def test_手动命名不被首轮覆盖(tmp_path):
-    mock = _T0557._Mock(tmp_path)
-    srv = _T0557._Server(tmp_path, mock)
-    try:
-        st, body = srv.post('/api/sessions', {'标题': '我手动起的名字'})
-        assert st == 200, (st, body[:400])
-        sid = json.loads(body).get('id')
-        assert sid, body[:400]
-        st2, body2 = srv.post('/v1/chat/completions', {
-            'messages': [{'role': 'user', 'content': '首条消息不应覆盖手动标题'}],
-            'stream': True, 'session_id': sid,
-        })
-        assert st2 == 200, (st2, body2[:400])
-        assert _title_of(srv, sid) == '我手动起的名字', '首轮自动命名覆盖了手动标题'
-    finally:
-        srv.stop()
-        mock.stop()
+def test_首轮流式消息自动命名且推送标题帧(_t0826_server):
+    srv = _t0826_server
+    first = '咱们的lightharness项目，运行新会话后，不像其它的 agent 那样自动给一个会话名'
+    st, body = _new_chat(srv, first)
+    assert st == 200, (st, body[:800])
+    frames = _frames(body)
+    sessions = [f for f in frames if f.get('种类') == '会话']
+    titled = [f for f in frames if f.get('种类') == '会话标题']
+    assert sessions, '流里缺会话绑定帧: %s' % frames[:5]
+    sid = sessions[0].get('session_id')
+    assert sid, sessions[0]
+    title = _title_of(srv, sid)
+    assert title and title != '新会话', '首轮流式消息后标题仍是默认值: %r' % title
+    assert title == 'lightharness项目', '标题应取首句并去掉口头前缀: %r' % title
+    assert titled, '流里缺「会话标题」帧（前端无法即时更新侧栏）'
+    assert titled[0].get('标题') == title, titled[0]
+
+    # b. 第二条不覆盖首条标题
+    st2, body2 = _new_chat(srv, '第二条消息不应该改标题')
+    assert st2 == 200, (st2, body2[:400])
+    assert _title_of(srv, sid) == title, '第二条消息覆盖了首条标题'
+
+
+def test_手动命名不被首轮覆盖(_t0826_server):
+    srv = _t0826_server
+    st, body = srv.post('/api/sessions', {'标题': '我手动起的名字'})
+    assert st == 200, (st, body[:400])
+    sid = json.loads(body).get('id')
+    assert sid, body[:400]
+    st2, body2 = srv.post('/v1/chat/completions', {
+        'messages': [{'role': 'user', 'content': '首条消息不应覆盖手动标题'}],
+        'stream': True, 'session_id': sid,
+    })
+    assert st2 == 200, (st2, body2[:400])
+    assert _title_of(srv, sid) == '我手动起的名字', '首轮自动命名覆盖了手动标题'
 
 
 def test_静态_双路径共用自动命名入口():

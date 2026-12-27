@@ -144,33 +144,80 @@ def run_pytest():
     """运行 pytest 全量回归。
 
     T-1136：用 4 个独立 pytest 进程静态分片（tests/conftest.py 按
-    LH_SHARD_COUNT/LH_SHARD_INDEX 做 LPT 均衡，模块整包；test_回归.py 非 FreeBSD
-    按条均衡），每片 `-n 0` 串行。原因：pytest-xdist 3.8.0 的 loadgroup/loadscope
-    调度器在 worker 超时崩溃/收尾遇到单条工作单元时会卡死（worker 预取 nextitem 阻塞，
-    master 等 runtest_protocol_complete），Windows 全量回归实测 3h+ 后挂死；独立进程
-    分片无此调度死锁，仍完整跑完全部 3836 条用例（不 skip/xfail/删减）。
+    LH_SHARD_COUNT/LH_SHARD_INDEX 做 LPT 均衡，模块整包；test_回归.py 在所有平台
+    （含 FreeBSD，T-1332）按条均衡），每片 `-n 0` 串行。原因：pytest-xdist 3.8.0 的
+    loadgroup/loadscope 调度器在 worker 超时崩溃/收尾遇到单条工作单元时会卡死
+    （worker 预取 nextitem 阻塞，master 等 runtest_protocol_complete），Windows 全量
+    回归实测 3h+ 后挂死；独立进程分片无此调度死锁，仍完整跑完全部 3900+ 条用例
+    （不 skip/xfail/删减）。
+
+    T-1332 新增：
+      - 每片输出分别写日志文件（默认系统临时目录 lh-ci-shards-*，可用 LH_CI_LOG_DIR
+        指定），失败时打印日志尾部的失败摘要，避免并行输出交错后丢失 nodeid；
+      - 分片共享 LH_SHARD_FAIL_DIR，FreeBSD 全部分片结束后单独复核
+        test_env_red_baseline_report（跨片并集），确保台账/回归红判定不因拆片而降级。
     """
     _log(f"=== 运行 pytest 全量回归（最多 4 进程静态分片，按 CPU 核数自适应）===")
-    # 低核/低内存 POSIX 机（如 2 核回归机）：4 个原生编译重测试并行会互相抢 CPU
-    # 并触发 60s 超时或 clang OOM；按核数收缩到 2 片，仍保持静态分片不变。
-    shard_count = max(1, min(4, os.cpu_count() or 1))
+    # 上限从 4 提到 8（按 CPU 核数自适应）：4 片时 0.88/Windows 全量实测 1.5~2h，
+    # 无法在 hive verify 默认 1800s 与任务 240min 预算内收尾；测试大量时间是子进程
+    # 冷启动/等待，超过核数上限会互相抢 CPU。可用 LH_CI_SHARD_COUNT 显式覆盖。
+    try:
+        env_shards = int(os.environ.get("LH_CI_SHARD_COUNT") or "0")
+    except ValueError:
+        env_shards = 0
+    shard_count = max(1, min(8, env_shards or (os.cpu_count() or 1)))
     t0 = time.time()
+    log_dir = os.environ.get("LH_CI_LOG_DIR") or tempfile.mkdtemp(prefix="lh-ci-shards-")
+    fail_dir = tempfile.mkdtemp(prefix="lh-ci-fails-")
+    os.makedirs(log_dir, exist_ok=True)
+    _log(f"分片日志目录: {log_dir}；失败记录目录: {fail_dir}")
     procs = []
     for idx in range(shard_count):
         env = os.environ.copy()
         env["LH_SHARD_COUNT"] = str(shard_count)
         env["LH_SHARD_INDEX"] = str(idx)
+        env["LH_SHARD_FAIL_DIR"] = fail_dir
         env.pop("PYTEST_ADDOPTS", None)
         cmd = [
             sys.executable, "-m", "pytest", "tests/", "-q", "--tb=short",
             "-o", "addopts=--timeout=60",
         ]
-        procs.append((idx, subprocess.Popen(cmd, cwd=ROOT, env=env)))
+        log_path = os.path.join(log_dir, f"shard-{idx + 1}.log")
+        log_fh = open(log_path, "wb")
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=env,
+                                stdout=log_fh, stderr=subprocess.STDOUT)
+        procs.append((idx, proc, log_fh, log_path))
     ok = True
-    for idx, proc in procs:
+    for idx, proc, log_fh, log_path in procs:
         rc = proc.wait()
-        _log(f"  分片 {idx + 1}/{shard_count} 退出码={rc}")
+        log_fh.close()
+        _log(f"  分片 {idx + 1}/{shard_count} 退出码={rc}  日志={log_path}")
         if rc != 0:
+            ok = False
+            try:
+                with open(log_path, "rb") as fh:
+                    tail = fh.read().decode("utf-8", "replace").splitlines()[-25:]
+                if tail:
+                    print("----- 分片 %d 日志尾部 -----" % (idx + 1), flush=True)
+                    print("\n".join(tail), flush=True)
+            except OSError:
+                pass
+    if sys.platform.startswith("freebsd"):
+        # 拆片后收尾复核 FreeBSD 环境红台账/回归红报告（读取所有分片失败记录并集）。
+        env = os.environ.copy()
+        env["LH_SHARD_FAIL_DIR"] = fail_dir
+        env.pop("LH_SHARD_COUNT", None)
+        env.pop("LH_SHARD_INDEX", None)
+        env.pop("PYTEST_ADDOPTS", None)
+        cmd = [
+            sys.executable, "-m", "pytest", "-q", "--tb=short",
+            "-o", "addopts=--timeout=60",
+            "tests/test_回归.py::test_env_red_baseline_report",
+        ]
+        _log("=== FreeBSD 分片后环境红/回归红报告复核 ===")
+        r = subprocess.run(cmd, cwd=ROOT, env=env)
+        _log(f"环境红报告复核退出码={r.returncode}")
+        if r.returncode != 0:
             ok = False
     elapsed = time.time() - t0
     _log(f"pytest 合并退出码={'0' if ok else '非0'}，耗时 {elapsed:.1f}s")
