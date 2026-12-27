@@ -5,6 +5,9 @@
 > EXE 所在产物目录；Windows 原生腿不再调用 POSIX `ps`，`--cli` 启动实测 1.19~2.41s、stderr 无噪声；
 > mock 对话后 `sessions/web_*.jsonl` 含 user/assistant 消息、`_index.json` 列出会话且消息数与最后更新正确。
 > 仍未完成：未签名、无真实 LLM API 验收，发布状态仍 blocked（不伪报发布 ready）。
+> T-1320（2026-12-27）：原生 EXE 已通过本地 OpenAI 兼容 stub 跑通真实模型协议对话
+> （完整预设注册表/工具闭包、非流式/流式、preset 切换、session 落盘），不再依赖
+> `HARNESS_WEB_MOCK=1` 轻量绕过；真实外部 LLM key 验收仍 pending。
 > T-1260 历史记录（含旧指纹与历史缺陷证据）保留在第 8 节，不覆盖原始观测。
 
 ## 1. 实机环境
@@ -184,9 +187,11 @@ T-1253 修复 `当前目录` 名称遮蔽、原生腿 `生产挂载`/`_动态加
 ### 5.5 [发布阻断] 未签名 / 无真实 LLM API 验收
 
 - Authenticode：无代码签名证书 / signtool，产物未签名；不得伪报已签名；
-- 真实 LLM API：本机无 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` / `OPENAI_API_KEY` /
-  `ANTHROPIC_API_KEY` / `LIGHTHARNESS_API_KEY` / `.env`，Web E2E 仅为 `HARNESS_WEB_MOCK=1`
-  轻量 mock 路由，真实 LLM API 验收仍 pending。
+- 真实 LLM API 验收仍 pending：本机无真实 `DEEPSEEK_API_KEY` / `HARNESS_API_KEY` /
+  `OPENAI_API_KEY` 等有效凭据；T-1320 已用本地 OpenAI 兼容 stub（127.0.0.1）验证
+  原生 EXE 的真实模型协议链路（完整预设注册表/工具闭包、非流式/流式、preset 切换、
+  session 落盘），不把本地 stub 冒充真实外部上游验收；`/api/health` 的
+  `real_llm_api` 仍保持 `pending`，不伪报 ready。
 
 ## 6. 门禁
 
@@ -229,7 +234,9 @@ python -m pytest -q tests/unit/test_native_platform_windows.py
 - [x] 构建脚本清理 Windows `.ll`/`.o` 中间文件（去 `.exe` 主名）；
 - [x] 缺陷 5.2/5.4 修复后，移除 `HARNESS_ARTIFACT_DIR` 规避，验证默认产物目录相对解析（T-1275）；
 - [x] 缺陷 5.3 修复后，断言 `sessions/web_*.jsonl` 包含 user/assistant 消息内容（T-1275）；
-- [ ] 签名/公证、真实 LLM API 验收、四平台发布签核由后续发布任务补齐。
+- [x] T-1320：原生 EXE 经本地 OpenAI 兼容 stub 跑通完整预设注册表/工具闭包真实模型对话
+  （非流式/流式/预设切换/session 落盘/健康字段/无密钥泄漏）；
+- [ ] 签名/公证、真实外部 LLM API key 验收、四平台发布签核由后续发布任务补齐。
 
 ## 8. T-1275 修复实测证据与 T-1260 历史记录
 
@@ -295,3 +302,39 @@ python -m pytest -q tests/unit/test_native_platform_windows.py
    另有若干 try 内返回未全部改写。启动期偶发未就绪即属该运行时/调度问题，需在
    light 编译器/运行时或允许改这些 stdlib 的后续任务里根治。
 5. **发布状态**：仍因未签名/未公证/无真实 LLM API 验收保持 `blocked`，未伪造发布 ready。
+
+## 9. T-1320 原生真实模型对话（完整预设注册表/工具闭包）实测证据
+
+- 基线：lightharness main `28373c8`（含 T-1341/T-1342）；light-merge `b98c2cb`；
+- 模型协议：本地启动 OpenAI 兼容 stub（127.0.0.1），环境变量 `HARNESS_ENDPOINT` 指向
+  `http://127.0.0.1:<stub>/v1/chat/completions`、`HARNESS_MODEL=stub-model`、假密钥
+  `HARNESS_API_KEY`/`OPENAI_API_KEY`；**不设置 `HARNESS_WEB_MOCK`**；
+- 实测结果（2026-12-27，Windows 10 x64，clang 22.1.8）：
+  1. `/api/health` 200，字段 `status/version/请求数/native_backend/loop_backend/tls_backend/
+     pty_mode/stub_mode/real_llm_api/capabilities` 齐全；`real_llm_api == "pending"`
+     （无真实外部 key），`stub_mode == "zero"`；
+  2. 完整预设 `standard+default` 装配日志
+     `[装配] 预设=standard+default 保留=14 白名单外注销=0 未映射(应=0)=0 挂载失败=0`，
+     模型请求命中 stub `/v1/chat/completions`，body 带 `model` / `stream` / `tools`
+     （14 个工具定义，工具闭包已送达模型）与中文 user 消息；
+  3. 非流式（`stream=false`）HTTP 200 `application/json`，`choices[0].message.content ==
+     "STUB-REAL-OK"`；流式（`stream=true`）HTTP 200 `text/event-stream`，SSE 文本增量帧
+     内容 `STUB-REAL-OK`、`finish_reason:"stop"`、统计帧、`data: [DONE]`；
+  4. preset 切换 `standard` → `minimal` 正常 200，无挂死；空 preset 走默认 `standard+default`；
+  5. `sessions/web_*.jsonl` 每轮落 user + assistant（中文内容与 `STUB-REAL-OK`），
+     `sessions/_index.json` 可解析且 `消息数 >= 2`；响应/会话/日志不含测试密钥明文；
+- 原生兼容处理（均在允许路径内）：
+  - `web服务器.light`：请求入口重读环境端点/密钥/模型并重建本轮客户端（避免原生大函数
+    跨边界字符串失效）；删除 `内置核心字典` 方法包装导入改用内建字典函数；
+  - 原生同步非流式/流式分支（`HARNESS_NATIVE_RUNTIME=1`）：不创建共享线程（线程实参 `副本`
+    深拷贝导致状态不可共享），流式同步跑完后整段返回 SSE；原生流队列使用无锁类
+    `原生流队列`，规避 `实时队列` 在 `尝试` 内 `返回` 漏解锁的自锁；跳过会持全局锁的
+    续流缓冲（`取或建会话流`/`清理过期流`）；原生流式不注入闭包回调（字典/类字段保存闭包
+    回调用会退化为字符串），由最终助手文本合成标准 SSE 文本帧；
+  - `工具面装配.light` / `预设挂载过滤.light` / `上下文.light`：移除 `内置核心字典`
+    包装导入，裸名走内建字典函数；
+- 门禁：`python -m pytest -q tests/unit/test_native_real_model_dialog.py`
+  （本地 stub，无外部网络/真实 key；无编译器或非 Windows x64 按既有约定 skip）；
+- 边界：真实外部 LLM key 验收仍 pending；Linux/macOS 原生产物需各自实机复跑同门禁；
+  工具定义 name 等原生值语义残留仍属 T-1341/T-1342 上游范围（本卡不改 `总入口`/`代理`/
+  `客户端`/`会话存储`/`实时流` 等允许路径外文件）。

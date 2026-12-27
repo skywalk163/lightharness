@@ -10,6 +10,10 @@
 > mock 流式含 `[DONE]`、非流式 200、自然退出 RC=0），sessions 落盘非空（T-1275 同族修复生效）。
 > 旧 T-1260 产物（36197832 B，sha256 `a50da3fc...`）的崩溃复现与根因证据保留在 §4.3/§4.6 作为历史记录；
 > 发布仍 blocked（GPG 签名 pending、真实 LLM API 验收 pending、未签名未发布），不伪报通过。
+> T-1320 边界（2026-12-27）：Windows 原生 EXE 已用本地 OpenAI 兼容 stub 跑通完整预设
+> 注册表/工具闭包的真实模型协议对话（非流式/流式/preset 切换/session 落盘）；Linux 侧
+> 代码已同步允许路径改动，但 Linux 原生产物的真实模型对话门禁仍待在本机/兼容层实机复跑，
+> 不把 Windows 实测冒充 Linux 已验收；真实外部 LLM key 验收仍 pending。
 
 ## 1. 构建环境与工具链（T-1274/T-1279 修复后复测）
 
@@ -329,8 +333,10 @@ SSE 首帧 0.000s、首末间隔 0.516s、流期间 health=0.025s；客户端中
   （与 Windows 同族，原生值语义）；已随 T-1275（并合入本分支）修复，Linux 复测
   `sessions/_index.json` 191 B、`sessions/web_*.jsonl` 235 B 非空。
 - **未签名**：Linux 目前只有 SHA-256，GPG 分离签名 pending（无密钥）；不伪造签名。
-- **真实 LLM API 验收 pending**：仅 `HARNESS_WEB_MOCK=1` 轻量 mock，本机无 API key；
-  不伪报已验证真实模型链路。
+- **真实 LLM API 验收 pending**：本机仍无真实 API key，不伪报已验证真实外部模型链路；
+  T-1320 已移除 `HARNESS_WEB_MOCK=1` 轻量绕过依赖并在 Windows 原生 EXE 以本地 stub 验证
+  完整预设注册表/工具闭包、非流式/流式、preset 切换与 session 落盘，Linux 原生产物侧
+  同一门禁（`tests/unit/test_native_real_model_dialog.py`，本地 stub 不访问外网）待实机复测。
 - **T-1322 原生 HTTP 并发门禁 Linux 侧复跑 pending**：Windows 真原生编译/运行已 5 passed
   （并发/SSE/断开/裁剪/串行反跑，见 §4.7），Linux 原生产物尚未重跑；另：原生协程形参按值
   克隆（T-1321 已知语义边界），服务端字段计数/`停止()` 跨协程对象不共享，本卡未改 light 源码，

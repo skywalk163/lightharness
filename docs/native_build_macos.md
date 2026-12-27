@@ -4,6 +4,12 @@
 T-1251 首次实机暴露的阻塞，以及 T-1253 修复后的最新结果。仓库不提交
 二进制，以下指纹均来自本机实机构建产物。
 
+> T-1320 边界（2026-12-27）：Windows 原生 EXE 已用本地 OpenAI 兼容 stub 跑通
+> 完整预设注册表/工具闭包真实模型协议对话（非流式/流式/preset 切换/session 落盘），
+> 不再依赖 `HARNESS_WEB_MOCK=1` 轻量绕过；macOS 侧代码已同步允许路径改动，但
+> darwin-x64/arm64 原生产物尚未在本机重跑同门禁，不把 Windows 证据冒充 macOS 验收；
+> 真实外部 LLM key 验收仍 pending。
+
 ## 构建环境与命令
 
 - 构建机：macOS 12.7.6，Darwin 21.6.0，x86_64（Intel MacBook Air）。
@@ -152,9 +158,12 @@ T-1251 的 Web 冒烟未通过，且 `当前目录`、`生产挂载`、`_动态�
   复跑 `/api/health`、webui、mock 流式/非流式对话与 sessions/data 验收。
 - **签名/公证**：本记录未执行 codesign，也未公证；产物为本地未签名二进制，
   不伪造签名或公证结果。
-- **原生真实模型完整对话**：mock 对话已通过轻量路径可用；真实模型对话需要
-  完整预设注册表/工具闭包，原生腿的类实例深拷贝问题尚未收敛，列为后续任务。
-- **未完成项**：上述 arm64 实机、codesign/公证、原生真实模型与并发连接处理
+- **原生真实模型完整对话**：mock 对话已通过轻量路径可用；T-1320 已在 Windows 原生
+  EXE 用本地 OpenAI 兼容 stub 跑通完整预设注册表/工具闭包（非流式/流式/preset 切换/
+  session 落盘，不依赖 `HARNESS_WEB_MOCK`）。macOS 原生产物的同一门禁
+  （`tests/unit/test_native_real_model_dialog.py`，本地 stub）仍待本机实机复跑，
+  不把 Windows 实测当 macOS 已验收；真实外部 LLM key 验收仍 pending。
+- **未完成项**：上述 arm64 实机、codesign/公证、macOS 原生真实模型复跑与并发连接处理
   仍需后续推进。
 
 <!-- NATIVE_MACOS_EVIDENCE_BEGIN -->
