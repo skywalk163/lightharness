@@ -198,6 +198,9 @@ function makeEl(tag) {
   const children = [];
   const el = {
     tagName: (tag || 'div').toUpperCase(),
+    nodeType: 1,
+    nodeValue: null,
+    parentNode: null,
     children: children,
     style: {},
     dataset: {},
@@ -222,20 +225,22 @@ function makeEl(tag) {
       if (c && c.__lhFragment) {
         (c.children || []).forEach(function (x) {
           children.push(x);
+          x.parentNode = el;
           if (el.__lhOwner) x.__lhOwner = el.__lhOwner;
         });
         if (el.__lhOwner && el.__lhOwner.on) { el.__lhOwner.inserts += 1; el.__lhOwner.dirty = true; }
         return c;
       }
       children.push(c);
+      if (c && typeof c === 'object') c.parentNode = el;
       if (el.__lhOwner) {
         c.__lhOwner = el.__lhOwner;
         if (el.__lhOwner.on) { el.__lhOwner.inserts += 1; el.__lhOwner.dirty = true; }
       }
       return c;
     },
-    removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); __lhTouch(el); return c; },
-    insertBefore(c) { children.push(c); if (el.__lhOwner) c.__lhOwner = el.__lhOwner; __lhTouch(el); return c; },
+    removeChild(c) { const i = children.indexOf(c); if (i >= 0) { children.splice(i, 1); if (c) c.parentNode = null; } __lhTouch(el); return c; },
+    insertBefore(c) { children.push(c); if (c && typeof c === 'object') c.parentNode = el; if (el.__lhOwner) c.__lhOwner = el.__lhOwner; __lhTouch(el); return c; },
     remove() {},
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     removeEventListener() {},
@@ -258,7 +263,16 @@ function makeEl(tag) {
     closest() { return null; },
     querySelector(sel) { return _findDescendant(this, sel, false); },
     querySelectorAll(sel) { return _findDescendant(this, sel, true); },
-    contains() { return false; },
+    contains(node) {
+      let cur = node;
+      let guard = 0;
+      while (cur && guard < 256) {
+        if (cur === el) return true;
+        cur = cur.parentNode || cur.parentElement || null;
+        guard++;
+      }
+      return false;
+    },
     scrollIntoView() {},
     scrollTo() {},
     // T-0840/T-0841：浮层定位与输入框历史召回要读几何信息（真实浏览器有，桩此前没有）
@@ -307,27 +321,65 @@ function makeEl(tag) {
 }
 
 const elCache = new Map();
+const __lhDocHandlers = {};
 global.document = {
   getElementById(id) {
     if (!elCache.has(id)) elCache.set(id, makeEl('div'));
     return elCache.get(id);
   },
   createElement(tag) { return makeEl(tag); },
-  createTextNode(t) { return { textContent: String(t) }; },
+  createTextNode(t) {
+    return { nodeType: 3, nodeValue: String(t), textContent: String(t), parentNode: null };
+  },
   // T-0744：回放批处理要用 DocumentFragment（真实浏览器 API，桩此前没有 → 补齐）
   createDocumentFragment() {
     const f = makeEl('#fragment');
     f.__lhFragment = true;
     return f;
   },
-  addEventListener() {},
-  removeEventListener() {},
+  // T-1369：Range/Selection 最小面 + document 事件派发（选区操作条行为测试需要）
+  createRange() {
+    const r = {
+      startContainer: null, startOffset: 0, endContainer: null, endOffset: 0,
+      collapsed: true,
+      setStart(n, o) { r.startContainer = n; r.startOffset = o; r.collapsed = (r.startContainer === r.endContainer && r.startOffset === r.endOffset); },
+      setEnd(n, o) { r.endContainer = n; r.endOffset = o; r.collapsed = (r.startContainer === r.endContainer && r.startOffset === r.endOffset); },
+      selectNodeContents(n) { r.startContainer = n; r.startOffset = 0; r.endContainer = n; r.endOffset = (n && ((n.childNodes || n.children || []).length)) || 0; r.collapsed = false; },
+      getBoundingClientRect() { return { left: 120, top: 80, width: 140, height: 20, right: 260, bottom: 100, x: 120, y: 80 }; },
+      toString() { return r._text || ''; }
+    };
+    return r;
+  },
+  addEventListener(type, fn) { (__lhDocHandlers[type] = __lhDocHandlers[type] || []).push(fn); },
+  removeEventListener(type, fn) {
+    const arr = __lhDocHandlers[type] || [];
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
+  },
+  dispatch(type, evt) {
+    const e = Object.assign({}, evt || {});
+    if (!e.preventDefault) e.preventDefault = function () { e.defaultPrevented = true; };
+    if (!e.stopPropagation) e.stopPropagation = function () {};
+    (__lhDocHandlers[type] || []).forEach(function (fn) { fn(e); });
+    return e;
+  },
   execCommand() { return false; },
   body: makeEl('body'),
   documentElement: makeEl('html'),
   querySelector() { return null; },
   querySelectorAll() { return []; }
 };
+(() => {
+  let __lhRange = null;
+  global.__lhSelection = {
+    get rangeCount() { return __lhRange ? 1 : 0; },
+    getRangeAt(i) { return i === 0 ? __lhRange : null; },
+    removeAllRanges() { __lhRange = null; },
+    toString() { return __lhRange && __lhRange.toString ? __lhRange.toString() : ''; }
+  };
+  global.__lhSetSelection = function (r) { __lhRange = r || null; return __lhRange; };
+  global.getSelection = function () { return global.__lhSelection; };
+})();
 
 // ---------- T-0744：强制布局成本模型 + 活树插入计数 ----------
 // 为什么要建模：真实浏览器读 scrollHeight/clientHeight 会**同步强制一次布局**，

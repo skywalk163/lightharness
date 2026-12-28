@@ -2646,3 +2646,39 @@ body {
 .steer-btn:hover { background: rgba(31,111,235,.12); }
 .task-stop-btn { border-color: #f85149; color: #f85149; }
 .task-stop-btn:hover { background: rgba(248,81,73,.12); }
+
+/* T-1369：聊天选区 → Markdown 快捷操作条 */
+.msg-act, .code-copy, .msg-time, .code-head, .codeblock-head, .msg-actions {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.selection-actions {
+  position: absolute;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+  font-size: 12px;
+  line-height: 1.2;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.selection-actions[hidden] { display: none; }
+.selection-actions .selection-action {
+  border: none;
+  border-radius: 5px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.selection-actions .selection-action:hover { background: var(--bg-hover); }
+.selection-actions .selection-copy { color: var(--blue, #58a6ff); }

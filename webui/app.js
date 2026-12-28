@@ -4466,6 +4466,151 @@ loadModels("");
     selectSession(wanted);
   })();
 
+  // =====================================================================
+  // T-1369：聊天选区 → Markdown 快捷操作条（复制为 Markdown / 引用）
+  //   · 仅当选区非空且落在 .msg/.mrow 轮容器内时显示（跨轮由 Messages.sameTurnScope 限域）
+  //   · 点击「复制为 Markdown」复用 Messages.copyText（navigator.clipboard + legacyCopy 降级）
+  //   · 点击「引用」把 Markdown 每行加 "> " 插入输入框草稿（已有草稿另起一段），聚焦不发送
+  //   · 选区清空 / 点击他处 / Esc → 隐藏
+  // =====================================================================
+  var selectionActionsEl = null;
+  var selectionMarkdownCache = "";
+  var selectionCopyTimer = null;
+
+  function hideSelectionActions() {
+    if (selectionActionsEl) selectionActionsEl.hidden = true;
+    selectionMarkdownCache = "";
+  }
+
+  function ensureSelectionActions() {
+    if (selectionActionsEl) return selectionActionsEl;
+    var bar = document.createElement("div");
+    bar.id = "selection-actions";
+    bar.className = "selection-actions";
+    bar.hidden = true;
+
+    var copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "selection-action selection-copy";
+    copyBtn.textContent = "复制为 Markdown";
+    copyBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
+      var md = selectionMarkdownCache;
+      if (!md) return;
+      if (window.Messages && Messages.copyText) {
+        Messages.copyText(md, function (ok) {
+          copyBtn.textContent = ok ? "已复制" : "复制失败";
+          if (selectionCopyTimer) clearTimeout(selectionCopyTimer);
+          selectionCopyTimer = setTimeout(function () {
+            copyBtn.textContent = "复制为 Markdown";
+          }, 1200);
+        });
+      } else {
+        copyBtn.textContent = "复制失败";
+      }
+    });
+
+    var quoteBtn = document.createElement("button");
+    quoteBtn.type = "button";
+    quoteBtn.className = "selection-action selection-quote";
+    quoteBtn.textContent = "引用";
+    quoteBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
+      var md = selectionMarkdownCache;
+      if (!md) return;
+      var lines = md.split("\n");
+      var quoted = [];
+      for (var i = 0; i < lines.length; i++) quoted.push("> " + lines[i]);
+      var quoteText = quoted.join("\n");
+      if (inputEl) {
+        var cur = String(inputEl.value || "");
+        if (cur.trim()) {
+          inputEl.value = cur.replace(/\s+$/, "") + "\n\n" + quoteText;
+        } else {
+          inputEl.value = quoteText;
+        }
+        if (inputEl.focus) inputEl.focus();
+        if (typeof autoResize === "function") autoResize();
+        if (typeof updateCharCount === "function") updateCharCount();
+      }
+      hideSelectionActions();
+    });
+
+    bar.appendChild(copyBtn);
+    bar.appendChild(quoteBtn);
+    if (document.body && document.body.appendChild) document.body.appendChild(bar);
+    selectionActionsEl = bar;
+    return bar;
+  }
+
+  function updateSelectionActions() {
+    var sel = null;
+    try {
+      sel = (window.getSelection) ? window.getSelection() : null;
+    } catch (e) { sel = null; }
+    if (!sel || !sel.rangeCount) { hideSelectionActions(); return; }
+    var range = null;
+    try { range = sel.getRangeAt(0); } catch (e2) { range = null; }
+    if (!range) { hideSelectionActions(); return; }
+    if (range.collapsed === true) { hideSelectionActions(); return; }
+    var raw = "";
+    try { raw = range.toString ? String(range.toString()) : ""; } catch (e3) { raw = ""; }
+    if (!raw || !raw.trim()) { hideSelectionActions(); return; }
+    var rootEl = document.getElementById("messages");
+    if (!rootEl || !window.Messages || !Messages.selectionToMarkdown) { hideSelectionActions(); return; }
+    if (!Messages.sameTurnScope || !Messages.sameTurnScope(range, rootEl)) {
+      hideSelectionActions();
+      return;
+    }
+    var md = Messages.selectionToMarkdown(rootEl, range);
+    if (!md || !md.trim()) { hideSelectionActions(); return; }
+    selectionMarkdownCache = md;
+    var bar = ensureSelectionActions();
+    bar.hidden = false;
+    var copyBtn = bar.querySelector ? bar.querySelector(".selection-copy") : null;
+    if (copyBtn) copyBtn.textContent = "复制为 Markdown";
+    try {
+      var rect = range.getBoundingClientRect ? range.getBoundingClientRect() : null;
+      if (rect && (rect.width || rect.height || rect.top || rect.left || rect.bottom)) {
+        var x = rect.left + (window.scrollX || 0);
+        var y = rect.bottom + 6 + (window.scrollY || 0);
+        bar.style.left = Math.round(x) + "px";
+        bar.style.top = Math.round(y) + "px";
+        bar.style.position = "absolute";
+      } else {
+        // 桩无布局：退化为容器内绝对定位
+        bar.style.left = "8px";
+        bar.style.top = "8px";
+        bar.style.position = "absolute";
+      }
+    } catch (e4) {
+      bar.style.left = "8px";
+      bar.style.top = "8px";
+    }
+  }
+
+  function installSelectionActions() {
+    if (typeof document === "undefined" || !document.addEventListener) return;
+    document.addEventListener("selectionchange", updateSelectionActions);
+    document.addEventListener("mouseup", function (e) {
+      if (selectionActionsEl && e && e.target &&
+          selectionActionsEl.contains && selectionActionsEl.contains(e.target)) return;
+      updateSelectionActions();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e && e.key === "Escape") hideSelectionActions();
+    });
+    document.addEventListener("mousedown", function (e) {
+      if (!selectionActionsEl || selectionActionsEl.hidden) return;
+      if (e && e.target && selectionActionsEl.contains && selectionActionsEl.contains(e.target)) return;
+      hideSelectionActions();
+    });
+  }
+
+  installSelectionActions();
+
   // T-0454：测试专用调试钩子——只在 window.__LH_TEST__ 为真时挂载（生产零开销零暴露）。
   //   行为测试（node + DOM 桩）经此驱动真实 handleFrame / setStreaming / sendMessage，
   //   并可注入假时钟推进看门狗。生产环境 window.__LH_TEST__ 恒为 undefined。
@@ -4537,6 +4682,11 @@ window.__lhTest = {
         if (modelPopoverEl && !modelPopoverEl.hidden) renderModelPopover();
       },
       chooseModel: chooseModel,
+      // T-1369：选区操作条行为探针
+      updateSelectionActions: updateSelectionActions,
+      hideSelectionActions: hideSelectionActions,
+      selectionActions: function () { return selectionActionsEl; },
+      selectionMarkdown: function () { return selectionMarkdownCache; },
       // T-0626：断线续流——行为测试直接驱动重订阅与序号
       resumeStream: resumeStream,
       maybeResumeStream: maybeResumeStream,
