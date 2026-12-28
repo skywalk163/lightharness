@@ -98,7 +98,7 @@ def _ok(tmp_path, extra_env=None):
 def test_默认保留比例是020且真实窗口预算(tmp_path):
     kv = _ok(tmp_path)
     assert kv['配置保留比例'] == '0.2', kv
-    assert kv['配置阈值比例'] == '0.75', kv
+    assert kv['配置阈值比例'] == '0.9', kv
     assert kv['管理器保留比例'] == '0.2', kv
     assert kv['预算'] == '200000', kv
     assert float(kv['阈值token']) == 750000, kv
@@ -106,7 +106,7 @@ def test_默认保留比例是020且真实窗口预算(tmp_path):
     assert kv['刚到触发'] == 'True', kv
     assert float(kv['刚到目标']) == 200000, kv
     assert kv['小预算'] == '8000', kv
-    assert float(kv['小阈值']) == 30000, kv
+    assert float(kv['小阈值']) == 7232, kv  # T-1366: W=40000 比例0.75 → min(30000, 40000-32768)=7232
     assert kv['目录窗口'] == '1000000', ('内置目录应能解析出 1M 窗口', kv)
 
 

@@ -6,6 +6,15 @@
 
 ## [未发布] — 2026-11-23
 
+### T-1366 压缩触发阈值对齐 rc.1：去输出预留（0.9 / 32768 headroom）、摘要上限与最小输出校验、同路由沿用 reasoningEffort
+
+- **背景**：对齐 `dsh-v0.4.0-rc.1`（`50f5a763a4` 压缩线不再扣输出上限、`e97dd1e4e1` 到线不先修剪工具结果、`ebd9fad9f4` 摘要请求同路由沿用 reasoningEffort）。
+- **阈值公式**：`src/压缩策略.light` 新增 `压触发阈值(W, 比例, 余量) = floor(min(W×比例, W−余量))`，`W−余量<=0` 回退 `floor(W×比例)` 并带 `配置错误`；`压缩管理器.阈值token()` 改为调用同一函数。默认 `阈值比例=0.9`、`预留余量=32768`（W=1,048,576 → 943,718；W=200,000 → 167,232）。
+- **配置解析**：`src/压缩E5.light` 新增 `预留余量`（`HARNESS_COMPACTION_HEADROOM_TOKENS`）、`摘要上限`（`HARNESS_COMPACTION_SUMMARY_TOKENS`，未显式设时跟随显式 headroom，否则 65536）、`摘要最小输出`（`HARNESS_COMPACTION_MIN_SUMMARY_TOKENS`，默认 `min(16384, 摘要上限)`）与 `配置错误` 文本；非法值回落默认并记录，不抛异常。
+- **摘要预算与请求**：`压缩管理器` 新增 `摘要输出预算()`（`拟合上限 = min(摘要上限, max(0, W−阈值))`）与 `设摘要器`；`配置错误` 非空（含 `拟合上限 < 最小输出`）时 `造模型摘要器` 直接返回 `空` 回落确定性拼接，错误在 `状态()["摘要配置错误"]` 与 `检查并压缩详情()` 可见；摘要请求浅拷贝选项并写入 `maxTokens=拟合上限`，同路由沿用 `reasoningEffort`（主请求未设则不写该键）。
+- **不变量**：到达压缩线不修剪工具结果、溢出入口仍无条件触发、保留比例仍为 0.20（上游 retainRatio 0.16 差异已在 `docs/配置参考.md` 注明）。
+- **验证**：`tests/test_rc1_compaction_trigger.py` + 旧压缩回归 `test_T0402_压缩升级.py`、`test_T0423_长任务连贯性.py`、`test_T0484_压缩摘要器.py`、`test_T0486_压缩接线.py`、`test_T0812_compaction_retain_budget.py`。
+
 ### T-1309 启动修复：同时存在 light / light-merge 时优先 light-merge 检出
 
 - **现象**：本机 `python 运行.py examples/运行Web服务器.light` 打印「web 服务已启动」但网页打不开。
