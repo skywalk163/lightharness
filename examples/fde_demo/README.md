@@ -1,0 +1,72 @@
+# FDE 业务视图离线演示标准件（`examples/fde_demo/`）
+
+> 对应卡片：T-1410（系列 `fde-v02`）。约定文档见 `docs/可演示Demo约定.md`，
+> manifest 见同目录 `demo.json`，固定输出标记见 `expected.txt`。
+
+## 用途
+
+给「已验证可用」的业务结果挂一个**离线可重复、一条命令可跑、可判定冒烟**的演示件：
+用 lightharness 的代理循环驱动一轮「业务三问」提问，后端是本机回环的
+`scripts/模拟大模型.py`（`mock-chat`）——**不访问外网、不读取真实 API key、不消耗真实 token**。
+
+## 起法（演示）
+
+```bash
+cd examples/fde_demo
+python run_demo.py
+```
+
+（等价于在仓库根：`python examples/fde_demo/run_demo.py`；`demo.json` 的 `cmd` 就是 `["python", "run_demo.py"]`。）
+
+流程：
+
+1. 启动 `scripts/模拟大模型.py --port 0`（只绑 `127.0.0.1`，端口由内核分配，避免端口冲突）；
+2. 读 `MOCK_LLM_LISTENING http://127.0.0.1:<port>` 并 GET `/healthz` 确认 `mock-chat` 可用；
+3. 用占位密钥 `mock-key` + 回环端点 `HARNESS_ENDPOINT=http://127.0.0.1:<port>/chat/completions`
+   跑 `python 运行.py examples/fde_demo/business_view_demo.light`；
+4. 校验输出含固定标记 `DEMO_OK fde_business_view_demo`；
+5. 结束自动清理模拟大模型子进程，退出码 0；任何一步失败退出码非 0。
+
+## 冒烟命令（供 `scripts/demo_smoke.py` / CI）
+
+```bash
+cd examples/fde_demo
+python run_demo.py --smoke
+```
+
+`demo.json`：`smoke` = `["python", "run_demo.py", "--smoke"]`，`timeout_s` = `40`。
+本机实测完整跑完约 8–10 秒（远小于 40 秒超时），退出码 0。
+
+## 预期输出与固定标记
+
+完整模式示例（端口每次不同）：
+
+```text
+[fde_demo] 模拟大模型已就绪：http://127.0.0.1:49719（models=mock-chat,mock-long,mock-tool,mock-slow,mock-error）
+[fde_demo] 发送消息: 业务三问：正在验证什么？已经能用什么？卡在等谁？
+[fde_demo] 轮次结束: completed
+[fde_demo] 离线链路完成：模拟大模型（http://127.0.0.1:49719）→ 运行.py → business_view_demo.light，用时 3.3s
+模拟大模型：本机回环，离线确定性回复，不消耗真实 token
+DEMO_OK fde_business_view_demo
+```
+
+`expected.txt` 中的固定标记：`DEMO_OK fde_business_view_demo`（只有代理循环 `completed` 时才由
+`business_view_demo.light` 打印；失败打印 `DEMO_FAIL fde_business_view_demo` 并非零退出）。
+
+## 限制
+
+- **仅用于业务演示 / 验收，不等于生产部署**：不接真实在线模型，回复是确定性模拟文案；
+- 需要本机有 sibling 仓库 `light-merge`（`运行.py` 找光明编译器，按既有布局自动探测）；
+- 模拟大模型只允许监听回环地址（`127.0.0.1` / `localhost` / `::1`），端口默认用 `0` 由内核分配；
+- 占位密钥 `mock-key` 仅用于让客户端通过「非空密钥」检查，不是真实凭据、不会落盘；
+- 不写任何业务状态、不修改协调仓、不产生网络外联请求。
+
+## 文件清单
+
+| 文件 | 说明 |
+|---|---|
+| `demo.json` | manifest：`name` / `description` / `cmd` / `smoke` / `timeout_s`（相对 demo 目录） |
+| `run_demo.py` | Python 入口：起模拟大模型 → 跑 .light → 校验标记 → 清理 |
+| `business_view_demo.light` | 光明脚本：真实代理循环 + 模拟大模型单轮对话，成功打印固定标记 |
+| `expected.txt` | 固定输出标记（`DEMO_OK fde_business_view_demo`） |
+| `README.md` | 本文件 |

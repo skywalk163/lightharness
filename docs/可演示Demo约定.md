@@ -1,0 +1,54 @@
+# 可演示 Demo 约定
+
+> 对应卡片：T-1410（系列 `fde-v02`）。标准件示例：`examples/fde_demo/`。
+> 约定目的：让业务视图里的「已验证可用」都挂得上一个**真能跑、可自动冒烟**的演示件。
+
+## 1. 什么算「可演示 demo」（最小标准）
+
+一个 demo 目录（放在仓库 `examples/<name>/`）至少满足下面 6 条，才算可演示：
+
+| # | 标准 | 要求 |
+|---|---|---|
+| 1 | **离线可重复** | 默认使用 `scripts/模拟大模型.py`（本机回环、确定性回复）；**不读真实 API key、不消耗真实 token、不连外网**；同一输入每次输出一致 |
+| 2 | **一条命令可起 / 可跑** | manifest 的 `cmd`（完整演示）或 `smoke`（冒烟）在 demo 目录下直接可跑；不要求人工点击、不要求预先起服务 |
+| 3 | **可判定冒烟** | 明确判定键：**退出码 0** + **固定输出标记**（写入 `expected.txt`，如 `DEMO_OK fde_business_view_demo`）；需要时可用 HTTP 探测（只探回环 `/healthz`） |
+| 4 | **有 manifest** | 同目录 `demo.json`：`{"name","description","cmd","smoke","timeout_s"}`，路径与命令均**相对 demo 目录** |
+| 5 | **不依赖真实凭据** | 需要 key 占位的场景只用占位串（如 `mock-key`），只指向回环端点（`HARNESS_ENDPOINT=http://127.0.0.1:<port>/chat/completions`）；真实 `.env` / `DEEPSEEK_API_KEY` 一律不读 |
+| 6 | **端口只用回环** | 只绑 `127.0.0.1` / `localhost` / `::1`；默认用端口 `0` 由内核分配空闲端口（或读环境变量覆盖），避免默认端口冲突 |
+
+### `demo.json` 字段约定
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `name` | string | demo 名（短、稳定，如 `fde-business-view-demo`） |
+| `description` | string | 一句话说明演示什么、离线怎么跑 |
+| `cmd` | string 或 string[] | 完整演示命令（一条命令即可跑完并退出 0）；列表形式直接给 argv，不经过 shell |
+| `smoke` | string 或 string[] | 冒烟命令（可更精简，但同样退出 0 且输出固定标记） |
+| `timeout_s` | int | 冒烟超时秒数（默认 60；demo 应保证 40s 内冒烟退出码 0） |
+
+### 判定规则（与 `scripts/demo_smoke.py` 对齐）
+
+1. 读 `<demo_dir>/demo.json`（字段缺失 / 坏 JSON → 报错非零）；
+2. 在 **demo 目录**下执行 `cmd` / `smoke`（超时取 `timeout_s` 或 `--timeout-s`，默认 60s）；
+3. `ok: true` 条件：**退出码 0** 且（若存在 `expected.txt` / manifest 指定标记）输出包含全部标记行；
+4. 超时 → 终止子进程并判 `ok: false, reason: "timeout"`；
+5. 结果可输出 JSON：`{demo, command, ok, exit_code, duration_ms, reason, stdout_tail, stderr_tail}`（尾部截断、脱敏）。
+
+## 2. `demo_ref` 怎么指
+
+FDE 卡 / 业务视图（`/api/business` 的 `ready` 列表）按 `demo_ref` 找 demo，口径如下：
+
+- `demo_ref` 写**仓库内相对路径**（协调仓视角即对应代码仓根相对路径），二选一：
+  - 指向 demo 目录：`examples/fde_demo`（目录里有 `demo.json` 即视为可冒烟）；
+  - 指向 manifest：`examples/fde_demo/demo.json`（等价）。
+- `demo_ref` 为空的 `done` 卡不进「已验证可用」，只进「待补 demo」（见 `docs/业务视图.md`）。
+- 校验：`python scripts/demo_smoke.py <demo_ref 指向的目录或 demo.json> --json`，`ok: true` 才算通过。
+- 标准件示例：`examples/fde_demo/`（`demo.json` + `run_demo.py` + `business_view_demo.light` + `expected.txt` + `README.md`）。
+
+## 3. 边界（不要做）
+
+- **demo 仅用于业务演示 / 验收，不等于生产部署**：不接真实在线模型、不做真实客户数据接入、不承担 SLA。
+- 不在 demo 里写真实密钥 / 真实内网地址 / 客户敏感信息；不落盘凭据；日志不打印鉴权头。
+- 不改 `运行.py` / 核心源码 / 模拟大模型实现来迁就 demo；demo 只复用它们。
+- 不把 demo 做成常驻服务：`cmd` / `smoke` 都应有限时间自行退出并清理子进程（端口用 0 / 环境变量避免冲突）。
+- 超时阈值不放宽来掩盖慢 demo；超 40s 冒烟不退出视为不合格，先修 demo。
