@@ -4313,6 +4313,8 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
       // T-0422：流式中允许新建会话——先停掉当前流（老会话内容保留），再进空状态
       var abortedQueue = -1;
       if (streaming) abortedQueue = abortActiveTurnForSwitch();
+      // T-1365：点「新会话」恢复普通列表并清空搜索输入（侧栏搜索态退出）
+      if (window.Sidebar && typeof Sidebar.clearSearch === "function") Sidebar.clearSearch();
       newChatState();
       announceStreamAborted(abortedQueue);
       closeSidebarOnMobile();

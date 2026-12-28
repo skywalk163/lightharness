@@ -481,6 +481,52 @@ curl "http://127.0.0.1:8787/api/cwd/check?工作目录=%2Fhome%2Fme%2Fproj"
 > 注：**切回会话的 cwd/模式/权限并不读这个端点**。前端 `selectSession()` 走的是
 > `GET /api/sessions/<id>`（见下节），那是「切回恢复」的真正数据通路。
 
+### GET /api/sessions/search —— 会话全文搜索（一次性）
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `q` | 搜索词（必填；空/纯空白/含 NUL → `400`，`错误码: SESSION_SEARCH_INVALID_QUERY`） |
+| `scope` | `global`（默认，全部会话）或 `workspace`（按 `session` 的工作目录过滤） |
+| `session` | 当前会话 id；`scope=workspace` 时用它的工作目录 |
+| `limit` | 每页条数，默认 20，上限 100（超过按 100） |
+| `offset` | 分页偏移，默认 0 |
+| `fields` | 逗号分隔的字段子集：`标题,提示,回复,思考,工具调用,工具结果` |
+| `includeToolResults` | `true` 时把「工具结果」纳入默认检索字段（默认不检索） |
+| `include` / `exclude` | 逗号分隔的会话 id（包含 / 排除） |
+| `origins` | 逗号分隔来源：`main`（主会话）/ `subagent`（子代理，按会话头 `parentSession`/`origin` 判定） |
+
+响应（与侧栏搜索共用同一结果形状）：
+
+```json
+{"查询": "needle", "命中": [{"会话标识": "...", "标题": "...", "工作目录": "/w", "得分": 16.0,
+  "字段": "标题", "摘要": "…needle 指南…", "高亮": [[1, 7]]}], "总数": 1, "完整": true, "进度": "完成"}
+```
+
+- 折叠规则：NFKC + 大小写折叠后做任意子串匹配（`STRASSE` 命中 `Straße`）；
+- 字段权重：标题 4 / 提示 3 / 回复 2 / 工具调用 1.5 / 思考 1 / 工具结果 0.5；工具结果默认不检索，
+  用 `includeToolResults=true`（或 `fields` 显式点名）才检索；同分按最后更新倒序；
+- `高亮` 是 `摘要` 字符串的 UTF-16 码元区间 `[起, 止)`，升序不重叠；
+- 鉴权与 `/api/sessions*` 一致（启用认证后缺/错 `X-Auth-Token` → `401`）。
+
+### GET /api/sessions/search/stream —— 会话全文搜索（SSE 流式）
+
+查询参数同上；响应 `Content-Type: text/event-stream; charset=utf-8`，每帧 `data: <JSON>\n\n`：
+
+- `{"种类": "命中", "本批": [命中...], "已返回": N, "完整": true|false}`；
+- `{"种类": "完成", "总数": N, "完整": true|false, "进度": "完成"|"建索引"|"失败"}`；
+- `{"种类": "错误", "错误码": "...", "错误": "..."}`（空查询等非法参数在流内发错误帧；一次性接口返回 400）。
+
+首次/批量查询最多等待 `HARNESS_SESSION_SEARCH_WAIT_MS`（默认 250ms）内建好的索引部分作答；
+未覆盖全部会话时 `完整=false`、`进度="建索引"`，侧栏显示「仍在建立索引…」，可再次触发查询继续补齐。
+删除会话成功后服务端会驱逐该会话的搜索缓存，旧命中不再返回。
+
+> 侧栏交互（`webui/sidebar.js`）：输入防抖 150ms，流式读取 `命中`/`完成`/`错误` 帧；
+> 结果行按 `高亮` 区间用 `summary.slice(起, 止)` 渲染 `<mark class="sitem-hit">`（区间外文本走文本节点，
+> 不做 HTML 拼接）；`完成` 帧 `完整=false` 显示「仍在建立索引…」，`错误` 帧/非 2xx 显示可重试状态；
+> 清空输入恢复普通会话列表与标题过滤。
+
 ### GET /api/sessions/:id —— 会话详情
 
 ```json

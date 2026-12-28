@@ -1180,6 +1180,72 @@ body {
   outline: none;
 }
 
+/* ---------- T-1365：侧栏会话全文搜索结果 ---------- */
+.sitem-result { cursor: pointer; }
+.sitem-field {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.sitem-summary {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.sitem-hit {
+  background: rgba(255, 213, 79, .28);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+/* 骨架行：3 行同相位脉动（服务端搜索未返回前占位，替代页脚文字） */
+.sitem-skeleton {
+  pointer-events: none;
+  animation: lh-skeleton-pulse 1.2s ease-in-out infinite;
+}
+.sitem-skeleton .sk-line {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  margin: 6px 0;
+}
+.sitem-skeleton .sk-title { width: 62%; }
+.sitem-skeleton .sk-sub { width: 92%; height: 8px; }
+@keyframes lh-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+.sb-search-hint {
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--yellow);
+}
+.sb-search-total {
+  padding: 6px 10px 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.sitem-retry {
+  margin-top: 8px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.sitem-retry:hover { border-color: var(--blue); color: var(--blue); }
+.sb-search-error-text { word-break: break-word; }
+
 .sidebar-footer {
   padding: 8px 12px;
   font-size: 11px;
