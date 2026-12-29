@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""可演示 demo 冒烟校验（T-1411，纯标准库、离线、超时、JSON 结果）。
+
+配套约定：`docs/可演示Demo约定.md`（T-1410）。给一个 demo 目录或 `demo.json`，
+按 manifest 在 demo 目录下执行 `smoke`（默认）或 `cmd` 命令，给出可机读结论：
+
+    python scripts/demo_smoke.py <demo_dir|demo.json> [--json] [--timeout-s N] [--out FILE]
+
+判定规则：
+  * 读 `<demo_dir>/demo.json`：`name / description / cmd / smoke / timeout_s` 缺字段 /
+    坏 JSON → 报 `manifest_error`，进程非零退出；
+  * 子进程 `cwd=demo 目录`；命令支持字符串（走 shell）或字符串列表（直接 argv）；
+  * 超时取 `--timeout-s`（显式覆盖）→ manifest 的 `timeout_s` → 默认 60s；
+    超时终止整个子进程树，结果 `ok:false, reason:"timeout"`；
+  * `ok:true` 条件：退出码 0，且若存在 `expected.txt`（或 manifest 可选 `expected` 标记），
+    输出（stdout+stderr）包含全部固定标记行；
+  * 结果 JSON：
+    `{demo, command, ok, exit_code, duration_ms, reason, stdout_tail, stderr_tail}`
+    （尾部截断 + 脱敏）；
+  * 不发任何网络请求；`--json` 时 stdout 只有纯 JSON；`ok:false` 时进程 exit 1。
+
+边界：只做本地子进程冒烟，不修改 demo 文件本身，不引第三方依赖。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_TIMEOUT_S = 60.0
+TAIL_CHARS = 2000
+REQUIRED_FIELDS = ("name", "description", "cmd", "smoke", "timeout_s")
+RESULT_FIELDS = (
+    "demo", "command", "ok", "exit_code", "duration_ms", "reason",
+    "stdout_tail", "stderr_tail",
+)
+
+
+class ManifestError(ValueError):
+    """manifest 不存在 / 坏 JSON / 字段不合法。"""
+
+
+_SECRET_PATTERNS = (
+    # OpenAI 风格 sk-... 密钥
+    (re.compile(r"sk-[A-Za-z0-9_-]{6,}"), "sk-[已脱敏]"),
+    # Authorization: Bearer xxx / authorization=xxx
+    (re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)([^\s\"']+)"), r"\1[已脱敏]"),
+    # api_key=... / token: ... / secret=... / password=...
+    (re.compile(
+        r"(?i)((?:api[_-]?key|access[_-]?token|token|secret|password)\s*[:=]\s*[\"']?)"
+        r"([^\s\"',;]+)"), r"\1[已脱敏]"),
+)
+
+
+def _redact(text: str) -> str:
+    out = text or ""
+    for pat, repl in _SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _tail(text: str, limit: int = TAIL_CHARS) -> str:
+    """脱敏后只保留尾部 limit 个字符（超出时前置省略号）。"""
+    out = _redact(text or "")
+    if len(out) <= limit:
+        return out
+    return "…" + out[-limit:]
+
+
+def _empty_result(demo: str, command=None, reason: str = "") -> dict:
+    return {
+        "demo": demo,
+        "command": command,
+        "ok": False,
+        "exit_code": None,
+        "duration_ms": 0,
+        "reason": reason,
+        "stdout_tail": "",
+        "stderr_tail": "",
+    }
+
+
+def _validate_command(value, field: str):
+    if isinstance(value, str):
+        if not value.strip():
+            raise ManifestError(f"{field} 不能为空字符串")
+        return value
+    if isinstance(value, list):
+        if not value:
+            raise ManifestError(f"{field} 不能是空列表")
+        if not all(isinstance(x, str) and x.strip() for x in value):
+            raise ManifestError(f"{field} 列表里的每一项都必须是非空字符串")
+        return list(value)
+    raise ManifestError(f"{field} 必须是字符串或字符串列表")
+
+
+def _validate_manifest(data) -> dict:
+    if not isinstance(data, dict):
+        raise ManifestError("manifest 顶层必须是 JSON 对象")
+    for key in REQUIRED_FIELDS:
+        if key not in data:
+            raise ManifestError(f"manifest 缺少字段：{key}")
+    for key in ("name", "description"):
+        val = data.get(key)
+        if not isinstance(val, str) or not val.strip():
+            raise ManifestError(f"{key} 必须是非空字符串")
+    cmd = _validate_command(data.get("cmd"), "cmd")
+    smoke = _validate_command(data.get("smoke"), "smoke")
+    timeout_s = data.get("timeout_s")
+    if (isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(float(timeout_s))
+            or float(timeout_s) <= 0):
+        raise ManifestError("timeout_s 必须是 > 0 的数字")
+    expected = data.get("expected")
+    if expected is not None:
+        if isinstance(expected, str):
+            if not expected.strip():
+                raise ManifestError("expected 不能为空字符串")
+            expected = [expected.strip()]
+        elif isinstance(expected, list):
+            if not all(isinstance(x, str) and x.strip() for x in expected):
+                raise ManifestError("expected 列表每一项都必须是非空字符串")
+            expected = [x.strip() for x in expected]
+        else:
+            raise ManifestError("expected 必须是字符串或字符串列表")
+    manifest = dict(data)
+    manifest["cmd"] = cmd
+    manifest["smoke"] = smoke
+    manifest["timeout_s"] = float(timeout_s)
+    manifest["expected"] = expected or []
+    return manifest
+
+
+def resolve_target(target: str | os.PathLike) -> tuple[Path, Path]:
+    """把 <demo_dir|demo.json> 解析成 (demo 目录, manifest 路径)。"""
+    p = Path(target).expanduser()
+    if p.is_dir():
+        demo_dir, manifest = p, p / "demo.json"
+    elif p.is_file():
+        manifest, demo_dir = p, p.parent
+    else:
+        raise ManifestError(f"路径不存在：{p}")
+    if not manifest.is_file():
+        raise ManifestError(f"缺 manifest：{manifest}")
+    return demo_dir.resolve(), manifest
+
+
+def load_manifest(manifest_path: Path) -> dict:
+    try:
+        raw = manifest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ManifestError(f"读取 manifest 失败：{exc}") from exc
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ManifestError(f"manifest 不是合法 JSON：{exc}") from exc
+    return _validate_manifest(data)
+
+
+def _collect_markers(demo_dir: Path, manifest: dict) -> list[str]:
+    markers: list[str] = []
+    seen: set[str] = set()
+
+    def _add(marker: str) -> None:
+        m = marker.strip()
+        if m and m not in seen:
+            seen.add(m)
+            markers.append(m)
+
+    exp_file = demo_dir / "expected.txt"
+    if exp_file.is_file():
+        try:
+            text = exp_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                _add(line)
+    for item in manifest.get("expected") or []:
+        _add(item)
+    return markers
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """超时后终止整个子进程树（Windows: taskkill /T；POSIX: killpg）。"""
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, check=False,
+            )
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+    except Exception:  # noqa: BLE001 - 兜底保证走 proc.kill()
+        pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def run_smoke(target: str | os.PathLike, timeout_s: float | None = None,
+              use_cmd: bool = False) -> dict:
+    """按 manifest 跑一次冒烟，返回结果字典（永不抛异常，失败进 reason）。"""
+    label = Path(target).name or str(target)
+    if label == "demo.json":
+        label = Path(target).parent.name or label
+    try:
+        demo_dir, manifest_path = resolve_target(target)
+        manifest = load_manifest(manifest_path)
+    except ManifestError as exc:
+        return _empty_result(label, reason=f"manifest_error: {exc}")
+
+    command = manifest["cmd"] if use_cmd else manifest["smoke"]
+    effective_timeout = (float(timeout_s) if timeout_s is not None
+                         else float(manifest["timeout_s"]))
+    markers = _collect_markers(demo_dir, manifest)
+    result = _empty_result(manifest["name"], command=command)
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+
+    is_str = isinstance(command, str)
+    popen_kwargs: dict = {
+        "cwd": str(demo_dir),
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "env": env,
+        "shell": is_str,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            command if is_str else list(command), **popen_kwargs)
+    except (OSError, ValueError) as exc:
+        result["duration_ms"] = int(round((time.monotonic() - started) * 1000))
+        result["reason"] = f"spawn_error: {exc}"
+        return result
+
+    timed_out = False
+    out = ""
+    err = ""
+    try:
+        out, err = proc.communicate(timeout=effective_timeout)
+        exit_code = proc.returncode
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_tree(proc)
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                out, err = proc.communicate(timeout=5)
+            except Exception:  # noqa: BLE001
+                out, err = "", ""
+        exit_code = proc.returncode
+
+    result["duration_ms"] = int(round((time.monotonic() - started) * 1000))
+    result["exit_code"] = exit_code
+    result["stdout_tail"] = _tail(out)
+    result["stderr_tail"] = _tail(err)
+
+    if timed_out:
+        result["reason"] = "timeout"
+        return result
+    if exit_code != 0:
+        result["reason"] = "exit_code"
+        return result
+    combined = (out or "") + "\n" + (err or "")
+    missing = [m for m in markers if m not in combined]
+    if missing:
+        result["reason"] = "missing_marker"
+        return result
+    result["ok"] = True
+    result["reason"] = "ok"
+    return result
+
+
+def _emit(result: dict, as_json: bool, out_file: str = "") -> int:
+    """输出结果并返回进程退出码（ok -> 0，否则 1）。"""
+    text = json.dumps(result, ensure_ascii=False, indent=2)
+    if out_file:
+        out_path = Path(out_file).expanduser()
+        if out_path.parent and str(out_path.parent) not in ("", "."):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text + "\n", encoding="utf-8")
+    if as_json:
+        sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+    else:
+        cmd = result.get("command")
+        if isinstance(cmd, list):
+            cmd_text = " ".join(str(x) for x in cmd)
+        else:
+            cmd_text = str(cmd)
+        print(f"[demo_smoke] demo={result['demo']}")
+        print(f"  command : {cmd_text}")
+        print(f"  ok      : {result['ok']}")
+        print(f"  reason  : {result['reason']}")
+        print(f"  exit    : {result['exit_code']}")
+        print(f"  duration: {result['duration_ms']} ms")
+        if result.get("stdout_tail"):
+            print("  stdout_tail:")
+            for line in result["stdout_tail"].splitlines():
+                print(f"    {line}")
+        if result.get("stderr_tail"):
+            print("  stderr_tail:")
+            for line in result["stderr_tail"].splitlines():
+                print(f"    {line}")
+    sys.stdout.flush()
+    return 0 if result.get("ok") else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="可演示 demo 冒烟校验（离线、超时、JSON 结果）")
+    p.add_argument("target", help="demo 目录或 demo.json")
+    p.add_argument("--json", action="store_true",
+                   help="stdout 输出纯 JSON（结果可机读）")
+    p.add_argument("--timeout-s", type=float, default=None,
+                   help="覆盖超时秒数（默认取 manifest.timeout_s，再默认 60s）")
+    p.add_argument("--out", default="", help="把 JSON 结果写到指定文件")
+    p.add_argument("--cmd", action="store_true",
+                   help="执行 manifest 的 cmd（完整演示）而不是 smoke（默认）")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+    args = build_parser().parse_args(argv)
+    if args.timeout_s is not None and (
+            not math.isfinite(args.timeout_s) or args.timeout_s <= 0):
+        label = Path(args.target).name or args.target
+        if label == "demo.json":
+            label = Path(args.target).parent.name or label
+        result = _empty_result(label, reason="bad_args: --timeout-s 必须 > 0")
+        return _emit(result, args.json, args.out)
+    result = run_smoke(args.target, timeout_s=args.timeout_s, use_cmd=args.cmd)
+    return _emit(result, args.json, args.out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
