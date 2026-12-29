@@ -1,6 +1,6 @@
 # 可演示 Demo 约定
 
-> 对应卡片：T-1410（系列 `fde-v02`）。标准件示例：`examples/fde_demo/`。
+> 对应卡片：T-1410（系列 `fde-v02`）、T-1440（系列 `fde-v03`，schema v2）。标准件示例：`examples/fde_demo/`。
 > 约定目的：让业务视图里的「已验证可用」都挂得上一个**真能跑、可自动冒烟**的演示件。
 
 ## 1. 什么算「可演示 demo」（最小标准）
@@ -16,7 +16,11 @@
 | 5 | **不依赖真实凭据** | 需要 key 占位的场景只用占位串（如 `mock-key`），只指向回环端点（`HARNESS_ENDPOINT=http://127.0.0.1:<port>/chat/completions`）；真实 `.env` / `DEEPSEEK_API_KEY` 一律不读 |
 | 6 | **端口只用回环** | 只绑 `127.0.0.1` / `localhost` / `::1`；默认用端口 `0` 由内核分配空闲端口（或读环境变量覆盖），避免默认端口冲突 |
 
-### `demo.json` 字段约定
+### `demo.json` 字段约定（schema v2）
+
+统一由 `scripts/demo_manifest.py` 校验（`load_manifest` / `validate_manifest` / CLI），纯标准库、不引 `jsonschema`。
+
+**v1 必填字段**（与 v0.2 一致）：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -24,7 +28,22 @@
 | `description` | string | 一句话说明演示什么、离线怎么跑 |
 | `cmd` | string 或 string[] | 完整演示命令（一条命令即可跑完并退出 0）；列表形式直接给 argv，不经过 shell |
 | `smoke` | string 或 string[] | 冒烟命令（可更精简，但同样退出 0 且输出固定标记） |
-| `timeout_s` | int | 冒烟超时秒数（默认 60；demo 应保证 40s 内冒烟退出码 0） |
+| `timeout_s` | int/float | 冒烟超时秒数，`> 0` 且 `≤ 3600`（demo 应保证 40s 内冒烟退出码 0） |
+
+**v2 可选字段**（新增，均为可选）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `schema_version` | int | 固定 `1` 或 `2`；**缺省视为 `1`**，老 manifest 无需改动 |
+| `params` | object 或 array | 演示参数（键值对或参数数组），供业务视图/托管页渲染表单 |
+| `fixtures` | string[] | 演示所需夹具文件列表（相对 demo 目录的非空路径） |
+| `expected_files` | string[] | 演示成功应产出的文件列表（相对 demo 目录的非空路径） |
+| `screenshot` | string | 演示截图路径（相对 demo 目录）或 `http(s)://` URL；纯展示，不影响冒烟判定 |
+
+**向后兼容**：没有 `schema_version` 的 `demo.json` 一律按 v1 校验，继续被 `demo_smoke.py` 与 `examples/fde_demo/` 使用；v2 字段只做形态校验，不改变既有单 demo 冒烟判定。校验命令：
+
+    python scripts/demo_manifest.py <demo_dir|demo.json> [--json]
+    # {"ok": true, "schema_version": 2, "errors": []}；非法时 exit 1
 
 ### 判定规则（与 `scripts/demo_smoke.py` 对齐）
 
