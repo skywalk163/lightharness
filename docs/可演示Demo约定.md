@@ -71,3 +71,39 @@ FDE 卡 / 业务视图（`/api/business` 的 `ready` 列表）按 `demo_ref` 找
 - 不改 `运行.py` / 核心源码 / 模拟大模型实现来迁就 demo；demo 只复用它们。
 - 不把 demo 做成常驻服务：`cmd` / `smoke` 都应有限时间自行退出并清理子进程（端口用 0 / 环境变量避免冲突）。
 - 超时阈值不放宽来掩盖慢 demo；超 40s 冒烟不退出视为不合格，先修 demo。
+
+## 4. Demo v0.4 工具链（fde-v04：hub / `--index` / `--jobs` / `--junit-xml`）
+
+> 对应卡片：T-1473 / T-1474 / T-1475；`demo.json` 的 v1 / v2 字段约定与冒烟判定规则保持不变。
+
+### 4.1 `scripts/demo_hub.py`：多 root Demo 静态总览页
+
+把多个目录下的 demo 汇总成一页**离线可打开**的静态总览（纯标准库、只读、不执行 demo）：
+
+    python scripts/demo_hub.py --root <目录> [--root <目录> ...] [--out FILE] [--json]
+
+- 缺省生成静态 HTML（写到 `--out` 指定文件，或输出到 stdout）：标题「Demo Hub」，每个 demo 展示 name / description / root / 相对目录 / manifest 相对链接（`<a href="...">` 相对路径）；
+- `--json` 输出 `demo.hub/v1`：`{"schema":"demo.hub/v1","roots":[...],"count":N,"demos":[{"name","description","root","dir","manifest","ok","errors"}]}`，按 root + dir 排序；
+- 坏 manifest 也列出为 `ok:false` 并附 `errors`，不中断扫描；无 demo 时 `count:0` 正常输出；
+- 边界：所有动态文本 HTML 转义，页面不含外部脚本 / 外链 CDN；跳过 `.git` / `node_modules` / `__pycache__` / `.venv`，最大深度默认 4；`--root` 不存在时报错非零。
+
+### 4.2 `scripts/demo_serve.py --index`：本地托管目录首页
+
+    python scripts/demo_serve.py --root <目录> --index [--port 0] [--host 127.0.0.1]
+    python scripts/demo_serve.py --root <目录> --index --check --json
+
+- 不传 `--index` 时行为与 v0.3 完全一致（`/` 仍按静态目录处理）；
+- 开启 `--index` 后 `GET /` 返回目录首页（`Content-Type: text/html; charset=utf-8`），列出 root 下所有 `demo.json` 的 name / description / 相对目录及链接（指向 `<dir>/demo.json`）；无 demo 时显示「暂无 demo」空态（200）；
+- 所有动态文本 HTML 转义、无外部脚本 / 外链；只绑定回环地址（`127.0.0.1` / `localhost` / `::1`），只读；
+- `--check --index` 额外检查 `GET /` 返回 200 且含目录首页 HTML；越界 / URL 编码遍历防护与 `/healthz` 保持不变。
+
+### 4.3 `scripts/demo_smoke.py --all --jobs N --junit-xml FILE`
+
+    python scripts/demo_smoke.py --all --root <目录> --jobs 2 --junit-xml junit.xml [--json] [--out FILE]
+
+- `--jobs N`：批量并发线程数（默认 1，须 ≥ 1，仅 `--all` 生效）；并发执行各 demo 冒烟，**结果仍按扫描顺序排序**；汇总 JSON 的 `demo.smoke.all/v1` 字段与退出码规则不变；
+- `--junit-xml FILE`：把批量结果写成标准 JUnit XML：
+  `<testsuites><testsuite name="demo-smoke" tests="N" failures="F" errors="0" time="T">`，
+  每个 demo 一个 `<testcase classname="demo目录" name="demo名" time="秒">`，失败用例内含 `<failure message="reason">尾部输出</failure>`（XML 严格转义）；
+- `--json` 时 stdout 仍只有纯 JSON（JUnit 只写文件）；`--out` 仍写汇总 JSON；
+- 边界：单 demo 用法（不传 `--all`）不受影响；每个 demo 独立子进程超时与脱敏逻辑不变，单个失败 / 超时 / 异常不中断其他 demo。
