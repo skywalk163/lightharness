@@ -404,9 +404,9 @@ def test_压缩配置口径统一(tmp_path):
 '''
     rc, out, kv = _run(src, tmp_path)
     assert rc == 0, out[-2000:]
-    assert kv['统一窗口'] == '32768' and kv['统一比例'] == '0.75' and kv['统一条数'] == '10'
-    assert kv['管理器窗口'] == '32768' and kv['管理器比例'] == '0.75' and kv['管理器条数'] == '10'
-    assert kv['配置窗口'] == '32768' and kv['配置比例'] == '0.75' and kv['配置条数'] == '10'
+    assert kv['统一窗口'] == '32768' and kv['统一比例'] == '0.9' and kv['统一条数'] == '10'
+    assert kv['管理器窗口'] == '32768' and kv['管理器比例'] == '0.9' and kv['管理器条数'] == '10'
+    assert kv['配置窗口'] == '32768' and kv['配置比例'] == '0.9' and kv['配置条数'] == '10'
     assert kv['旧键阈值token'] == '8000' and kv['旧键保留轮数'] == '6', \
         'agent.light/总入口 锁定消费者的旧键必须保留'
 

@@ -1120,6 +1120,561 @@
   bindCopy();
   bindScrollHint();
 
+  // =====================================================================
+  // T-1369：聊天选区 → Markdown（结构还原 + 作用域限同一轮）
+  //   selectionToMarkdown(rootEl, range)：纯函数，输入容器根 + 浏览器 Range（或桩对象），
+  //   输出 Markdown 文本（首尾 trim，内部保留段落空行）。不做任何 DOM 写入/网络调用。
+  //   sameTurnScope(range, rootEl)：返回选区所在的 .mrow/.msg 轮容器（跨轮时取起始轮）。
+  //   clampToTurn(range, rootEl)：按同一轮限域后返回 Markdown（等价于 selectionToMarkdown）。
+  // =====================================================================
+  function selChildren(node) {
+    if (!node) return [];
+    if (node.childNodes && typeof node.childNodes.length === "number") {
+      return Array.prototype.slice.call(node.childNodes);
+    }
+    if (node.children && typeof node.children.length === "number") {
+      return Array.prototype.slice.call(node.children);
+    }
+    return [];
+  }
+
+  function selIsText(node) {
+    if (!node) return false;
+    if (node.nodeType === 3) return true;
+    if (node.nodeType === undefined || node.nodeType === null) {
+      if (node.tagName == null && node.children == null && node.childNodes == null &&
+          typeof node.textContent === "string") return true;
+    }
+    return false;
+  }
+
+  function selText(node) {
+    if (node == null) return "";
+    if (selIsText(node)) {
+      if (node.nodeValue != null) return String(node.nodeValue);
+      return String(node.textContent != null ? node.textContent : "");
+    }
+    // 元素优先按子节点递归拼文本：真实浏览器与 textContent 一致，
+    // 也兼容简易 DOM 桩 appendChild 后 textContent 不自动聚合的情况。
+    var kids = selChildren(node);
+    if (kids.length > 0) {
+      var out = "";
+      for (var i = 0; i < kids.length; i++) out += selText(kids[i]);
+      return out;
+    }
+    if (node.textContent != null) return String(node.textContent);
+    return "";
+  }
+
+  function selTag(node) {
+    return node && node.tagName ? String(node.tagName).toLowerCase() : "";
+  }
+
+  function selClassStr(node) {
+    if (!node) return "";
+    if (typeof node.className === "string") return node.className;
+    if (node.getAttribute) {
+      var ca = node.getAttribute("class");
+      if (ca) return String(ca);
+    }
+    return "";
+  }
+
+  function selHasClass(node, cls) {
+    if (!node) return false;
+    if (node.classList && node.classList.contains && node.classList.contains(cls)) return true;
+    var t = selClassStr(node);
+    return (" " + t + " ").indexOf(" " + cls + " ") >= 0;
+  }
+
+  function selIsSkipped(node) {
+    if (!node || selIsText(node)) return false;
+    var skip = ["msg-act", "msg-actions", "code-copy", "msg-time", "code-head", "codeblock-head", "avatar"];
+    for (var i = 0; i < skip.length; i++) {
+      if (selHasClass(node, skip[i])) return true;
+    }
+    return false;
+  }
+
+  function selBuildSpans(rootEl) {
+    var map = new Map();
+    var cursor = 0;
+    function walk(node) {
+      if (!node) return;
+      if (selIsText(node)) {
+        var t = selText(node);
+        map.set(node, [cursor, cursor + t.length]);
+        cursor += t.length;
+        return;
+      }
+      var start = cursor;
+      var kids = selChildren(node);
+      for (var i = 0; i < kids.length; i++) walk(kids[i]);
+      map.set(node, [start, cursor]);
+    }
+    walk(rootEl);
+    return { map: map, total: cursor };
+  }
+
+  function selLocatePoint(container, offset, info, rootEl) {
+    if (!container) return null;
+    if (info.map.has(container)) {
+      var span = info.map.get(container);
+      if (selIsText(container)) {
+        var n = (typeof offset === "number" && !isNaN(offset)) ? offset : 0;
+        if (n < 0) n = 0;
+        var len = span[1] - span[0];
+        if (n > len) n = len;
+        return span[0] + n;
+      }
+      var kids = selChildren(container);
+      if (typeof offset !== "number" || isNaN(offset) || offset <= 0) return span[0];
+      if (offset >= kids.length) return span[1];
+      var child = kids[offset];
+      if (child && info.map.has(child)) return info.map.get(child)[0];
+      return span[1];
+    }
+    // 边界容器是 rootEl 的祖先（例如 commonAncestor）：按包含关系归约到 rootEl 起止
+    if (rootEl && info.map.has(rootEl)) {
+      var rootSpan = info.map.get(rootEl);
+      var cur = rootEl;
+      var anc = false;
+      while (cur && cur !== container) { cur = cur.parentNode || cur.parentElement; }
+      if (cur === container) anc = true;
+      if (anc) return (typeof offset === "number" && offset <= 0) ? rootSpan[0] : rootSpan[1];
+    }
+    return null;
+  }
+
+  function selIsAncestor(anc, node) {
+    var cur = node;
+    var guard = 0;
+    while (cur && guard < 128) {
+      if (cur === anc) return true;
+      cur = cur.parentNode || cur.parentElement;
+      guard++;
+    }
+    if (!cur && anc && node) {
+      // 桩节点可能没有 parentNode：做一次深度包含搜索
+      var stack = [anc];
+      while (stack.length) {
+        var x = stack.pop();
+        if (x === node) return true;
+        var ks = selChildren(x);
+        for (var i = 0; i < ks.length; i++) stack.push(ks[i]);
+      }
+    }
+    return false;
+  }
+
+  function selFindTurns(node, rootEl, out) {
+    if (!node) return;
+    if (!selIsText(node) && (selHasClass(node, "mrow") || selHasClass(node, "msg"))) {
+      out.push(node);
+      return; // 轮容器内部不再继续收集子轮
+    }
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) selFindTurns(kids[i], rootEl, out);
+  }
+
+  function selResolveScope(rootEl, rawStart, rawEnd, info) {
+    var rootSpan = info.map.get(rootEl) || [0, 0];
+    if (selHasClass(rootEl, "mrow") || selHasClass(rootEl, "msg")) {
+      return { scope: rootEl, start: rootSpan[0], end: rootSpan[1] };
+    }
+    var turns = [];
+    selFindTurns(rootEl, rootEl, turns);
+    for (var i = 0; i < turns.length; i++) {
+      var sp = info.map.get(turns[i]);
+      if (!sp) continue;
+      var overlap = Math.min(rawEnd, sp[1]) - Math.max(rawStart, sp[0]);
+      if (overlap > 0) {
+        return { scope: turns[i], start: sp[0], end: sp[1] };
+      }
+    }
+    // 没有轮容器（纯文本测试/非标准结构）：整根作为作用域
+    return { scope: rootEl, start: rootSpan[0], end: rootSpan[1] };
+  }
+
+  function selOverlaps(node, ctx) {
+    var sp = ctx.map.get(node);
+    if (!sp) return false;
+    return sp[1] > ctx.selStart && sp[0] < ctx.selEnd;
+  }
+
+  function selSliceText(node, ctx) {
+    var sp = ctx.map.get(node);
+    if (!sp) return "";
+    var s = Math.max(sp[0], ctx.selStart);
+    var e = Math.min(sp[1], ctx.selEnd);
+    if (e <= s) return "";
+    var t = selText(node);
+    return t.slice(s - sp[0], e - sp[0]);
+  }
+
+  function selFindFirst(node, pred) {
+    if (!node) return null;
+    if (pred(node)) return node;
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) {
+      var found = selFindFirst(kids[i], pred);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function selRepeat(str, n) {
+    var out = "";
+    for (var i = 0; i < n; i++) out += str;
+    return out;
+  }
+
+  function selIsBlockish(node) {
+    if (!node || selIsText(node)) return false;
+    if (selIsSkipped(node)) return false;
+    var tag = selTag(node);
+    if (/^h[1-6]$/.test(tag)) return true;
+    if (tag === "pre" || tag === "ul" || tag === "ol" || tag === "blockquote" || tag === "table" || tag === "p") return true;
+    var cls = ["md-p", "md-h", "codeblock", "md-table", "md-list", "md-quote"];
+    for (var i = 0; i < cls.length; i++) if (selHasClass(node, cls[i])) return true;
+    return false;
+  }
+
+  function selContainsBlockish(node) {
+    if (!node || selIsText(node)) return false;
+    if (selIsBlockish(node)) return true;
+    var tag = selTag(node);
+    if (tag === "strong" || tag === "em" || tag === "b" || tag === "i" || tag === "del" || tag === "s" || tag === "strike" || tag === "code" || tag === "a") {
+      return false;
+    }
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) {
+      if (selContainsBlockish(kids[i])) return true;
+    }
+    return false;
+  }
+
+  function selFenceCode(container, codeNode) {
+    var lang = "";
+    var cls = selClassStr(codeNode);
+    var m = /(?:^|\s)language-([A-Za-z0-9_+#.\-]+)/.exec(cls);
+    if (m) lang = m[1];
+    if (!lang && codeNode.getAttribute) {
+      var dl = codeNode.getAttribute("data-lang");
+      if (dl) lang = String(dl);
+    }
+    if (!lang && container && container.getAttribute) {
+      var dl2 = container.getAttribute("data-lang");
+      if (dl2) lang = String(dl2);
+    }
+    if (!lang && container) {
+      var langEl = selFindFirst(container, function (n) {
+        return selHasClass(n, "codeblock-lang") || selHasClass(n, "code-lang");
+      });
+      if (langEl) {
+        var lt = selText(langEl).trim();
+        if (lt && lt !== "代码") lang = lt;
+      }
+    }
+    var code = selText(codeNode);
+    if (code.charAt(code.length - 1) === "\n") code = code.slice(0, -1);
+    return "```" + lang + "\n" + code + "\n```";
+  }
+
+  function selCollectRows(node, out) {
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      var tag = selTag(c);
+      if (tag === "tr") out.push(c);
+      else if (tag === "thead" || tag === "tbody" || tag === "tfoot") selCollectRows(c, out);
+    }
+  }
+
+  function selSerializeTable(node, ctx) {
+    var rows = [];
+    selCollectRows(node, rows);
+    var outRows = [];
+    var colCount = 0;
+    var hasHeader = false;
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r];
+      if (!selOverlaps(row, ctx)) continue;
+      var cells = [];
+      var hasTh = false;
+      var kids = selChildren(row);
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        var tag = selTag(c);
+        if (tag !== "td" && tag !== "th") continue;
+        if (tag === "th") hasTh = true;
+        var txt = selSerializeInlineChildren(c, ctx).replace(/\r?\n/g, " ").trim();
+        txt = txt.replace(/\|/g, "\\|");
+        cells.push(txt);
+      }
+      if (!cells.length) continue;
+      if (hasTh) hasHeader = true;
+      if (cells.length > colCount) colCount = cells.length;
+      outRows.push(cells);
+    }
+    if (!outRows.length || colCount <= 0) return "";
+    var lines = [];
+    for (var k = 0; k < outRows.length; k++) {
+      var pad = outRows[k].slice();
+      while (pad.length < colCount) pad.push("");
+      lines.push("| " + pad.join(" | ") + " |");
+      if (k === 0 && (hasHeader || outRows.length > 1)) {
+        var sep = [];
+        for (var s = 0; s < colCount; s++) sep.push("---");
+        lines.push("| " + sep.join(" | ") + " |");
+      }
+    }
+    return lines.join("\n");
+  }
+
+  function selSerializeList(node, ctx, indent) {
+    var ordered = selTag(node) === "ol";
+    var kids = selChildren(node);
+    var lines = [];
+    var idx = 1;
+    for (var i = 0; i < kids.length; i++) {
+      var li = kids[i];
+      if (selTag(li) !== "li") continue;
+      var marker = ordered ? (idx + ". ") : "- ";
+      idx++;
+      if (!selOverlaps(li, ctx)) continue;
+      var liKids = selChildren(li);
+      var inlinePart = "";
+      var nested = [];
+      for (var j = 0; j < liKids.length; j++) {
+        var c = liKids[j];
+        var ct = selTag(c);
+        if (ct === "ul" || ct === "ol") {
+          if (selOverlaps(c, ctx)) nested.push(selSerializeList(c, ctx, indent + 2));
+        } else {
+          inlinePart += selSerializeInlineNode(c, ctx);
+        }
+      }
+      inlinePart = inlinePart.trim();
+      var prefix = selRepeat(" ", indent) + marker;
+      var line = prefix + inlinePart;
+      if (nested.length) {
+        var nestedText = nested.join("\n");
+        line = line + (inlinePart ? "\n" : "") + nestedText;
+      }
+      lines.push(line);
+    }
+    return lines.join("\n");
+  }
+
+  function selAnyChildBlockish(node) {
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) {
+      if (selContainsBlockish(kids[i])) return true;
+    }
+    return false;
+  }
+
+  function selSerializeQuote(node, ctx) {
+    var text = "";
+    if (selAnyChildBlockish(node)) {
+      var blocks = [];
+      var kids = selChildren(node);
+      for (var k = 0; k < kids.length; k++) {
+        var cbs = selCollectBlocks(kids[k], ctx, false);
+        for (var j = 0; j < cbs.length; j++) if (cbs[j] !== "") blocks.push(cbs[j]);
+      }
+      text = blocks.join("\n\n");
+    } else {
+      text = selSerializeInlineChildren(node, ctx);
+    }
+    if (!text) return "";
+    var parts = text.split("\n");
+    for (var i = 0; i < parts.length; i++) parts[i] = "> " + parts[i];
+    return parts.join("\n");
+  }
+
+  function selSerializeInlineChildren(node, ctx) {
+    var out = "";
+    var kids = selChildren(node);
+    for (var i = 0; i < kids.length; i++) out += selSerializeInlineNode(kids[i], ctx);
+    return out;
+  }
+
+  function selSerializeInlineNode(node, ctx) {
+    if (!node) return "";
+    if (selIsText(node)) return selSliceText(node, ctx);
+    if (!selOverlaps(node, ctx)) return "";
+    if (selIsSkipped(node)) return "";
+    var tag = selTag(node);
+    if (tag === "br") return "\n";
+    if (selHasClass(node, "codeblock") || tag === "pre") {
+      var code = selFindFirst(node, function (n) { return selTag(n) === "code"; });
+      if (code && selOverlaps(code, ctx)) return selFenceCode(node, code);
+      if (tag === "pre") return selFenceCode(node, node);
+      return "";
+    }
+    var inner = selSerializeInlineChildren(node, ctx);
+    if (tag === "strong" || tag === "b") return inner.trim() ? "**" + inner + "**" : "";
+    if (tag === "em" || tag === "i") return inner.trim() ? "*" + inner + "*" : "";
+    if (tag === "del" || tag === "s" || tag === "strike") return inner.trim() ? "~~" + inner + "~~" : "";
+    if (tag === "code") {
+      if (!inner) return "";
+      var ticks = inner.indexOf("`") >= 0 ? "``" : "`";
+      return ticks + inner + ticks;
+    }
+    if (tag === "a") {
+      if (!inner) return "";
+      var href = "";
+      if (node.getAttribute) href = node.getAttribute("href") || "";
+      if (!href && node.href) href = String(node.href);
+      if (href) return "[" + inner + "](" + href + ")";
+      return inner;
+    }
+    if (tag === "img") {
+      var alt = node.getAttribute ? (node.getAttribute("alt") || "") : (node.alt || "");
+      var src = node.getAttribute ? (node.getAttribute("src") || "") : (node.src || "");
+      return "![" + alt + "](" + src + ")";
+    }
+    return inner;
+  }
+
+  // innerPass=true 仅用于 blockquote 内部：直接继续拆子块，避免把 node 自身再包一次
+  function selCollectBlocks(node, ctx, innerPass) {
+    if (!node) return [];
+    if (selIsText(node)) {
+      var t = selSliceText(node, ctx);
+      return t ? [t] : [];
+    }
+    if (!selOverlaps(node, ctx)) return [];
+    if (selIsSkipped(node)) return [];
+    var tag = selTag(node);
+    if (selHasClass(node, "codeblock")) {
+      var pre = selFindFirst(node, function (n) { return selTag(n) === "pre"; });
+      var code = pre ? selFindFirst(pre, function (n) { return selTag(n) === "code"; })
+                     : selFindFirst(node, function (n) { return selTag(n) === "code"; });
+      if (code && selOverlaps(code, ctx)) return [selFenceCode(node, code)];
+      return [];
+    }
+    if (tag === "pre") {
+      var code2 = selFindFirst(node, function (n) { return selTag(n) === "code"; });
+      if (code2 && selOverlaps(code2, ctx)) return [selFenceCode(node, code2)];
+      return [];
+    }
+    if (tag === "table" || selHasClass(node, "md-table")) {
+      var tbl = selSerializeTable(node, ctx);
+      return tbl ? [tbl] : [];
+    }
+    if (tag === "ul" || tag === "ol") {
+      var lst = selSerializeList(node, ctx, 0);
+      return lst ? [lst] : [];
+    }
+    if (tag === "blockquote" || selHasClass(node, "md-quote")) {
+      var quo = selSerializeQuote(node, ctx);
+      return quo ? [quo] : [];
+    }
+    if (/^h[1-6]$/.test(tag) || selHasClass(node, "md-h")) {
+      var lvl = 1;
+      if (/^h[1-6]$/.test(tag)) lvl = parseInt(tag.charAt(1), 10);
+      else if (node.getAttribute) {
+        var al = node.getAttribute("aria-level") || node.getAttribute("data-level");
+        if (al) lvl = parseInt(al, 10) || 1;
+      }
+      var hInner = selSerializeInlineChildren(node, ctx).trim();
+      if (!hInner) return [];
+      return [selRepeat("#", lvl) + " " + hInner];
+    }
+    if (selHasClass(node, "md-p") || tag === "p") {
+      var p = selSerializeInlineChildren(node, ctx);
+      return p.trim() ? [p] : [];
+    }
+    if (innerPass) {
+      var out = [];
+      var ks = selChildren(node);
+      for (var i = 0; i < ks.length; i++) {
+        var cbs = selCollectBlocks(ks[i], ctx, true);
+        for (var j = 0; j < cbs.length; j++) if (cbs[j] !== "") out.push(cbs[j]);
+      }
+      return out;
+    }
+    if (selContainsBlockish(node)) {
+      var out2 = [];
+      var kids = selChildren(node);
+      for (var a = 0; a < kids.length; a++) {
+        var cb = selCollectBlocks(kids[a], ctx, false);
+        for (var b = 0; b < cb.length; b++) if (cb[b] !== "") out2.push(cb[b]);
+      }
+      return out2;
+    }
+    var inline = selSerializeInlineChildren(node, ctx);
+    return inline.trim() ? [inline] : [];
+  }
+
+  function selectionToMarkdown(rootEl, range) {
+    if (!rootEl || !range) return "";
+    var info = selBuildSpans(rootEl);
+    var startPos = selLocatePoint(range.startContainer, range.startOffset, info, rootEl);
+    var endPos = selLocatePoint(range.endContainer, range.endOffset, info, rootEl);
+    if (startPos === null || endPos === null) {
+      // 无法定位（非 DOM Range 桩）：退化到纯文本，至少不丢字
+      return String(range.toString ? range.toString() : "").trim();
+    }
+    var rawStart = startPos;
+    var rawEnd = endPos;
+    if (rawEnd < rawStart) { var tmp = rawStart; rawStart = rawEnd; rawEnd = tmp; }
+    if (rawEnd === rawStart) return "";
+    var scopeInfo = selResolveScope(rootEl, rawStart, rawEnd, info);
+    var selStart = Math.max(rawStart, scopeInfo.start);
+    var selEnd = Math.min(rawEnd, scopeInfo.end);
+    if (selEnd <= selStart) return "";
+    var ctx = { selStart: selStart, selEnd: selEnd, map: info.map };
+    var blocks = selCollectBlocks(scopeInfo.scope, ctx, false);
+    return blocks.join("\n\n").trim();
+  }
+
+  function selResolveRoot(range, rootEl) {
+    if (rootEl) return rootEl;
+    if (!range) return null;
+    // 未显式传 rootEl 时：从起点容器向上找最近的轮容器，再退到 #messages
+    var cur = range.startContainer || null;
+    var guard = 0;
+    while (cur && guard < 64) {
+      if (!selIsText(cur) && (selHasClass(cur, "mrow") || selHasClass(cur, "msg"))) return cur;
+      cur = cur.parentNode || cur.parentElement || null;
+      guard++;
+    }
+    if (typeof document !== "undefined" && document.getElementById) {
+      return document.getElementById("messages");
+    }
+    return null;
+  }
+
+  function sameTurnScope(range, rootEl) {
+    rootEl = selResolveRoot(range, rootEl);
+    if (!rootEl || !range) return null;
+    var info = selBuildSpans(rootEl);
+    var startPos = selLocatePoint(range.startContainer, range.startOffset, info, rootEl);
+    var endPos = selLocatePoint(range.endContainer, range.endOffset, info, rootEl);
+    if (startPos === null || endPos === null) return null;
+    if (endPos < startPos) { var tmp = startPos; startPos = endPos; endPos = tmp; }
+    if (selHasClass(rootEl, "mrow") || selHasClass(rootEl, "msg")) {
+      if (endPos <= startPos) return rootEl;
+      return rootEl;
+    }
+    var turns = [];
+    selFindTurns(rootEl, rootEl, turns);
+    for (var i = 0; i < turns.length; i++) {
+      var sp = info.map.get(turns[i]);
+      if (sp && Math.min(endPos, sp[1]) - Math.max(startPos, sp[0]) > 0) return turns[i];
+    }
+    return null;
+  }
+
+  function clampToTurn(range, rootEl) {
+    rootEl = selResolveRoot(range, rootEl);
+    return selectionToMarkdown(rootEl, range);
+  }
+
   window.Messages = {
     addUser: addUser,
     // T-0625：插话气泡（正文 + 三种结局徽标 + 一键重发）
@@ -1142,6 +1697,10 @@
     addCompaction: addCompaction,
     renderMarkdown: renderMarkdown,
     renderHistory: renderHistory,
+    // T-1369：选区 → Markdown（结构还原 + 同一轮限域）
+    selectionToMarkdown: selectionToMarkdown,
+    sameTurnScope: sameTurnScope,
+    clampToTurn: clampToTurn,
     // T-0744：回放批处理（app.js 的 renderSessionHistory 含 system 记录时逐条回放，
     //   也走同一套「离屏拼装 + 一次插入」；beginBatch 返回 false 表示退回老路径）。
     beginBatch: beginBatch,
