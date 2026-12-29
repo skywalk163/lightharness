@@ -269,8 +269,16 @@ def run_smoke(target: str | os.PathLike, timeout_s: float | None = None,
     try:
         out, err = proc.communicate(timeout=effective_timeout)
         exit_code = proc.returncode
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout_exc:
         timed_out = True
+        # 超时前已读到的输出保存在 exc.output / exc.stderr；FreeBSD 上
+        # 杀掉进程组后再次 communicate() 可能返回空串，先留底避免丢失尾部。
+        pre_out = timeout_exc.output or b""
+        pre_err = timeout_exc.stderr or b""
+        if isinstance(pre_out, bytes):
+            pre_out = pre_out.decode("utf-8", errors="replace")
+        if isinstance(pre_err, bytes):
+            pre_err = pre_err.decode("utf-8", errors="replace")
         _kill_tree(proc)
         try:
             out, err = proc.communicate(timeout=5)
@@ -284,6 +292,8 @@ def run_smoke(target: str | os.PathLike, timeout_s: float | None = None,
             except Exception:  # noqa: BLE001
                 out, err = "", ""
         exit_code = proc.returncode
+        out = (pre_out + (out or "")) if pre_out in (out or "") else (out or "") + pre_out
+        err = (pre_err + (err or "")) if pre_err in (err or "") else (err or "") + pre_err
 
     result["duration_ms"] = int(round((time.monotonic() - started) * 1000))
     result["exit_code"] = exit_code
