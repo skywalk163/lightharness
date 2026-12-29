@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""可演示 demo 冒烟校验（T-1411 / T-1443，纯标准库、离线、超时、JSON 结果）。
+"""可演示 demo 冒烟校验（T-1411 / T-1443 / T-1475，纯标准库、离线、超时、JSON 结果）。
 
 配套约定：`docs/可演示Demo约定.md`（T-1410）。给一个 demo 目录或 `demo.json`，
 按 manifest 在 demo 目录下执行 `smoke`（默认）或 `cmd` 命令，给出可机读结论：
 
     python scripts/demo_smoke.py <demo_dir|demo.json> [--json] [--timeout-s N] [--out FILE]
-    python scripts/demo_smoke.py --all --root <dir> [--json] [--out FILE] [--timeout-s N] [--max-depth N]
+    python scripts/demo_smoke.py --all --root <dir> [--json] [--out FILE] [--timeout-s N]
+        [--max-depth N] [--jobs N] [--junit-xml FILE]
 
 判定规则：
   * 读 `<demo_dir>/demo.json`：`name / description / cmd / smoke / timeout_s` 缺字段 /
@@ -19,7 +20,9 @@
   * 结果 JSON：
     `{demo, command, ok, exit_code, duration_ms, reason, stdout_tail, stderr_tail}`
     （尾部截断 + 脱敏）；
-  * 不发任何网络请求；`--json` 时 stdout 只有纯 JSON；`ok:false` 时进程 exit 1。
+  * 不发任何网络请求；`--json` 时 stdout 只有纯 JSON；`ok:false` 时进程 exit 1；
+  * `--all` 支持 `--jobs N`（默认 1）并行并可把批量结果写成标准 JUnit XML
+    （`--junit-xml FILE`）；并行结果仍按扫描顺序排序，退出码规则不变。
 
 边界：只做本地子进程冒烟，不修改 demo 文件本身，不引第三方依赖。
 """
@@ -35,6 +38,8 @@ import signal
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 DEFAULT_TIMEOUT_S = 60.0
@@ -359,6 +364,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--root", default="", help="批量模式扫描根目录")
     p.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH,
                    help=f"批量模式最大递归深度（默认 {DEFAULT_MAX_DEPTH}）")
+    p.add_argument("--jobs", type=int, default=1,
+                   help="--all 并行执行线程数（默认 1，须 >= 1；单 demo 模式忽略）")
+    p.add_argument("--junit-xml", default="",
+                   help="--all 时把批量结果写标准 JUnit XML 到指定文件")
     p.add_argument("--json", action="store_true",
                    help="stdout 输出纯 JSON（结果可机读）")
     p.add_argument("--timeout-s", type=float, default=None,
@@ -376,6 +385,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
+    if args.jobs < 1:
+        print("bad_args: --jobs 必须 >= 1", file=sys.stderr)
+        return 2
+    if args.junit_xml and not args.all:
+        print("bad_args: --junit-xml 仅用于 --all 批量模式", file=sys.stderr)
+        return 2
     if args.all:
         return _main_all(args)
     if not args.target:
@@ -416,6 +431,116 @@ def _scan_demo_manifests(root: Path, max_depth: int) -> list[Path]:
     return found
 
 
+def _run_one_manifest(manifest: Path, root_abs: Path, timeout_s,
+                      use_cmd: bool) -> dict:
+    """执行单个 demo.json 对应的冒烟，异常/坏 manifest 收敛为失败项。"""
+    demo_dir = manifest.parent
+    rel_dir = demo_dir.relative_to(root_abs).as_posix()
+    label = demo_dir.name
+    try:
+        loaded = load_manifest(manifest)
+    except ManifestError as exc:
+        item = _empty_result(label or rel_dir, reason=f"manifest_error: {exc}")
+    except Exception as exc:  # noqa: BLE001 - 单 demo 异常不得拖垮批量
+        item = _empty_result(label or rel_dir, reason=f"exception: {exc}")
+    else:
+        try:
+            item = run_smoke(demo_dir, timeout_s=timeout_s, use_cmd=use_cmd)
+        except Exception as exc:  # noqa: BLE001 - 单 demo 异常不得拖垮批量
+            item = _empty_result(label or rel_dir, reason=f"exception: {exc}")
+        else:
+            loaded_name = loaded.get("name")
+            if isinstance(loaded_name, str) and loaded_name.strip():
+                item["demo"] = loaded_name
+    item["dir"] = rel_dir
+    return item
+
+
+def _run_all_manifests(manifests: list[Path], root_abs: Path, timeout_s,
+                       use_cmd: bool, jobs: int) -> list[dict]:
+    """按扫描顺序执行全部 manifest；jobs > 1 时用线程池并发执行。"""
+    if jobs > 1 and len(manifests) > 1:
+        def _task(pair: tuple[int, Path]) -> tuple[int, dict]:
+            idx, manifest = pair
+            rel_dir = manifest.parent.relative_to(root_abs).as_posix()
+            try:
+                return idx, _run_one_manifest(manifest, root_abs, timeout_s, use_cmd)
+            except Exception as exc:  # noqa: BLE001 - 兜底，不中断其他 demo
+                item = _empty_result(manifest.parent.name or rel_dir,
+                                     reason=f"exception: {exc}")
+                item["dir"] = rel_dir
+                return idx, item
+
+        with ThreadPoolExecutor(max_workers=jobs,
+                                thread_name_prefix="demo-smoke") as pool:
+            pairs = list(pool.map(_task, list(enumerate(manifests))))
+        pairs.sort(key=lambda pair: pair[0])
+        return [item for _, item in pairs]
+    return [_run_one_manifest(m, root_abs, timeout_s, use_cmd) for m in manifests]
+
+
+def _xml_safe(value) -> str:
+    """过滤 XML 1.0 不允许的控制字符 / 代理项，交给 ElementTree 负责转义。"""
+    text = str(value)
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch in "\t\n\r" or 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD \
+                or code >= 0x10000:
+            out.append(ch)
+    return "".join(out)
+
+
+def _secs_of(ms) -> float:
+    try:
+        return float(ms or 0) / 1000.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def render_junit(summary: dict) -> str:
+    """把 demo.smoke.all/v1 汇总渲染为标准 JUnit XML 字符串。"""
+    results = summary.get("results") or []
+    total_s = sum(_secs_of(r.get("duration_ms")) for r in results)
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite", {
+        "name": "demo-smoke",
+        "tests": str(summary.get("total", len(results))),
+        "failures": str(summary.get("failed", sum(1 for r in results if not r.get("ok")))),
+        "errors": "0",
+        "time": f"{total_s:.3f}",
+    })
+    for r in results:
+        testcase = ET.SubElement(suite, "testcase", {
+            "classname": _xml_safe(r.get("dir", "")),
+            "name": _xml_safe(r.get("demo", "")),
+            "time": f"{_secs_of(r.get('duration_ms')):.3f}",
+        })
+        if not r.get("ok"):
+            reason = str(r.get("reason") or "failed")
+            failure = ET.SubElement(testcase, "failure",
+                                    {"message": _xml_safe(reason)})
+            chunks = []
+            if r.get("stdout_tail"):
+                chunks.append("stdout:\n" + str(r["stdout_tail"]))
+            if r.get("stderr_tail"):
+                chunks.append("stderr:\n" + str(r["stderr_tail"]))
+            failure.text = _xml_safe("\n".join(chunks) if chunks else reason)
+    try:
+        ET.indent(root, space="  ")
+    except AttributeError:  # pragma: no cover - Python < 3.9
+        pass
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            + ET.tostring(root, encoding="unicode") + "\n")
+
+
+def _write_text_file(path_text: str, text: str) -> None:
+    out_path = Path(path_text).expanduser()
+    if out_path.parent and str(out_path.parent) not in ("", "."):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(text, encoding="utf-8")
+
+
 def _main_all(args: argparse.Namespace) -> int:
     if args.max_depth < 0:
         print("bad_args: --max-depth 不能为负", file=sys.stderr)
@@ -427,28 +552,19 @@ def _main_all(args: argparse.Namespace) -> int:
             not math.isfinite(args.timeout_s) or args.timeout_s <= 0):
         print("bad_args: --timeout-s 必须 > 0", file=sys.stderr)
         return 2
+    jobs = getattr(args, "jobs", 1)
+    if jobs < 1:
+        print("bad_args: --jobs 必须 >= 1", file=sys.stderr)
+        return 2
     root = Path(args.root).expanduser()
     if not root.is_dir():
         print(f"bad_args: --root 不存在或不是目录：{root}", file=sys.stderr)
         return 2
     root_abs = root.resolve()
 
-    results: list[dict] = []
-    for manifest in _scan_demo_manifests(root_abs, args.max_depth):
-        demo_dir = manifest.parent
-        rel_dir = demo_dir.relative_to(root_abs).as_posix()
-        label = demo_dir.name
-        try:
-            loaded = load_manifest(manifest)
-        except ManifestError as exc:
-            item = _empty_result(label or rel_dir, reason=f"manifest_error: {exc}")
-        else:
-            item = run_smoke(demo_dir, timeout_s=args.timeout_s, use_cmd=args.cmd)
-            loaded_name = loaded.get("name")
-            if isinstance(loaded_name, str) and loaded_name.strip():
-                item["demo"] = loaded_name
-        item["dir"] = rel_dir
-        results.append(item)
+    manifests = _scan_demo_manifests(root_abs, args.max_depth)
+    results = _run_all_manifests(manifests, root_abs, args.timeout_s,
+                                 args.cmd, jobs)
 
     passed = sum(1 for r in results if r["ok"])
     failed = len(results) - passed
@@ -462,10 +578,9 @@ def _main_all(args: argparse.Namespace) -> int:
     }
     text = json.dumps(summary, ensure_ascii=False, indent=2)
     if args.out:
-        out_path = Path(args.out).expanduser()
-        if out_path.parent and str(out_path.parent) not in ("", "."):
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(text + "\n", encoding="utf-8")
+        _write_text_file(args.out, text + "\n")
+    if getattr(args, "junit_xml", ""):
+        _write_text_file(args.junit_xml, render_junit(summary))
     if args.json:
         sys.stdout.write(json.dumps(summary, ensure_ascii=False) + "\n")
     else:
