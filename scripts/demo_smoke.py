@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""可演示 demo 冒烟校验（T-1411，纯标准库、离线、超时、JSON 结果）。
+"""可演示 demo 冒烟校验（T-1411 / T-1443，纯标准库、离线、超时、JSON 结果）。
 
 配套约定：`docs/可演示Demo约定.md`（T-1410）。给一个 demo 目录或 `demo.json`，
 按 manifest 在 demo 目录下执行 `smoke`（默认）或 `cmd` 命令，给出可机读结论：
 
     python scripts/demo_smoke.py <demo_dir|demo.json> [--json] [--timeout-s N] [--out FILE]
+    python scripts/demo_smoke.py --all --root <dir> [--json] [--out FILE] [--timeout-s N] [--max-depth N]
 
 判定规则：
   * 读 `<demo_dir>/demo.json`：`name / description / cmd / smoke / timeout_s` 缺字段 /
@@ -43,6 +44,8 @@ RESULT_FIELDS = (
     "demo", "command", "ok", "exit_code", "duration_ms", "reason",
     "stdout_tail", "stderr_tail",
 )
+DEFAULT_MAX_DEPTH = 4
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
 
 
 class ManifestError(ValueError):
@@ -340,7 +343,12 @@ def _emit(result: dict, as_json: bool, out_file: str = "") -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="可演示 demo 冒烟校验（离线、超时、JSON 结果）")
-    p.add_argument("target", help="demo 目录或 demo.json")
+    p.add_argument("target", nargs="?", default=None, help="demo 目录或 demo.json")
+    p.add_argument("--all", action="store_true",
+                   help="批量冒烟：递归扫描 --root 下所有 demo.json")
+    p.add_argument("--root", default="", help="批量模式扫描根目录")
+    p.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH,
+                   help=f"批量模式最大递归深度（默认 {DEFAULT_MAX_DEPTH}）")
     p.add_argument("--json", action="store_true",
                    help="stdout 输出纯 JSON（结果可机读）")
     p.add_argument("--timeout-s", type=float, default=None,
@@ -358,6 +366,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
+    if args.all:
+        return _main_all(args)
+    if not args.target:
+        build_parser().error("缺少 target（批量模式请加 --all --root <dir>）")
     if args.timeout_s is not None and (
             not math.isfinite(args.timeout_s) or args.timeout_s <= 0):
         label = Path(args.target).name or args.target
@@ -367,6 +379,94 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(result, args.json, args.out)
     result = run_smoke(args.target, timeout_s=args.timeout_s, use_cmd=args.cmd)
     return _emit(result, args.json, args.out)
+
+
+def _scan_demo_manifests(root: Path, max_depth: int) -> list[Path]:
+    """递归查找精确文件名 demo.json；跳过 SKIP_DIRS，按相对路径排序。"""
+    root_abs = root.resolve()
+    found: list[Path] = []
+    root_depth = len(root_abs.parts)
+
+    def _walk(directory: Path, depth: int) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_dir():
+                if entry.name in SKIP_DIRS:
+                    continue
+                if depth < max_depth:
+                    _walk(entry, depth + 1)
+            elif entry.is_file() and entry.name == "demo.json":
+                found.append(entry)
+
+    _walk(root_abs, 0)
+    found.sort(key=lambda p: p.relative_to(root_abs).as_posix())
+    return found
+
+
+def _main_all(args: argparse.Namespace) -> int:
+    if args.max_depth < 0:
+        print("bad_args: --max-depth 不能为负", file=sys.stderr)
+        return 2
+    if not args.root:
+        print("bad_args: --all 需要 --root <dir>", file=sys.stderr)
+        return 2
+    if args.timeout_s is not None and (
+            not math.isfinite(args.timeout_s) or args.timeout_s <= 0):
+        print("bad_args: --timeout-s 必须 > 0", file=sys.stderr)
+        return 2
+    root = Path(args.root).expanduser()
+    if not root.is_dir():
+        print(f"bad_args: --root 不存在或不是目录：{root}", file=sys.stderr)
+        return 2
+    root_abs = root.resolve()
+
+    results: list[dict] = []
+    for manifest in _scan_demo_manifests(root_abs, args.max_depth):
+        demo_dir = manifest.parent
+        rel_dir = demo_dir.relative_to(root_abs).as_posix()
+        label = demo_dir.name
+        try:
+            loaded = load_manifest(manifest)
+        except ManifestError as exc:
+            item = _empty_result(label or rel_dir, reason=f"manifest_error: {exc}")
+        else:
+            item = run_smoke(demo_dir, timeout_s=args.timeout_s, use_cmd=args.cmd)
+            loaded_name = loaded.get("name")
+            if isinstance(loaded_name, str) and loaded_name.strip():
+                item["demo"] = loaded_name
+        item["dir"] = rel_dir
+        results.append(item)
+
+    passed = sum(1 for r in results if r["ok"])
+    failed = len(results) - passed
+    summary = {
+        "schema": "demo.smoke.all/v1",
+        "ok": failed == 0,
+        "total": len(results),
+        "passed": passed,
+        "failed": failed,
+        "results": results,
+    }
+    text = json.dumps(summary, ensure_ascii=False, indent=2)
+    if args.out:
+        out_path = Path(args.out).expanduser()
+        if out_path.parent and str(out_path.parent) not in ("", "."):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text + "\n", encoding="utf-8")
+    if args.json:
+        sys.stdout.write(json.dumps(summary, ensure_ascii=False) + "\n")
+    else:
+        print(f"[demo_smoke --all] ok={summary['ok']} total={summary['total']} "
+              f"passed={summary['passed']} failed={summary['failed']}")
+        for r in results:
+            print(f"  - {r['demo']} ({r['dir']}): ok={r['ok']} "
+                  f"reason={r['reason']} duration={r['duration_ms']}ms "
+                  f"exit={r['exit_code']}")
+    sys.stdout.flush()
+    return 0 if summary["ok"] else 1
 
 
 if __name__ == "__main__":
