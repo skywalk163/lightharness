@@ -70,3 +70,21 @@ DEMO_OK fde_business_view_demo
 | `business_view_demo.light` | 光明脚本：真实代理循环 + 模拟大模型单轮对话，成功打印固定标记 |
 | `expected.txt` | 固定输出标记（`DEMO_OK fde_business_view_demo`） |
 | `README.md` | 本文件 |
+
+## Demo v0.4 工具链示例（hub / `--index` / 并行冒烟 / JUnit）
+
+> 对应卡片：T-1473 / T-1474 / T-1475；约定见 `docs/可演示Demo约定.md` 第 4 节。
+> demo 本体与既有 `demo.json` 不变，下面命令在仓库根执行：
+
+```bash
+# 多 root 静态总览页（离线 HTML / JSON）
+python scripts/demo_hub.py --root examples --out demo_hub.html
+python scripts/demo_hub.py --root examples --json
+
+# 本地托管目录首页（--index 开启；不传时仍为 v0.3 静态行为）
+python scripts/demo_serve.py --root examples --index --port 0
+python scripts/demo_serve.py --root examples --index --check --json
+
+# 批量冒烟并行 + JUnit 报告
+python scripts/demo_smoke.py --all --root examples --jobs 2 --junit-xml demo-smoke.xml
+```
