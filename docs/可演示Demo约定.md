@@ -107,3 +107,51 @@ FDE 卡 / 业务视图（`/api/business` 的 `ready` 列表）按 `demo_ref` 找
   每个 demo 一个 `<testcase classname="demo目录" name="demo名" time="秒">`，失败用例内含 `<failure message="reason">尾部输出</failure>`（XML 严格转义）；
 - `--json` 时 stdout 仍只有纯 JSON（JUnit 只写文件）；`--out` 仍写汇总 JSON；
 - 边界：单 demo 用法（不传 `--all`）不受影响；每个 demo 独立子进程超时与脱敏逻辑不变，单个失败 / 超时 / 异常不中断其他 demo。
+
+## 5. Demo v0.5 工具链（fde-v05：hub 统计筛选 / `--strict` / `--format csv` / 筛选重试超时 / HTML 报告）
+
+> 对应卡片：T-1519 / T-1520 / T-1521 / T-1522。`demo.json` 的 v1 / v2 字段约定与冒烟判定规则保持不变；
+> 不传 v0.5 新参数时，各脚本行为与 v0.4 完全一致（老卡零迁移）。
+
+### 5.1 `scripts/demo_hub.py`：统计条 + 状态筛选/搜索 + `--title`
+
+    python scripts/demo_hub.py --root <目录> [--root <目录> ...] [--out FILE] [--json] [--title <标题>]
+
+- HTML 总览页新增统计条（`ok` / `failed` / `unknown` 计数）、状态下拉筛选（`all` / `ok` / `failed` / `unknown`）与关键词搜索（按 name / description / dir / manifest 匹配，纯内联脚本，无外链、无外部脚本，动态文本 HTML 转义）；
+- `--title <标题>`：页面 `<title>` / `<h1>` 与 JSON `title`（缺省 `Demo Hub`）；
+- `--json` 输出 `demo.hub/v1` 顶层新增 `title` 与 `stats:{"ok":N,"failed":N,"unknown":N}`（既有 `roots` / `count` / `demos` 字段与排序不变）；
+- `--out FILE`：HTML 或 JSON 落盘，与 stdout 内容一致。
+
+### 5.2 `scripts/demo_manifest.py --strict`：严格口径校验
+
+    python scripts/demo_manifest.py <demo_dir|demo.json> [--json] [--strict]
+
+- 在既有 v1 必填字段（`name` / `description` / `cmd` / `smoke` / `timeout_s`）校验之上，`--strict` 额外要求 `expected_files` 或 `screenshot` 至少有一项（验收留痕元信息；空列表 / 空白值不算数），缺失报错并 exit 1；
+- 不加 `--strict` 时保持 v0.4 行为，输出结构与退出码不变。
+
+### 5.3 `scripts/demo_index.py --format csv`：索引导出 CSV
+
+    python scripts/demo_index.py --root <目录> [--format markdown|json|csv] [--json] [--out FILE] [--max-depth N]
+
+- `--format csv` 输出 UTF-8 CSV，列为 `name,dir,manifest,description,ok`（含逗号 / 引号 / 换行按 RFC 4180 正确转义，`ok` 为 `true` / `false`），可直接交给表格工具处理；
+- 缺省格式保持既有（Markdown；`--json` 时为 JSON）；`--json` 与非 json 的 `--format` 同用报错 exit 2。
+
+### 5.4 `scripts/demo_smoke.py --all`：`--filter` / `--retries` / `--timeout`
+
+    python scripts/demo_smoke.py --all --root <目录> [--filter SUBSTR] [--retries N] [--timeout S]
+        [--jobs N] [--junit-xml FILE] [--json] [--out FILE]
+
+- `--filter SUBSTR`：只跑 demo 名 / 目录 / demo id 含 SUBSTR 的（不区分大小写）；无命中时 `total=0 passed=0 failed=0 ok=true`、exit 0，JSON 标 `filter` / `filtered_out` / `filter_no_match`；
+- `--retries N`（N ≥ 0）：失败后重试至多 N 次（共 N+1 次尝试），逐条结果与汇总 `attempts` 记录实际尝试次数；JUnit 仅在重试后仍失败时写 `<failure>`；
+- `--timeout S`：单 demo 超时上限（秒，`S <= 0` exit 2），超时判失败 `reason:"timeout"`；
+- 使用上述任一 v0.5 选项时，汇总 JSON `demo.smoke.all/v1` 额外附 `durations`（`total_s` 批处理总耗时秒 + `demos` 逐 demo 秒数）与 `attempts`（逐 demo 尝试次数）；不带这些选项时结构与 v0.4 完全一致；
+- 三个选项仅用于 `--all` 批量模式，单 demo 模式传入报 `bad_args` exit 2；与 `--jobs` / `--junit-xml` 兼容。
+
+### 5.5 `scripts/demo_report.py`：单文件离线 HTML 汇总报告
+
+    python scripts/demo_report.py --smoke summary.json [--junit-xml junit.xml] --out report.html [--json]
+
+- 把 smoke 汇总 JSON（`demo.smoke.all/v1`，也兼容单 demo 结果）及可选 JUnit XML 渲染为**单文件离线 HTML 报告**：内联 CSS、无外链、无外部脚本、所有动态文本 HTML 转义；
+- 报告含总数 / 通过 / 失败统计卡与逐 demo 行（demo / dir / 状态 / 耗时 / 退出码 / 失败原因），失败行附尾部输出或 JUnit `<failure>` 信息；
+- `--json` 时 stdout 输出 `{"schema":"demo.report/v1","out":...,"total":...,"passed":...,"failed":...}`；
+- smoke 文件缺失 / 坏 JSON / 形态不对、JUnit 文件缺失 / 坏 XML 一律如实报错 exit 2；`--out` 父目录自动创建。

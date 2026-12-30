@@ -88,3 +88,26 @@ python scripts/demo_serve.py --root examples --index --check --json
 # 批量冒烟并行 + JUnit 报告
 python scripts/demo_smoke.py --all --root examples --jobs 2 --junit-xml demo-smoke.xml
 ```
+
+## Demo v0.5 工具链示例（hub 统计筛选 / `--strict` / CSV / 筛选重试超时 / HTML 报告）
+
+> 对应卡片：T-1519 / T-1520 / T-1521 / T-1522；约定见 `docs/可演示Demo约定.md` 第 5 节。
+> 不传 v0.5 新参数时行为与 v0.4 完全一致；下面命令在仓库根执行：
+
+```bash
+# hub 统计条 + 状态筛选/关键词搜索 + 自定义标题
+python scripts/demo_hub.py --root examples --title "业务 Demo 总览" --out demo_hub.html
+python scripts/demo_hub.py --root examples --json
+
+# manifest 严格校验（额外要求 expected_files 或 screenshot 至少一项）
+python scripts/demo_manifest.py examples/fde_demo --json --strict
+
+# 索引导出 CSV（列：name,dir,manifest,description,ok）
+python scripts/demo_index.py --root examples --format csv --out demo_index.csv
+
+# 批量冒烟：按名筛选 + 失败重试 + 单 demo 超时
+python scripts/demo_smoke.py --all --root examples --filter fde --retries 1 --timeout 40 --json   --out demo-smoke.json --junit-xml demo-smoke.xml
+
+# 冒烟结果一键渲染单文件离线 HTML 报告
+python scripts/demo_report.py --smoke demo-smoke.json --junit-xml demo-smoke.xml   --out demo-report.html --json
+```
