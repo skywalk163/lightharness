@@ -9,6 +9,7 @@
     python scripts/demo_smoke.py --all --root <dir> [--json] [--out FILE] [--timeout-s N]
         [--max-depth N] [--jobs N] [--junit-xml FILE]
         [--filter SUBSTR] [--retries N] [--timeout S]
+        [--fail-fast] [--shard i/n]
 
 判定规则：
   * 读 `<demo_dir>/demo.json`：`name / description / cmd / smoke / timeout_s` 缺字段 /
@@ -35,6 +36,12 @@
     - 使用上述任一选项时，汇总 JSON 额外附 `durations`（`total_s` 批处理总耗时
       秒 + `demos` 逐 demo 耗时秒）与 `attempts`（逐 demo 尝试次数）；不带这些
       选项时汇总结构与 v0.4 完全一致（老卡零迁移）。
+  * `--all` v0.6（T-1581）：
+    - `--fail-fast`：首个失败（含重试后仍失败）后停止执行剩余 demo，汇总 JSON
+      附 `stopped_early`（真提前停为 true，全跑完为 false）；
+    - `--shard i/n`：1-based 分片，按扫描稳定顺序（相对路径排序）取
+      `idx % n == i-1` 的 demo；`i/n` 非法或越界 → stderr 报错 exit 2；
+      与 `--jobs` / `--junit-xml` / `--filter` / `--retries` / `--timeout` 兼容。
 
 边界：只做本地子进程冒烟，不修改 demo 文件本身，不引第三方依赖。
 """
@@ -393,6 +400,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="--all 失败后重试次数（默认 0，须 >= 0）")
     p.add_argument("--timeout", type=float, default=None,
                    help="--all 单 demo 超时秒数（覆盖 manifest.timeout_s，须 > 0）")
+    p.add_argument("--fail-fast", action="store_true",
+                   help="--all 首个失败后停止执行剩余 demo（汇总 stopped_early）")
+    p.add_argument("--shard", default=None,
+                   help="--all 1-based 稳定排序分片 i/n（如 1/3）")
     return p
 
 
@@ -412,7 +423,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.all:
         for opt, given in (("--filter", args.filter is not None),
                            ("--retries", args.retries is not None),
-                           ("--timeout", args.timeout is not None)):
+                           ("--timeout", args.timeout is not None),
+                           ("--fail-fast", bool(args.fail_fast)),
+                           ("--shard", args.shard is not None)):
             if given:
                 print(f"bad_args: {opt} 仅用于 --all 批量模式", file=sys.stderr)
                 return 2
@@ -554,6 +567,79 @@ def _run_all_manifests(manifests: list[Path], root_abs: Path, timeout_s,
     return results, secs, attempts_map
 
 
+def _parse_shard(spec) -> tuple[int, int]:
+    """解析 `--shard i/n`（1-based）；非法抛 ValueError。"""
+    text = "" if spec is None else str(spec)
+    m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", text)
+    if not m:
+        raise ValueError(f"--shard 格式必须是 i/n（1-based）：{spec!r}")
+    i, n = int(m.group(1)), int(m.group(2))
+    if n < 1:
+        raise ValueError(f"--shard 的 n 必须 >= 1：{spec!r}")
+    if i < 1 or i > n:
+        raise ValueError(f"--shard 的 i 必须在 1..{n} 之间：{spec!r}")
+    return i, n
+
+
+def _select_shard(manifests: list[Path], root_abs: Path,
+                  shard: tuple[int, int] | None) -> list[Path]:
+    """稳定排序（相对路径）后按 1-based 分片取 `idx % n == i-1`。"""
+    if shard is None:
+        return manifests
+    i, n = shard
+    ordered = sorted(
+        manifests, key=lambda p: p.relative_to(root_abs).as_posix())
+    return [m for idx, m in enumerate(ordered) if idx % n == (i - 1)]
+
+
+def _run_all_manifests_fail_fast(manifests: list[Path], root_abs: Path,
+                                 timeout_s, use_cmd: bool, jobs: int,
+                                 retries: int = 0
+                                 ) -> tuple[list[dict], dict, dict, bool]:
+    """--fail-fast：首个失败后停止执行剩余 demo。
+
+    返回 (结果列表[按扫描顺序], {dir: 秒}, {dir: 尝试次数}, stopped_early)。
+    jobs > 1 时按批次并发（每批最多 jobs 个），逐批按顺序检查失败后停止调度
+    后续批次，已执行结果顺序保持稳定。
+    """
+    results: list[dict] = []
+    secs: dict = {}
+    attempts_map: dict = {}
+
+    def _record(item: dict, meta: dict) -> None:
+        results.append(item)
+        secs[item["dir"]] = meta["seconds"]
+        attempts_map[item["dir"]] = meta["attempts"]
+
+    if jobs > 1 and len(manifests) > 1:
+        batch_size = jobs
+        for start in range(0, len(manifests), batch_size):
+            batch = manifests[start:start + batch_size]
+
+            def _task(manifest: Path) -> tuple[dict, dict]:
+                return _attempt_demo(
+                    manifest, root_abs, timeout_s, use_cmd, retries)
+
+            with ThreadPoolExecutor(
+                    max_workers=jobs,
+                    thread_name_prefix="demo-smoke") as pool:
+                pairs = list(pool.map(_task, batch))
+            for item, meta in pairs:
+                _record(item, meta)
+                if not item.get("ok"):
+                    stopped_early = len(results) < len(manifests)
+                    return results, secs, attempts_map, stopped_early
+        return results, secs, attempts_map, False
+
+    for manifest in manifests:
+        item, meta = _attempt_demo(manifest, root_abs, timeout_s, use_cmd, retries)
+        _record(item, meta)
+        if not item.get("ok"):
+            stopped_early = len(results) < len(manifests)
+            return results, secs, attempts_map, stopped_early
+    return results, secs, attempts_map, False
+
+
 def _xml_safe(value) -> str:
     """过滤 XML 1.0 不允许的控制字符 / 代理项，交给 ElementTree 负责转义。"""
     text = str(value)
@@ -644,6 +730,15 @@ def _main_all(args: argparse.Namespace) -> int:
         return 2
     v05_mode = (filter_raw is not None) or (retries_arg is not None) \
         or (timeout_arg is not None)
+    fail_fast = bool(getattr(args, "fail_fast", False))
+    shard_raw = getattr(args, "shard", None)
+    shard = None
+    if shard_raw is not None:
+        try:
+            shard = _parse_shard(shard_raw)
+        except ValueError as exc:
+            print(f"bad_args: {exc}", file=sys.stderr)
+            return 2
     root = Path(args.root).expanduser()
     if not root.is_dir():
         print(f"bad_args: --root 不存在或不是目录：{root}", file=sys.stderr)
@@ -658,11 +753,22 @@ def _main_all(args: argparse.Namespace) -> int:
         manifests = [m for m in all_manifests
                      if _manifest_matches(m, root_abs, needle)]
         filtered_out = len(all_manifests) - len(manifests)
+    if shard is not None:
+        total_after_filter = len(manifests)
+        manifests = _select_shard(manifests, root_abs, shard)
+        shard_total_before = total_after_filter
+    else:
+        shard_total_before = len(manifests)
     effective_timeout = timeout_arg if timeout_arg is not None else args.timeout_s
 
     batch_started = time.monotonic()
-    results, secs, attempts_map = _run_all_manifests(
-        manifests, root_abs, effective_timeout, args.cmd, jobs, retries)
+    stopped_early = False
+    if fail_fast:
+        results, secs, attempts_map, stopped_early = _run_all_manifests_fail_fast(
+            manifests, root_abs, effective_timeout, args.cmd, jobs, retries)
+    else:
+        results, secs, attempts_map = _run_all_manifests(
+            manifests, root_abs, effective_timeout, args.cmd, jobs, retries)
     batch_seconds = time.monotonic() - batch_started
 
     passed = sum(1 for r in results if r["ok"])
@@ -675,6 +781,14 @@ def _main_all(args: argparse.Namespace) -> int:
         "failed": failed,
         "results": results,
     }
+    if fail_fast:
+        summary["stopped_early"] = bool(stopped_early)
+    if shard is not None:
+        summary["shard"] = {"index": shard[0], "total": shard[1]}
+        summary["shard_spec"] = f"{shard[0]}/{shard[1]}"
+        if filter_raw is not None:
+            summary["filtered_out"] = filtered_out
+            summary["filter_no_match"] = (shard_total_before == 0)
     if v05_mode:
         for r in results:
             r["attempts"] = int(attempts_map.get(r["dir"], 1))
@@ -687,7 +801,7 @@ def _main_all(args: argparse.Namespace) -> int:
         if filter_raw is not None:
             summary["filter"] = str(filter_raw)
             summary["filtered_out"] = filtered_out
-            summary["filter_no_match"] = (len(results) == 0)
+            summary["filter_no_match"] = (shard_total_before == 0)
     text = json.dumps(summary, ensure_ascii=False, indent=2)
     if args.out:
         _write_text_file(args.out, text + "\n")
