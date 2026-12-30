@@ -1,7 +1,20 @@
 {
   "name": "fde-business-view-demo",
   "description": "FDE 业务视图三问离线演示：本机模拟大模型 + lightharness 代理循环跑 .light，不连外网、不消耗真实 token",
-  "cmd": ["python", "run_demo.py"],
-  "smoke": ["python", "run_demo.py", "--smoke"],
-  "timeout_s": 40
+  "cmd": [
+    "python",
+    "run_demo.py"
+  ],
+  "smoke": [
+    "python",
+    "run_demo.py",
+    "--smoke"
+  ],
+  "timeout_s": 40,
+  "schema_version": 2,
+  "expected_files": [
+    "business_view_demo.light",
+    "expected.txt",
+    "run_demo.py"
+  ]
 }
