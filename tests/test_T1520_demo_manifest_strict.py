@@ -122,10 +122,9 @@ def test_strict_keeps_base_v1_errors(tmp_path: Path):
 
 
 def test_real_example_passes_strict_via_api():
-    # 标准件只有 v1 必填字段（无 expected_files/screenshot）→ strict 下应被提示
+    # T-1587 已将标准件升为 v2（含 expected_files）→ strict 下应通过
     result = demo_manifest.check_path(ROOT / "examples" / "fde_demo", strict=True)
-    assert result["ok"] is False
-    assert any("strict" in e for e in result["errors"])
+    assert result == {"ok": True, "schema_version": 2, "errors": []}
 
 
 # --------------------------------------------------------------------------- #

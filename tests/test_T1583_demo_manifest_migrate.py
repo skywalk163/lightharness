@@ -216,7 +216,8 @@ def test_migrate_real_example_copy_passes_strict(tmp_path: Path):
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     assert payload["ok"] is True
-    assert payload["migrated"] is True
+    # T-1587 后真实样例已是 v2：migrate 幂等（不再变更）且 expected_files 仍齐备
+    assert payload["migrated"] is False
     files = payload["expected_files"]
     assert "run_demo.py" in files and "expected.txt" in files
     assert "demo.json" not in files and "README.md" not in files

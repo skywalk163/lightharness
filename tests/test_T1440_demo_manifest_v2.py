@@ -127,7 +127,7 @@ def test_load_manifest_bad_json_and_missing(tmp_path: Path):
 
 def test_real_example_manifest_passes():
     result = demo_manifest.check_path(ROOT / "examples" / "fde_demo")
-    assert result == {"ok": True, "schema_version": 1, "errors": []}
+    assert result == {"ok": True, "schema_version": 2, "errors": []}
 
 
 def test_cli_ok_and_invalid(tmp_path: Path):
