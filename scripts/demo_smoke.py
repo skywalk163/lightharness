@@ -8,6 +8,7 @@
     python scripts/demo_smoke.py <demo_dir|demo.json> [--json] [--timeout-s N] [--out FILE]
     python scripts/demo_smoke.py --all --root <dir> [--json] [--out FILE] [--timeout-s N]
         [--max-depth N] [--jobs N] [--junit-xml FILE]
+        [--filter SUBSTR] [--retries N] [--timeout S]
 
 判定规则：
   * 读 `<demo_dir>/demo.json`：`name / description / cmd / smoke / timeout_s` 缺字段 /
@@ -23,6 +24,17 @@
   * 不发任何网络请求；`--json` 时 stdout 只有纯 JSON；`ok:false` 时进程 exit 1；
   * `--all` 支持 `--jobs N`（默认 1）并行并可把批量结果写成标准 JUnit XML
     （`--junit-xml FILE`）；并行结果仍按扫描顺序排序，退出码规则不变。
+  * `--all` v0.5（T-1521）：
+    - `--filter SUBSTR`：只跑 demo 名 / 目录 / demo id 含 SUBSTR（不区分大小写）
+      的 demo；无命中时 total=0、ok=true、exit 0，JSON 标 `filter` /
+      `filtered_out` / `filter_no_match`；
+    - `--retries N`（N>=0）：失败后重试至多 N 次（共 N+1 次尝试），逐条结果与
+      汇总 `attempts` 记录实际尝试次数；重试后仍失败才写 JUnit `<failure>`；
+    - `--timeout S`：单 demo 超时上限（秒，S<=0 exit 2），超时判失败
+      `reason:"timeout"`；
+    - 使用上述任一选项时，汇总 JSON 额外附 `durations`（`total_s` 批处理总耗时
+      秒 + `demos` 逐 demo 耗时秒）与 `attempts`（逐 demo 尝试次数）；不带这些
+      选项时汇总结构与 v0.4 完全一致（老卡零迁移）。
 
 边界：只做本地子进程冒烟，不修改 demo 文件本身，不引第三方依赖。
 """
@@ -375,6 +387,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="", help="把 JSON 结果写到指定文件")
     p.add_argument("--cmd", action="store_true",
                    help="执行 manifest 的 cmd（完整演示）而不是 smoke（默认）")
+    p.add_argument("--filter", default=None,
+                   help="--all 只跑 demo 名/目录/id 含 SUBSTR 的（不区分大小写）")
+    p.add_argument("--retries", type=int, default=None,
+                   help="--all 失败后重试次数（默认 0，须 >= 0）")
+    p.add_argument("--timeout", type=float, default=None,
+                   help="--all 单 demo 超时秒数（覆盖 manifest.timeout_s，须 > 0）")
     return p
 
 
@@ -391,6 +409,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.junit_xml and not args.all:
         print("bad_args: --junit-xml 仅用于 --all 批量模式", file=sys.stderr)
         return 2
+    if not args.all:
+        for opt, given in (("--filter", args.filter is not None),
+                           ("--retries", args.retries is not None),
+                           ("--timeout", args.timeout is not None)):
+            if given:
+                print(f"bad_args: {opt} 仅用于 --all 批量模式", file=sys.stderr)
+                return 2
     if args.all:
         return _main_all(args)
     if not args.target:
@@ -456,27 +481,77 @@ def _run_one_manifest(manifest: Path, root_abs: Path, timeout_s,
     return item
 
 
+def _manifest_matches(manifest: Path, root_abs: Path, needle: str) -> bool:
+    """--filter 匹配：demo 名 / 相对目录 / 目录名（含 manifest 读不出时）含 needle。"""
+    key = needle.lower()
+    rel_dir = manifest.parent.relative_to(root_abs).as_posix()
+    hay = [rel_dir, manifest.parent.name]
+    try:
+        loaded = load_manifest(manifest)
+    except Exception:  # noqa: BLE001 - 坏 manifest 仍按目录名匹配，不中断批量
+        loaded = {}
+    name = loaded.get("name") if isinstance(loaded, dict) else None
+    if isinstance(name, str) and name:
+        hay.append(name)
+    return any(key in str(x).lower() for x in hay)
+
+
+def _attempt_demo(manifest: Path, root_abs: Path, timeout_s, use_cmd: bool,
+                  retries: int) -> tuple[dict, dict]:
+    """跑单个 demo（失败后按 retries 重试），返回 (结果项, 附加信息)。
+
+    附加信息：``seconds``（全部尝试累计耗时秒）、``attempts``（实际尝试次数）。
+    结果项本身保持 v0.4 字段不变（attempts 由调用方在 v0.5 选项下再补）。
+    """
+    rel_dir = manifest.parent.relative_to(root_abs).as_posix()
+    max_attempts = 1 + max(0, int(retries))
+    started = time.monotonic()
+    attempts = 0
+    item = None
+    while attempts < max_attempts:
+        attempts += 1
+        try:
+            item = _run_one_manifest(manifest, root_abs, timeout_s, use_cmd)
+        except Exception as exc:  # noqa: BLE001 - 兜底，不中断其他 demo
+            item = _empty_result(manifest.parent.name or rel_dir,
+                                 reason=f"exception: {exc}")
+            item["dir"] = rel_dir
+        if item.get("ok"):
+            break
+    return item, {"seconds": time.monotonic() - started, "attempts": attempts}
+
+
 def _run_all_manifests(manifests: list[Path], root_abs: Path, timeout_s,
-                       use_cmd: bool, jobs: int) -> list[dict]:
-    """按扫描顺序执行全部 manifest；jobs > 1 时用线程池并发执行。"""
+                       use_cmd: bool, jobs: int, retries: int = 0
+                       ) -> tuple[list[dict], dict, dict]:
+    """按扫描顺序执行全部 manifest；jobs > 1 时用线程池并发执行。
+
+    返回 (结果列表[按扫描顺序], {dir: 累计耗时秒}, {dir: 尝试次数})。
+    """
     if jobs > 1 and len(manifests) > 1:
-        def _task(pair: tuple[int, Path]) -> tuple[int, dict]:
+        def _task(pair: tuple[int, Path]) -> tuple[int, dict, dict]:
             idx, manifest = pair
-            rel_dir = manifest.parent.relative_to(root_abs).as_posix()
-            try:
-                return idx, _run_one_manifest(manifest, root_abs, timeout_s, use_cmd)
-            except Exception as exc:  # noqa: BLE001 - 兜底，不中断其他 demo
-                item = _empty_result(manifest.parent.name or rel_dir,
-                                     reason=f"exception: {exc}")
-                item["dir"] = rel_dir
-                return idx, item
+            item, meta = _attempt_demo(manifest, root_abs, timeout_s, use_cmd, retries)
+            return idx, item, meta
 
         with ThreadPoolExecutor(max_workers=jobs,
                                 thread_name_prefix="demo-smoke") as pool:
-            pairs = list(pool.map(_task, list(enumerate(manifests))))
-        pairs.sort(key=lambda pair: pair[0])
-        return [item for _, item in pairs]
-    return [_run_one_manifest(m, root_abs, timeout_s, use_cmd) for m in manifests]
+            triples = list(pool.map(_task, list(enumerate(manifests))))
+        triples.sort(key=lambda t: t[0])
+        results = [item for _, item, _ in triples]
+        secs = {item["dir"]: meta["seconds"] for _, item, meta in triples}
+        attempts = {item["dir"]: meta["attempts"] for _, item, meta in triples}
+        return results, secs, attempts
+
+    results: list[dict] = []
+    secs: dict = {}
+    attempts_map: dict = {}
+    for manifest in manifests:
+        item, meta = _attempt_demo(manifest, root_abs, timeout_s, use_cmd, retries)
+        results.append(item)
+        secs[item["dir"]] = meta["seconds"]
+        attempts_map[item["dir"]] = meta["attempts"]
+    return results, secs, attempts_map
 
 
 def _xml_safe(value) -> str:
@@ -556,15 +631,39 @@ def _main_all(args: argparse.Namespace) -> int:
     if jobs < 1:
         print("bad_args: --jobs 必须 >= 1", file=sys.stderr)
         return 2
+    retries_arg = getattr(args, "retries", None)
+    if retries_arg is not None and retries_arg < 0:
+        print("bad_args: --retries 必须 >= 0", file=sys.stderr)
+        return 2
+    retries = int(retries_arg or 0)
+    filter_raw = getattr(args, "filter", None)
+    timeout_arg = getattr(args, "timeout", None)
+    if timeout_arg is not None and (
+            not math.isfinite(timeout_arg) or timeout_arg <= 0):
+        print("bad_args: --timeout 必须 > 0", file=sys.stderr)
+        return 2
+    v05_mode = (filter_raw is not None) or (retries_arg is not None) \
+        or (timeout_arg is not None)
     root = Path(args.root).expanduser()
     if not root.is_dir():
         print(f"bad_args: --root 不存在或不是目录：{root}", file=sys.stderr)
         return 2
     root_abs = root.resolve()
 
-    manifests = _scan_demo_manifests(root_abs, args.max_depth)
-    results = _run_all_manifests(manifests, root_abs, args.timeout_s,
-                                 args.cmd, jobs)
+    all_manifests = _scan_demo_manifests(root_abs, args.max_depth)
+    manifests = all_manifests
+    filtered_out = 0
+    if filter_raw is not None and str(filter_raw) != "":
+        needle = str(filter_raw)
+        manifests = [m for m in all_manifests
+                     if _manifest_matches(m, root_abs, needle)]
+        filtered_out = len(all_manifests) - len(manifests)
+    effective_timeout = timeout_arg if timeout_arg is not None else args.timeout_s
+
+    batch_started = time.monotonic()
+    results, secs, attempts_map = _run_all_manifests(
+        manifests, root_abs, effective_timeout, args.cmd, jobs, retries)
+    batch_seconds = time.monotonic() - batch_started
 
     passed = sum(1 for r in results if r["ok"])
     failed = len(results) - passed
@@ -576,6 +675,19 @@ def _main_all(args: argparse.Namespace) -> int:
         "failed": failed,
         "results": results,
     }
+    if v05_mode:
+        for r in results:
+            r["attempts"] = int(attempts_map.get(r["dir"], 1))
+        summary["durations"] = {
+            "total_s": round(batch_seconds, 3),
+            "demos": {r["dir"]: round(float(secs.get(r["dir"], 0.0)), 3)
+                      for r in results},
+        }
+        summary["attempts"] = {r["dir"]: r["attempts"] for r in results}
+        if filter_raw is not None:
+            summary["filter"] = str(filter_raw)
+            summary["filtered_out"] = filtered_out
+            summary["filter_no_match"] = (len(results) == 0)
     text = json.dumps(summary, ensure_ascii=False, indent=2)
     if args.out:
         _write_text_file(args.out, text + "\n")
