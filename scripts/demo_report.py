@@ -17,6 +17,15 @@
 * ``--out``：HTML 报告输出文件（父目录不存在会自动创建）；
 * ``--json``：stdout 只输出 ``{"schema":"demo.report/v1","out":...,"total":...,
   "passed":...,"failed":...}``。
+
+对比两次冒烟结果（T-1580）：
+
+    python scripts/demo_report.py compare --before old.json --after new.json
+        [--format md|html] [--out FILE] [--json]
+
+输出新增失败 / 修复 / 新增 / 移除 demo 与总数变化，JSON 契约
+``schema: demo.report.compare/v1``；坏输入 stderr 报错 exit 2；
+HTML 复用离线单文件样式（内联 CSS、无外链 / 无脚本）。
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SCHEMA = "demo.report/v1"
+COMPARE_SCHEMA = "demo.report.compare/v1"
 
 _STYLE = (
     "body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:1080px;"
@@ -270,6 +280,267 @@ def render_report(smoke: dict, junit: dict | None = None,
     return "\n".join(out)
 
 
+def _demo_key(item: dict, idx: int) -> str:
+    demo = item.get("demo")
+    if isinstance(demo, str) and demo.strip():
+        return demo
+    dir_rel = item.get("dir")
+    if isinstance(dir_rel, str) and dir_rel.strip():
+        return dir_rel
+    return f"#{idx}"
+
+
+def _index_results(results: list[dict]) -> dict[str, dict]:
+    indexed: dict[str, dict] = {}
+    for idx, item in enumerate(results):
+        key = _demo_key(item, idx)
+        if key in indexed:
+            base = key
+            n = 2
+            while f"{base}#{n}" in indexed:
+                n += 1
+            key = f"{base}#{n}"
+        indexed[key] = item
+    return indexed
+
+
+def compare_smokes(before: dict, after: dict) -> dict:
+    """对比两次 smoke 汇总，返回 demo.report.compare/v1 数据对象。"""
+    b_results = parse_smoke(before)
+    a_results = parse_smoke(after)
+    b_stats = summarize(b_results)
+    a_stats = summarize(a_results)
+    b_map = _index_results(b_results)
+    a_map = _index_results(a_results)
+
+    new_failures: list[str] = []
+    fixed: list[str] = []
+    added: list[str] = []
+    removed: list[str] = []
+    for key in a_map:
+        if key not in b_map:
+            added.append(key)
+            continue
+        was_ok = b_map[key].get("ok") is True
+        now_ok = a_map[key].get("ok") is True
+        if was_ok and not now_ok:
+            new_failures.append(key)
+        elif not was_ok and now_ok:
+            fixed.append(key)
+    for key in b_map:
+        if key not in a_map:
+            removed.append(key)
+
+    delta = {
+        "total": a_stats["total"] - b_stats["total"],
+        "passed": a_stats["passed"] - b_stats["passed"],
+        "failed": a_stats["failed"] - b_stats["failed"],
+    }
+    return {
+        "schema": COMPARE_SCHEMA,
+        "before": b_stats,
+        "after": a_stats,
+        "delta": delta,
+        "new_failures": new_failures,
+        "fixed": fixed,
+        "added": added,
+        "removed": removed,
+        "has_regression": bool(new_failures),
+    }
+
+
+def _md_cell(value) -> str:
+    text = "" if value is None else str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = " ".join(text.split("\n"))
+    return text.replace("|", "\\|")
+
+
+def _render_compare_md(diff: dict) -> str:
+    lines = [
+        "# Demo 报告对比",
+        "",
+        f"schema: {diff['schema']}",
+        "",
+        "| 指标 | before | after | 变化 |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    labels = (("total", "总数"), ("passed", "通过"), ("failed", "失败"))
+    for field, label in labels:
+        b_val = diff["before"][field]
+        a_val = diff["after"][field]
+        d_val = diff["delta"][field]
+        sign = "+" if d_val > 0 else ""
+        lines.append(f"| {label} | {b_val} | {a_val} | {sign}{d_val} |")
+    lines.append("")
+    if diff["has_regression"]:
+        lines.append(f"结论：发现 {len(diff['new_failures'])} 个新增失败")
+    else:
+        lines.append("结论：无新增失败")
+    lines.append("")
+
+    def section(title: str, items: list[str], empty: str) -> None:
+        lines.append(f"## {title}（{len(items)}）")
+        lines.append("")
+        if items:
+            for item in items:
+                lines.append(f"- {_md_cell(item)}")
+        else:
+            lines.append(empty)
+        lines.append("")
+
+    section("新增失败", diff["new_failures"], "无")
+    section("修复", diff["fixed"], "无")
+    section("新增 demo", diff["added"], "无")
+    section("移除 demo", diff["removed"], "无")
+    while lines and lines[-1] == "":
+        lines.pop()
+    return "\n".join(lines) + "\n"
+
+
+def _render_compare_html(diff: dict) -> str:
+    out = [
+        "<!DOCTYPE html>",
+        '<html lang="zh-CN">',
+        "<head>",
+        '<meta charset="utf-8">',
+        "<title>Demo 报告对比</title>",
+        f"<style>{_STYLE}</style>",
+        "</head>",
+        "<body>",
+        "<h1>Demo 报告对比</h1>",
+        f'<p class="meta">schema: {_esc(diff["schema"])}</p>',
+        '<div class="stats">',
+    ]
+    b = diff["before"]
+    a = diff["after"]
+    d = diff["delta"]
+    out.append(
+        f'<div class="stat" data-stat="before-total"><b>{_esc(b["total"])}</b>before 总数</div>'
+        f'<div class="stat" data-stat="after-total"><b>{_esc(a["total"])}</b>after 总数</div>'
+    )
+    out.append("</div>")
+
+    out.append("<table>")
+    out.append("<thead><tr><th>指标</th><th>before</th><th>after</th><th>变化</th></tr></thead>")
+    out.append("<tbody>")
+    for field, label in (("total", "总数"), ("passed", "通过"), ("failed", "失败")):
+        delta = d[field]
+        sign = "+" if delta > 0 else ""
+        out.append(
+            f"<tr><td>{label}</td><td>{_esc(b[field])}</td><td>{_esc(a[field])}</td>"
+            f"<td>{sign}{_esc(delta)}</td></tr>"
+        )
+    out.append("</tbody>")
+    out.append("</table>")
+
+    if diff["has_regression"]:
+        out.append(
+            f'<p class="bad" data-result="regression">发现 '
+            f'{len(diff["new_failures"])} 个新增失败</p>'
+        )
+    else:
+        out.append('<p class="ok" data-result="clean">无新增失败</p>')
+
+    for title, field, empty in (
+        ("新增失败", "new_failures", "无"),
+        ("修复", "fixed", "无"),
+        ("新增 demo", "added", "无"),
+        ("移除 demo", "removed", "无"),
+    ):
+        items = diff[field]
+        out.append(f"<h2>{title}（{len(items)}）</h2>")
+        if items:
+            out.append("<ul>")
+            for item in items:
+                out.append(f"<li>{_esc(item)}</li>")
+            out.append("</ul>")
+        else:
+            out.append(f'<p class="meta">{empty}</p>')
+
+    out.extend(["</body>", "</html>", ""])
+    return "\n".join(out)
+
+
+def render_compare(diff: dict, fmt: str = "md") -> str:
+    if fmt == "html":
+        return _render_compare_html(diff)
+    if fmt == "md":
+        return _render_compare_md(diff)
+    raise ValueError(f"不支持的输出格式：{fmt}")
+
+
+def build_compare_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="demo_report.py compare",
+        description="对比两次 Demo 冒烟结果，输出回归与修复",
+    )
+    p.add_argument("--before", required=True, help="变更前 smoke 汇总 JSON")
+    p.add_argument("--after", required=True, help="变更后 smoke 汇总 JSON")
+    p.add_argument("--format", choices=("md", "html"), default="md",
+                   help="输出格式：md（默认）或 html")
+    p.add_argument("--out", default="", help="输出文件（缺省打印到 stdout）")
+    p.add_argument("--json", action="store_true",
+                   help='stdout 输出 {"schema":"demo.report.compare/v1",...} JSON')
+    return p
+
+
+def run_compare(argv: list[str]) -> int:
+    try:
+        args = build_compare_parser().parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+        return code
+    try:
+        before = load_smoke(args.before)
+        after = load_smoke(args.after)
+        diff = compare_smokes(before, after)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+
+    try:
+        rendered = render_compare(diff, args.format)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+
+    out_path = Path(args.out).expanduser() if args.out else None
+    if out_path is not None:
+        try:
+            if out_path.parent and str(out_path.parent) not in ("", "."):
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(rendered)
+        except OSError as exc:
+            print(f"错误：写对比报告失败：{exc}", file=sys.stderr)
+            return 2
+
+    payload = {
+        "schema": COMPARE_SCHEMA,
+        "format": args.format,
+        "out": str(out_path) if out_path is not None else None,
+        "before": diff["before"],
+        "after": diff["after"],
+        "delta": diff["delta"],
+        "new_failures": diff["new_failures"],
+        "fixed": diff["fixed"],
+        "added": diff["added"],
+        "removed": diff["removed"],
+        "has_regression": diff["has_regression"],
+    }
+    if args.json:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    elif out_path is not None:
+        print(f"[demo_report] compare new_failures={len(diff['new_failures'])} "
+              f"fixed={len(diff['fixed'])} added={len(diff['added'])} "
+              f"removed={len(diff['removed'])} out={out_path}")
+    else:
+        sys.stdout.write(rendered)
+    sys.stdout.flush()
+    return 0
+
+
 def load_smoke(path: str | Path) -> dict:
     """读取 smoke 汇总 JSON；缺失 / 不可读 / 坏 JSON / 非对象 → ValueError。"""
     p = Path(path).expanduser()
@@ -304,8 +575,11 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:  # noqa: BLE001
             pass
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+    if argv_list and argv_list[0] == "compare":
+        return run_compare(argv_list[1:])
     try:
-        args = build_parser().parse_args(argv)
+        args = build_parser().parse_args(argv_list)
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 2
         return code
