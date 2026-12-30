@@ -295,9 +295,9 @@
   返回 {"id": 标识, "类型": "信息", "标题": 标题, "描述": 描述, "值": 值}
 
 # 本仓版本常量（T-0875 起对齐 lightharness 发布版本）
-#   真源：pyproject.toml 的 version（PEP 440 写 0.7.0rc1；展示写法 0.7.0-rc1）。
+#   真源：pyproject.toml 的 version（PEP 440 写 0.7.1rc1；展示写法 0.7.1-rc1）。
 #   一致性由 tests/test_T0875_首启与添加所选.py 钉死。
-设 本仓版本 为 "0.7.0-rc1"
+设 本仓版本 为 "0.7.1-rc1"
 
 # 通用设置行集() -> 十二行列表（id 序按上游 order 升序，对齐 settings.general.item 槽位账本）
 段落 通用设置行集():

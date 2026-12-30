@@ -4,6 +4,16 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号以轮次发布 tag 为准（如 `r95-dev`）。
 
+## [v0.7.1-rc1] — 2026-12-30（FDE v0.8 收官发布）
+
+### Changed
+
+- **版本号 patch +0.0.1：v0.7.0-rc1 → v0.7.1-rc1**（FDE v0.8 / R238 收官发布）：
+  `pyproject.toml` 采用 PEP 440 写法 `0.7.1rc1`；`src/设置引导.light` 首启 welcome 文案与 `引导版本()`、
+  `src/设置页.light` `本仓版本`、`examples/test_设置引导.light` 展示断言统一为 `0.7.1-rc1`。
+- 新增 `tests/test_T1709_version_bump.py` 校验 pyproject / 展示真源 / 示例一致；`tests/test_T0875_首启与添加所选.py` 仍按 pyproject 动态推导展示版本。
+- 本版为收官轮小版本：沿用已合入的 FDE v0.5 ~ v0.7 能力（设置/首启、Demo v0.6、演示清单 v2 等），不新增功能主线；历史 `v0.7.0-rc1` 条目原样保留。
+
 ## [未发布] — 2026-11-23
 
 ### T-1366 压缩触发阈值对齐 rc.1：去输出预留（0.9 / 32768 headroom）、摘要上限与最小输出校验、同路由沿用 reasoningEffort

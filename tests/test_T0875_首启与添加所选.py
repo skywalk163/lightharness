@@ -38,7 +38,7 @@ def _read(path):
 
 
 def _display_version():
-    """pyproject 的 PEP 440 版本 → 界面展示写法（0.7.0rc1 → 0.7.0-rc1）。"""
+    """pyproject 的 PEP 440 版本 → 界面展示写法（0.7.1rc1 → 0.7.1-rc1）。"""
     text = _read(PYPROJECT)
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert m, "pyproject.toml 缺 version 字段"
@@ -68,9 +68,10 @@ def test_设置关于行显示本仓版本():
 
 
 def test_引导版本键随文案改版():
+    version = _display_version()
     src = _read(GUIDE)
     assert '返回 "2026-09-28.1"' not in src, "仍沿用上游引导版本键，老用户看不到新说明"
-    assert re.search(r'段落 引导版本\(\):\s*\n\s*返回 "0\.7\.0-rc1"', src)
+    assert re.search(r'段落 引导版本\(\):\s*\n\s*返回 "' + re.escape(version) + r'"', src)
 
 
 def test_C线引导用例全量通过():
