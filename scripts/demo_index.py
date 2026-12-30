@@ -9,7 +9,9 @@
 
 缺省格式：Markdown（``--json`` 时为 JSON）。``--format csv``（T-1520）输出
 UTF-8 CSV，列为 ``name,dir,manifest,description,ok``（含逗号/引号/换行按
-RFC 4180 正确转义），交给表格工具直接处理。
+RFC 4180 正确转义），交给表格工具直接处理。``--format md``（T-1584）输出
+紧凑 Markdown 表格（name/dir/description/ok），正确转义 ``|`` 与换行；
+``--out`` 统一写 UTF-8 LF。
 
 输出 JSON：
 
@@ -149,6 +151,30 @@ def scan(root: str | Path, max_depth: int = DEFAULT_MAX_DEPTH) -> dict:
     }
 
 
+def _md_cell(value, placeholder: str = "-") -> str:
+    """Markdown 表格单元格转义：`|` → `\\|`，换行 → `<br>`。"""
+    text = "" if value is None else str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("|", "\\|")
+    text = text.replace("\n", "<br>")
+    return text if text.strip() else placeholder
+
+
+def render_md(index: dict) -> str:
+    """紧凑 Markdown 表格（T-1584）：列为 name/dir/description/ok。"""
+    lines = [
+        "| name | dir | description | ok |",
+        "|---|---|---|---|",
+    ]
+    for d in index.get("demos", []):
+        name = _md_cell(d.get("name", ""))
+        dir_rel = _md_cell(d.get("dir", ""))
+        desc = _md_cell(d.get("description", ""))
+        ok_text = "true" if d.get("ok") else "false"
+        lines.append(f"| {name} | {dir_rel} | {desc} | {ok_text} |")
+    return "\n".join(lines) + "\n"
+
+
 def render_markdown(index: dict) -> str:
     lines = [
         "# 演示件索引（demo.index/v1）",
@@ -159,11 +185,12 @@ def render_markdown(index: dict) -> str:
         "|---|---|---|---|---|---|",
     ]
     for d in index["demos"]:
-        desc = (d["description"] or "").replace("|", "\\|")
-        err = "; ".join(d["errors"]).replace("|", "\\|")
+        name = _md_cell(d["name"])
+        desc = _md_cell(d["description"])
+        err = _md_cell("; ".join(d["errors"]))
         lines.append(
-            f"| {d['name'] or '-'} | {desc or '-'} | `{d['dir']}` | "
-            f"`{d['manifest']}` | {'true' if d['ok'] else 'false'} | {err or '-'} |"
+            f"| {name} | {desc} | `{d['dir']}` | "
+            f"`{d['manifest']}` | {'true' if d['ok'] else 'false'} | {err} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -192,6 +219,8 @@ def _render_format(index: dict, fmt: str) -> str:
         return json.dumps(index, ensure_ascii=False, indent=2) + "\n"
     if fmt == "csv":
         return render_csv(index)
+    if fmt == "md":
+        return render_md(index)
     return render_markdown(index)
 
 
@@ -202,7 +231,8 @@ def _emit(index: dict, as_json: bool, out_file: str = "", fmt: str = "") -> int:
         out_path = Path(out_file).expanduser()
         if out_path.parent and str(out_path.parent) not in ("", "."):
             out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(text, encoding="utf-8")
+        with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
     sys.stdout.write(text)
     sys.stdout.flush()
     return 0
@@ -212,8 +242,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="演示件索引扫描（只读、离线）")
     p.add_argument("--root", required=True, help="扫描根目录")
     p.add_argument("--json", action="store_true", help="stdout 输出纯 JSON")
-    p.add_argument("--format", choices=("markdown", "json", "csv"), default="",
-                   help="输出格式（缺省 markdown；--format csv 导出 CSV 给表格工具）")
+    p.add_argument("--format", choices=("markdown", "md", "json", "csv"), default="",
+                   help="输出格式（缺省 markdown；md 紧凑表；csv 导出给表格工具）")
     p.add_argument("--out", default="", help="把清单写到指定文件（与 stdout 同格式）")
     p.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH,
                    help=f"最大递归深度（默认 {DEFAULT_MAX_DEPTH}）")
