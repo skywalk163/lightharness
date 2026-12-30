@@ -9,11 +9,20 @@
 用法：
 
     python scripts/demo_manifest.py <demo_dir|demo.json> [--json] [--strict]
+    python scripts/demo_manifest.py --migrate-v1 <demo.json> [--out FILE]
+        [--dry-run] [--json]
 
 输出 ``{"ok": bool, "schema_version": N, "errors": [...]}``；非法时 exit 1。
 ``--strict``（T-1520）：在既有 v1 必填字段校验之上，额外要求
 ``expected_files`` 或 ``screenshot`` 至少有一项（验收留痕元信息）；不加时
 行为与 v0.4 完全一致。
+
+迁移（T-1583）：``--migrate-v1 <demo.json>`` 把 v1 清单升级为
+``schema_version: 2``，并据 demo 目录实际文件补 ``expected_files``（不伪造
+``screenshot``）；写前调用 ``validate_manifest`` 校验合法；已是 v2 则幂等
+不改写；``--dry-run`` 不写任何文件；``--out FILE`` 写到指定文件（缺省原地
+覆盖，UTF-8 LF）。坏输入/缺文件 -> stderr 报错 exit 2，迁移结果不合法
+exit 1。
 
 供 `scripts/demo_index.py` / `scripts/demo_smoke.py` 复用，不做任何子进程执行。
 """
@@ -211,12 +220,149 @@ def check_path(path: str | Path, strict: bool = False) -> dict:
     }
 
 
+MIGRATE_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
+
+
+def discover_expected_files(demo_dir: Path) -> list[str]:
+    """据 demo 目录实际文件列出可声明的 expected_files（相对 POSIX 路径）。
+
+    跳过隐藏文件/目录、MIGRATE_SKIP_DIRS、demo.json 本身与 README.md；
+    结果按字典序稳定排序。只收真实存在的文件，不伪造 screenshot。
+    """
+    base = demo_dir.resolve()
+    found: list[str] = []
+
+    def _walk(directory: Path) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            if entry.is_dir():
+                if entry.name in MIGRATE_SKIP_DIRS:
+                    continue
+                _walk(entry)
+            elif entry.is_file():
+                if entry.parent == base:
+                    if entry.name == "demo.json":
+                        continue
+                    if entry.name.lower() == "readme.md":
+                        continue
+                found.append(entry.relative_to(base).as_posix())
+
+    _walk(base)
+    found.sort()
+    return found
+
+
+def migrate_v1(path: str | Path, out: str | Path | None = None,
+               dry_run: bool = False) -> tuple[int, dict]:
+    """把 v1 demo.json 迁移到 v2；返回 (exit_code, payload dict)。"""
+    try:
+        demo_dir, manifest_path = resolve_target(path)
+        data = load_manifest(manifest_path)
+    except ManifestError as exc:
+        return 2, {
+            "ok": False,
+            "schema_version": 1,
+            "migrated": False,
+            "dry_run": bool(dry_run),
+            "errors": [str(exc)],
+        }
+
+    errors = validate_manifest(data)
+    if errors:
+        return 2, {
+            "ok": False,
+            "schema_version": schema_version_of(data),
+            "migrated": False,
+            "dry_run": bool(dry_run),
+            "errors": errors,
+        }
+
+    current_version = schema_version_of(data)
+    new_data = dict(data)
+    migrated = False
+    if current_version == 1:
+        existing = data.get("expected_files")
+        merged: list[str] = []
+        if isinstance(existing, list):
+            for item in existing:
+                if isinstance(item, str) and item.strip():
+                    val = item.strip()
+                    if val not in merged:
+                        merged.append(val)
+        for rel in discover_expected_files(demo_dir):
+            if rel not in merged:
+                merged.append(rel)
+        new_data["schema_version"] = 2
+        new_data["expected_files"] = merged
+        # 不伪造 screenshot：仅当 v1 原本已有才保留
+        post_errors = validate_manifest(new_data)
+        if post_errors:
+            return 1, {
+                "ok": False,
+                "schema_version": 2,
+                "migrated": False,
+                "dry_run": bool(dry_run),
+                "errors": post_errors,
+            }
+        migrated = True
+
+    out_path = Path(out).expanduser() if out else manifest_path
+    written = False
+    if not dry_run:
+        need_write = migrated or out_path != manifest_path
+        if need_write:
+            try:
+                if out_path.parent and str(out_path.parent) not in ("", "."):
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                text = json.dumps(new_data, ensure_ascii=False, indent=2) + "\n"
+                with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
+                written = True
+            except OSError as exc:
+                return 2, {
+                    "ok": False,
+                    "schema_version": 2,
+                    "migrated": migrated,
+                    "dry_run": False,
+                    "out": str(out_path),
+                    "written": False,
+                    "errors": [f"写迁移结果失败：{exc}"],
+                }
+
+    expected = new_data.get("expected_files")
+    if not isinstance(expected, list):
+        expected = []
+    payload = {
+        "ok": True,
+        "schema_version": 2 if migrated or current_version == 2 else current_version,
+        "migrated": migrated,
+        "changed": migrated,
+        "dry_run": bool(dry_run),
+        "out": str(out_path),
+        "written": written,
+        "expected_files": expected,
+        "errors": [],
+    }
+    return 0, payload
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="demo.json schema v1/v2 清单校验")
-    p.add_argument("target", help="demo 目录或 demo.json 路径")
+    p = argparse.ArgumentParser(description="demo.json schema v1/v2 清单校验与迁移")
+    p.add_argument("target", nargs="?", default=None,
+                   help="demo 目录或 demo.json 路径")
     p.add_argument("--json", action="store_true", help="stdout 输出纯 JSON")
     p.add_argument("--strict", action="store_true",
                    help="严格口径：额外要求 expected_files 或 screenshot 至少一项")
+    p.add_argument("--migrate-v1", metavar="DEMO_JSON", default=None,
+                   help="把 v1 demo.json 迁移到 v2（补 expected_files）")
+    p.add_argument("--out", default="", help="--migrate-v1 输出文件（缺省原地覆盖）")
+    p.add_argument("--dry-run", action="store_true",
+                   help="--migrate-v1 只演练不改文件")
     return p
 
 
@@ -227,6 +373,39 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
+    if args.migrate_v1 is not None:
+        if args.target:
+            print("bad_args: --migrate-v1 不能与位置参数 target 同时给", file=sys.stderr)
+            return 2
+        if args.strict:
+            print("bad_args: --strict 不能与 --migrate-v1 同用", file=sys.stderr)
+            return 2
+        code, payload = migrate_v1(
+            args.migrate_v1, out=args.out or None, dry_run=args.dry_run)
+        if not payload.get("ok"):
+            for err in payload.get("errors", []):
+                print(f"错误：{err}", file=sys.stderr)
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False))
+        else:
+            if payload.get("ok"):
+                print(f"[demo_manifest] migrate ok=True schema_version=2 "
+                      f"migrated={payload['migrated']} dry_run={payload['dry_run']} "
+                      f"written={payload['written']} out={payload['out']}")
+                if payload.get("expected_files"):
+                    print("  expected_files: " + ", ".join(payload["expected_files"]))
+            else:
+                print(f"[demo_manifest] migrate ok=False dry_run={payload['dry_run']}")
+                for err in payload.get("errors", []):
+                    print(f"  ERROR: {err}")
+        sys.stdout.flush()
+        return code
+    if args.out or args.dry_run:
+        print("bad_args: --out/--dry-run 仅用于 --migrate-v1", file=sys.stderr)
+        return 2
+    if not args.target:
+        print("bad_args: 需要 target（或 --migrate-v1 <demo.json>）", file=sys.stderr)
+        return 2
     result = check_path(args.target, strict=args.strict)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
