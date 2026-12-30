@@ -4,7 +4,12 @@
 
 递归扫描 `--root` 下的 `demo.json`，做轻量校验并输出稳定排序的清单：
 
-    python scripts/demo_index.py --root <dir> [--json] [--out FILE] [--max-depth N]
+    python scripts/demo_index.py --root <dir> [--json] [--format markdown|json|csv]
+        [--out FILE] [--max-depth N]
+
+缺省格式：Markdown（``--json`` 时为 JSON）。``--format csv``（T-1520）输出
+UTF-8 CSV，列为 ``name,dir,manifest,description,ok``（含逗号/引号/换行按
+RFC 4180 正确转义），交给表格工具直接处理。
 
 输出 JSON：
 
@@ -16,6 +21,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import sys
 from pathlib import Path
@@ -161,8 +168,36 @@ def render_markdown(index: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _emit(index: dict, as_json: bool, out_file: str = "") -> int:
-    text = json.dumps(index, ensure_ascii=False, indent=2) + "\n" if as_json else render_markdown(index)
+CSV_COLUMNS = ("name", "dir", "manifest", "description", "ok")
+
+
+def render_csv(index: dict) -> str:
+    """把 demo.index/v1 渲染为 UTF-8 CSV（列：name,dir,manifest,description,ok）。"""
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for d in index.get("demos", []):
+        writer.writerow([
+            d.get("name", ""),
+            d.get("dir", ""),
+            d.get("manifest", ""),
+            d.get("description", ""),
+            "true" if d.get("ok") else "false",
+        ])
+    return buf.getvalue()
+
+
+def _render_format(index: dict, fmt: str) -> str:
+    if fmt == "json":
+        return json.dumps(index, ensure_ascii=False, indent=2) + "\n"
+    if fmt == "csv":
+        return render_csv(index)
+    return render_markdown(index)
+
+
+def _emit(index: dict, as_json: bool, out_file: str = "", fmt: str = "") -> int:
+    effective = fmt or ("json" if as_json else "markdown")
+    text = _render_format(index, effective)
     if out_file:
         out_path = Path(out_file).expanduser()
         if out_path.parent and str(out_path.parent) not in ("", "."):
@@ -177,6 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="演示件索引扫描（只读、离线）")
     p.add_argument("--root", required=True, help="扫描根目录")
     p.add_argument("--json", action="store_true", help="stdout 输出纯 JSON")
+    p.add_argument("--format", choices=("markdown", "json", "csv"), default="",
+                   help="输出格式（缺省 markdown；--format csv 导出 CSV 给表格工具）")
     p.add_argument("--out", default="", help="把清单写到指定文件（与 stdout 同格式）")
     p.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH,
                    help=f"最大递归深度（默认 {DEFAULT_MAX_DEPTH}）")
@@ -193,12 +230,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_depth < 0:
         print("错误：--max-depth 不能为负", file=sys.stderr)
         return 2
+    if args.json and args.format and args.format != "json":
+        print("错误：--json 与 --format " + args.format + " 冲突", file=sys.stderr)
+        return 2
     try:
         index = scan(args.root, max_depth=args.max_depth)
     except FileNotFoundError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
-    return _emit(index, args.json, args.out)
+    return _emit(index, args.json, args.out, fmt=args.format)
 
 
 if __name__ == "__main__":

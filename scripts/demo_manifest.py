@@ -8,9 +8,12 @@
 
 用法：
 
-    python scripts/demo_manifest.py <demo_dir|demo.json> [--json]
+    python scripts/demo_manifest.py <demo_dir|demo.json> [--json] [--strict]
 
 输出 ``{"ok": bool, "schema_version": N, "errors": [...]}``；非法时 exit 1。
+``--strict``（T-1520）：在既有 v1 必填字段校验之上，额外要求
+``expected_files`` 或 ``screenshot`` 至少有一项（验收留痕元信息）；不加时
+行为与 v0.4 完全一致。
 
 供 `scripts/demo_index.py` / `scripts/demo_smoke.py` 复用，不做任何子进程执行。
 """
@@ -115,12 +118,25 @@ def _check_screenshot(value: Any, errors: list[str]) -> None:
         errors.append(f"{field} 仅支持 http(s) URL 或本地路径")
 
 
-def validate_manifest(data: Any) -> list[str]:
+def has_trace_meta(data: Any) -> bool:
+    """是否带验收留痕元信息：非空 ``expected_files`` 列表或非空 ``screenshot``。"""
+    if not isinstance(data, dict):
+        return False
+    expected_files = data.get("expected_files")
+    if (isinstance(expected_files, list)
+            and any(isinstance(x, str) and x.strip() for x in expected_files)):
+        return True
+    screenshot = data.get("screenshot")
+    return isinstance(screenshot, str) and bool(screenshot.strip())
+
+
+def validate_manifest(data: Any, strict: bool = False) -> list[str]:
     """校验 demo.json 内容，返回错误字符串列表（空列表 = 合法）。
 
     必填 v1 字段：name、description、cmd、smoke、timeout_s；
     可选字段：schema_version（缺省 1，只能 1 或 2）、params、fixtures、
     expected_files、screenshot。未知字段不报错，以便后续扩展。
+    ``strict=True``（T-1520）时额外要求 expected_files 或 screenshot 至少一项。
     """
     errors: list[str] = []
     if not isinstance(data, dict):
@@ -166,6 +182,9 @@ def validate_manifest(data: Any) -> list[str]:
     if "screenshot" in data:
         _check_screenshot(data["screenshot"], errors)
 
+    if strict and not has_trace_meta(data):
+        errors.append("strict 模式要求 expected_files 或 screenshot 至少有一项（验收留痕元信息）")
+
     return errors
 
 
@@ -178,13 +197,13 @@ def schema_version_of(data: Any) -> int:
     return 1
 
 
-def check_path(path: str | Path) -> dict:
+def check_path(path: str | Path, strict: bool = False) -> dict:
     """读取并校验一个 demo 目录或 demo.json，返回 CLI 结构。"""
     try:
         data = load_manifest(path)
     except ManifestError as exc:
         return {"ok": False, "schema_version": 1, "errors": [str(exc)]}
-    errors = validate_manifest(data)
+    errors = validate_manifest(data, strict=strict)
     return {
         "ok": not errors,
         "schema_version": schema_version_of(data),
@@ -196,6 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="demo.json schema v1/v2 清单校验")
     p.add_argument("target", help="demo 目录或 demo.json 路径")
     p.add_argument("--json", action="store_true", help="stdout 输出纯 JSON")
+    p.add_argument("--strict", action="store_true",
+                   help="严格口径：额外要求 expected_files 或 screenshot 至少一项")
     return p
 
 
@@ -206,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
-    result = check_path(args.target)
+    result = check_path(args.target, strict=args.strict)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:
