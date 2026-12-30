@@ -111,3 +111,29 @@ python scripts/demo_smoke.py --all --root examples --filter fde --retries 1 --ti
 # 冒烟结果一键渲染单文件离线 HTML 报告
 python scripts/demo_report.py --smoke demo-smoke.json --junit-xml demo-smoke.xml   --out demo-report.html --json
 ```
+
+## Demo v0.6 工具链示例（报告对比 / 首个失败即停与分片 / 清单体检 / 清单迁移 / Markdown 索引）
+
+> 对应卡片：T-1580 / T-1581 / T-1582 / T-1583 / T-1584 / T-1585；约定见 `docs/可演示Demo约定.md` 第 6 节。
+> 不传 v0.6 新参数时行为与 v0.5 完全一致；下面命令在仓库根执行（`demo.json` 本体不在此处直接改，
+> 迁移先用 `--dry-run` 演练）：
+
+```bash
+# 两次冒烟结果对比（新增失败 / 修复 / 新增 / 移除；Markdown 或离线 HTML）
+python scripts/demo_report.py compare --before old-smoke.json --after demo-smoke.json --format md --out demo-compare.md
+python scripts/demo_report.py compare --before old-smoke.json --after demo-smoke.json --format html --out demo-compare.html --json
+
+# 批量冒烟：首个失败即停（stopped_early）+ 稳定分片 i/n
+python scripts/demo_smoke.py --all --root examples --fail-fast --json
+python scripts/demo_smoke.py --all --root examples --shard 1/2 --jobs 2 --out demo-smoke-shard1.json
+
+# 清单批量体检（字段 / 路径穿越 / 外链 / README / expected_files 缺失）
+python scripts/demo_lint.py --root examples --strict --json
+
+# v1 清单迁移到 v2（dry-run 演练不落盘；--out 另存新文件）
+python scripts/demo_manifest.py --migrate-v1 examples/fde_demo/demo.json --dry-run --json
+python scripts/demo_manifest.py --migrate-v1 examples/fde_demo/demo.json --out /tmp/fde_demo.v2.json --json
+
+# 索引输出 Markdown 表格（name/dir/description/ok，正确转义 | 与换行）
+python scripts/demo_index.py --root examples --format md --out demo_index.md
+```

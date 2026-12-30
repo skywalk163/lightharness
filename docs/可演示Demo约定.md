@@ -155,3 +155,49 @@ FDE 卡 / 业务视图（`/api/business` 的 `ready` 列表）按 `demo_ref` 找
 - 报告含总数 / 通过 / 失败统计卡与逐 demo 行（demo / dir / 状态 / 耗时 / 退出码 / 失败原因），失败行附尾部输出或 JUnit `<failure>` 信息；
 - `--json` 时 stdout 输出 `{"schema":"demo.report/v1","out":...,"total":...,"passed":...,"failed":...}`；
 - smoke 文件缺失 / 坏 JSON / 形态不对、JUnit 文件缺失 / 坏 XML 一律如实报错 exit 2；`--out` 父目录自动创建。
+
+## 6. Demo v0.6 工具链（fde-v06：报告对比 / 首个失败即停与分片 / 清单体检 / 清单迁移 / Markdown 索引）
+
+> 对应卡片：T-1580 / T-1581 / T-1582 / T-1583 / T-1584 / T-1585。
+> `demo.json` 的 v1 / v2 字段约定与冒烟判定规则保持不变；不传 v0.6 新参数时，各脚本行为与 v0.5 完全一致。
+
+### 6.1 `scripts/demo_report.py compare`：两次冒烟结果对比
+
+    python scripts/demo_report.py compare --before old.json --after new.json [--format md|html] [--out FILE] [--json]
+
+- 输入两次 `demo.smoke.all/v1` 汇总 JSON（也兼容单 demo 结果），输出新增失败 / 修复 / 新增 demo / 移除 demo 与总数 / 通过 / 失败变化；
+- `--format md`（缺省）输出 Markdown 表格与四段清单；`--format html` 输出单文件离线 HTML（内联 CSS、无外链、无外部脚本、动态文本 HTML 转义）；`--out FILE` 写 UTF-8 LF；
+- `--json` 输出 `schema: demo.report.compare/v1`：`{schema,before,after,delta,new_failures,fixed,added,removed,has_regression,format,out}`；
+- 坏输入（缺文件 / 坏 JSON / 顶层非对象 / 形态不对 / 非法 format）stderr 报错 exit 2；`new_failures` 只统计原有 demo 由 `ok` 变失败，新增 demo 本身失败记入 `added`。
+
+### 6.2 `scripts/demo_smoke.py --all`：`--fail-fast` / `--shard i/n`
+
+    python scripts/demo_smoke.py --all --root <目录> [--fail-fast] [--shard i/n]
+        [--jobs N] [--junit-xml FILE] [--filter SUBSTR] [--retries N] [--timeout S] [--json] [--out FILE]
+
+- `--fail-fast`：首个失败（含重试后仍失败）后停止执行剩余 demo，汇总 JSON 附 `stopped_early`（真提前停为 `true`，全跑完为 `false`）；`--jobs` 下按批并发，失败批后不再调度后续批次；JUnit 只含已执行结果；
+- `--shard i/n`：1-based 稳定排序分片（按扫描相对路径排序取 `idx % n == i-1`）；非法/越界参数（如 `0/2`、`3/2`、`1/0`、`a/b`）stderr `bad_args` exit 2；空分片 `total=0`、`ok=true`、exit 0；
+- 与 `--jobs` / `--junit-xml` / `--filter`（先过滤后分片）/ `--retries` / `--timeout` 兼容；`--fail-fast` 与 `--shard` 仅用于 `--all`，单 demo 模式传入 exit 2。
+
+### 6.3 `scripts/demo_lint.py --root examples [--strict] [--json]`：Demo 清单批量体检
+
+    python scripts/demo_lint.py --root examples [--strict] [--json]
+
+- 递归扫描 root 下所有 `demo.json`，输出 `demo.lint/v1`：`{schema,ok,checked,issues:[{demo,level,code,detail}]}`；
+- 检查项：清单字段合法性 `manifest_invalid`、路径穿越 `path_traversal`（`expected_files` / `fixtures` / 本地 `screenshot` 的绝对路径、盘符、`..` 或逃出目录）、外链 `external_link`（`warn`）、缺 README `missing_readme`（error）、`expected_files` 缺失 `expected_file_missing`（error，支持通配）；
+- `ok`：无 error 即 `true`；`--strict` 时有 `warn` 也判不 ok 并 exit 1；`--root` 不存在 exit 2。
+
+### 6.4 `scripts/demo_manifest.py --migrate-v1`：v1 清单迁移到 v2
+
+    python scripts/demo_manifest.py --migrate-v1 <demo.json> [--out FILE] [--dry-run] [--json]
+
+- v1 清单升级 `schema_version: 2`，并据 demo 目录实际文件补 `expected_files`（递归排序，排除 `demo.json` / `README.md` / 隐藏项；不伪造 `screenshot`）；已有 `expected_files` 合并去重；
+- 写前调用 `validate_manifest` 校验合法；已是 v2 幂等（不改写，`migrated=false`）；`--dry-run` 不写文件也不创建 `--out`；缺省原地覆盖，`--out FILE` 写指定文件，输出 UTF-8 LF；
+- 坏输入（缺文件 / 坏 JSON / 必填字段缺失 / 参数冲突）stderr 报错 exit 2。
+
+### 6.5 `scripts/demo_index.py --format md`：Markdown 索引表
+
+    python scripts/demo_index.py --root <目录> --format md [--out FILE]
+
+- 输出紧凑 Markdown 表格，列为 `name` / `dir` / `description` / `ok`；单元格内 `|` 转义为 `\|`，换行（`\r\n` / `\r` / `\n`）转成 `<br>`，空值占位 `-`；
+- 既有 `--format json` / `--format csv` / 缺省 `markdown` 行为不变；`--out FILE` 写 UTF-8 LF；`--json` 与 `--format md` 冲突 exit 2。
