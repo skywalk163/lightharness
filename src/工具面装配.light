@@ -106,6 +106,10 @@
   "jobs": ["tool-jobs"],
   "job_status": ["tool-jobs"],
   "job_cancel": ["tool-jobs"],
+  # T-1828 A1：作业三件套补齐到叶子映射表（此前只在 总入口.工具名到叶子 兜底）
+  "job_start": ["tool-jobs"],
+  "job_output": ["tool-jobs"],
+  "job_kill": ["tool-jobs"],
   "goal": ["tool-goal"],
   # ---- lightharness 中文注册名（装配期注册表口径）----
   "待办添加": ["tool-todo"],
