@@ -122,6 +122,24 @@ def test_report_doc_exists_and_has_required_sections():
         assert "不一致" in text or "mismatch" in text
 
 
+def test_report_doc_has_post_fix_rerun_section():
+    """T-1817：报告须追加「修复后复跑」小节并如实记录结论与第二个根因。"""
+    text = DOC.read_text(encoding="utf-8")
+    assert "修复后复跑（T-1817" in text, "报告缺少「修复后复跑（T-1817…）」小节"
+    assert "修复后复跑" in text
+    sec = text.split("修复后复跑（T-1817", 1)[1]
+    # 如实三态之一（不得省略结论）
+    assert any(w in sec for w in ("consistent", "mismatch", "blocked"))
+    # T-1816 修复验证 + 第二个根因（L-172）都要写明
+    assert "级公开" in sec and "L-172" in sec
+    assert "src/总入口.light" in sec
+    # 诚实边界不得缺失
+    assert "诚实边界" in sec
+    # 若复跑结论仍是 mismatch，不得在该小节宣称已 consistent
+    if "**结论：`mismatch`**" in sec:
+        assert "mismatch" in sec and "不是 `consistent`" in sec
+
+
 def test_script_cli_help_and_missing_entry_blocked(tmp_path):
     """不触发真实编译的 CLI 路径：入口不存在 → blocked，退出码 2，JSON 可解析。"""
     p = nc.main(["--root", str(ROOT), "--entry", "src/不存在的入口_1789.light",
