@@ -171,3 +171,86 @@ python 运行.py src/总入口.light
 - 后续建议（交回另开卡）：将 `src/总入口.light` 加入 paths，在入口末尾显式调用 `主()`（或把 `段落 主(命令值=空)` 改为零参入口后显式调用内部函数），使 src 后端 L-172 不再静默；native 侧 `_gen_typed_main` 检测到顶层已调用 `主` 时不会重复调用（需重编复跑确认两腿仍一致）。
 - 未测项：**最小离线对话**未测（需真实/模拟模型网关与密钥，本验收只覆盖 `help`/`version` 无网烟测）；`examples/运行Web服务器.light` 不在范围；其它平台未复测。
 - 未写任何 token/密钥；编译产物只落在系统临时目录 `/tmp/t1817_out1`，不写入仓库。
+
+---
+
+## 8. 修复后复跑（T-1822 · 2027-01-01）
+
+> 上一节 T-1817 的 `mismatch` 记录、命令与数据原样保留；本节只记录 lightharness 侧入口改造（`段落 主(命令值=空)` → 零参 `段落 主:` + 内部 `段落 执行主(命令值=空)`，修 L-172 第二根因）后的复跑结果。复跑时 light `main` 已含 T-1816（`31ef3b7b7`）。
+
+### 8.1 结论
+
+**结论：`consistent`**（三态之一；原生编译成功，`HARNESS_CMD=help` 与 `version` 两条冒烟输入下 src 后端与 native 可执行档退出码一致且归一化 stdout 逐字符相等，src 侧不再出现 `警告[L-172]`）。
+
+- **L-172 入口静默根因已消除**：`src/总入口.light` 入口段落改为零参 `段落 主:`（内部调用 `执行主(空)`），带形参实现迁到 `段落 执行主(命令值=空):`（保留「命令值 供测试注入」能力，唯一带参调用点 `examples/test_CLI命令面.light` 的 `总入口.主("bogus")` 同步改为 `总入口.执行主("bogus")`）。src 后端对零参入口在 `is_main` 时自动补 `if __name__ == '__main__': 主()`；native 腿 `_gen_typed_main` 对零参 `主` 自动调用；两腿均只调用一次，无重复调用。
+- **未用「文件末尾裸写 `主()`」方案**：`src/总入口.light` 被 `src/cli外壳.light` 顶层与大量 `examples/*.light` 导入（`从 总入口 导入 …`），裸调用会在 import 时也执行主流程；零参入口由编译器只在主文件补调用，import 无副作用（回归冒烟见 8.5）。
+- **原生编译：成功**。探针退出码 0，产物 `G:\t\t1822_out\总入口.exe` 27,831,808 字节，耗时 257.42s（探针内部 `seconds=255.47`，`all_ok=true`）。
+- **对拍：两条输入均一致**（`exit_code_match=true`、`output_match=true`，`differences=[]`）：`help` 两腿均 rc=0、stdout 25 行用法表；`version` 两腿均 rc=0、stdout `0.1.5-lh`；两腿 stderr 均为空。
+
+### 8.2 环境与 commit
+
+| 项 | 值 |
+|----|----|
+| 日期 | 2027-01-01（+08:00，`generated_at=2027-01-01T12:13:37+08:00`） |
+| 仓库 / commit | lightharness worktree `T-1822`，基线 `main` = `57c22a4e95b96b6c318742043c4cbea6c0f7f926` + 本卡未提交改动（`src/总入口.light`、`examples/test_CLI命令面.light`） |
+| 平台 | Windows-10-10.0.19045-SP0（AMD64），Python 3.13.16 |
+| clang | `C:\Program Files\LLVM\bin\clang.EXE` — `clang version 22.1.8` |
+| light 编译器 | light `main` `31ef3b7b7e7763b1349274f2709bc3b3bf8b6571`（含 T-1816 修复） |
+| 产物目录 | `G:\t\t1822_out`（仅系统临时目录，不入仓） |
+
+### 8.3 命令原文
+
+```sh
+LIGHT_MERGE=G:\dswork\duan-light-merge\light-merge python scripts/native_dual_backend_check.py \
+  --out-dir G:\t\t1822_out --json-out G:\t\t1822_out\result.json --json
+```
+
+脚本实际调用的原生编译命令（结果 JSON `compile.command_text`，退出码 0，耗时 257.42s）：
+
+```sh
+python tools/native_entry_compile_probe.py --entry src/总入口.light \
+  --out-dir G:\t\t1822_out --optimize-level 0 --json
+```
+
+冒烟对拍（同一组环境变量分别运行两个后端）：
+
+```sh
+# src 后端
+python 运行.py src/总入口.light
+# native 可执行档
+G:\t\t1822_out\总入口.exe
+```
+
+两条输入：`HARNESS_CMD=help`、`HARNESS_CMD=version`。
+
+### 8.4 对拍表
+
+| 输入 | src 退出码 / 关键输出摘要 | native 退出码 / 关键输出摘要 | 是否一致 |
+|------|---------------------------|------------------------------|----------|
+| `HARNESS_CMD=help` | rc=0；stdout 25 行用法表，以 `=== lightharness CLI 用法（版本 0.1.5-lh） ===` 开头；stderr 空 | rc=0；stdout 25 行用法表，与 src 逐字符相等；stderr 空 | **是**（`exit_code_match=true`，`output_match=true`，0 处差异） |
+| `HARNESS_CMD=version` | rc=0；stdout `0.1.5-lh`；stderr 空 | rc=0；stdout `0.1.5-lh`；stderr 空 | **是**（`exit_code_match=true`，`output_match=true`，0 处差异） |
+
+编译记录：
+
+| 项 | 值 |
+|----|----|
+| 编译命令退出码 | 0 |
+| 编译耗时 | 257.42s（探针 JSON `seconds=255.47`） |
+| 探针 `all_ok` | true |
+| 产物 | `G:\t\t1822_out\总入口.exe`（27,831,808 字节，存在且非空） |
+| 结论 | `consistent`（`编译成功且 2 条冒烟输入 src/native 退出码与关键输出一致`） |
+
+### 8.5 差异摘要与回归冒烟
+
+- 差异：无。两条输入均 `exit_code_match=true`、`output_match=true`、`differences=[]`；src 与 native 的 stderr 均为空（L-172 告警消失）。
+- 回归冒烟（同一 worktree，`LIGHT_MERGE` 指向 light `main` `31ef3b7b7`）：
+  - `python 运行.py examples/test_CLI命令面.light` → 输出 `test_CLI命令面 PASS`，rc=0（覆盖 `总入口.执行主("bogus")` 未知命令抛出与各命令面断言；import `总入口` 未触发主流程副作用）。
+  - `HARNESS_CMD=version python 运行.py examples/运行CLI.light` → 输出 `0.1.5-lh`，rc=0（覆盖 `从 总入口 导入 主` 后显式 `主()` 调用路径）。
+  - `HARNESS_CMD=version python 运行.py src/总入口.light` → 输出 `0.1.5-lh`，rc=0，stderr 空；`HARNESS_CMD=help` → 25 行用法表，rc=0。
+
+### 8.6 诚实边界
+
+- 本小节是 **Windows 10（19045）+ clang 22.1.8 + Python 3.13.16** 的本机复跑；macOS / Linux / FreeBSD / 其它 clang 版本未复测。
+- 仅覆盖 `HARNESS_CMD=help` / `version` 两条无网烟测；**最小离线对话**未测（需真实/模拟模型网关与密钥）；`examples/运行Web服务器.light` 的 Web 启动路径与 `--host/--port/--cli/--web` 产物旗标路径未在本卡逐条与 native 对拍（只做了 `test_CLI命令面` 回归）。
+- 未修改 light 仓：L-172 在 light 编译器中「src 不自动调用带形参入口 / native 按 argc/argv 自动调用带形参入口」的语义分叉仍在，本卡只在 lightharness 入口侧按零参入口约定规避（`执行主(命令值=空)` 保留带参测试注入）。
+- 未改 `scripts/native_dual_backend_check.py` 判定口径；未弱化既有断言；未伪造输出；临时编译产物只落在 `G:\t\t1822_out`，不写入仓库；未写任何 token/密钥。

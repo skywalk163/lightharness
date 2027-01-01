@@ -140,6 +140,31 @@ def test_report_doc_has_post_fix_rerun_section():
         assert "mismatch" in sec and "不是 `consistent`" in sec
 
 
+def test_report_doc_has_t1822_consistent_section():
+    """T-1822：报告须追加「修复后复跑（T-1822…）」小节并如实记录零参入口收尾。"""
+    text = DOC.read_text(encoding="utf-8")
+    assert "修复后复跑（T-1822" in text, "报告缺少「修复后复跑（T-1822…）」小节"
+    sec = text.split("修复后复跑（T-1822", 1)[1]
+    assert any(w in sec for w in ("consistent", "mismatch", "blocked"))
+    assert "零参" in sec and "L-172" in sec and "src/总入口.light" in sec
+    assert "诚实边界" in sec
+    # 若报告宣称 T-1822 结论 consistent，必须同时写明两条输入逐条一致与未测项边界
+    if "**结论：`consistent`**" in sec:
+        assert "HARNESS_CMD=help" in sec and "HARNESS_CMD=version" in sec
+        assert "未测" in sec
+
+
+def test_entry_main_is_zero_arg_no_top_level_call():
+    """T-1822（L-172 收尾）：总入口入口段落必须是零参 主，带参实现在 执行主；且不得有顶层裸 主() 调用。"""
+    src = (ROOT / "src" / "总入口.light").read_text(encoding="utf-8")
+    lines = src.splitlines()
+    assert "段落 主:" in lines or "段落 主():" in lines
+    assert "段落 主(命令值=空):" not in lines
+    assert "段落 执行主(命令值=空):" in lines
+    # 禁止用顶层裸 主() 规避（总入口被 cli外壳/大量 examples import，会触发 import 副作用）
+    assert not [ln for ln in lines if ln.strip() == "主()"]
+
+
 def test_script_cli_help_and_missing_entry_blocked(tmp_path):
     """不触发真实编译的 CLI 路径：入口不存在 → blocked，退出码 2，JSON 可解析。"""
     p = nc.main(["--root", str(ROOT), "--entry", "src/不存在的入口_1789.light",
