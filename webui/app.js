@@ -1044,10 +1044,41 @@
     refreshStatDialog();
   }
 
+  // T-1830：后台异步任务状态条（运行中/完成/失败/已停止）。只读统计帧增量键，
+  //   不阻塞输入框、不改发送流程；DOM 缺失时静默降级（老页面/测试桩安全）。
+  var ASYNC_STATE_LABELS = { running: "运行中", completed: "完成", failed: "失败", stopped: "已停止", idle: "空闲" };
+  function renderAsyncTaskBar(s) {
+    try {
+      var state = (s && typeof s["异步状态"] === "string") ? s["异步状态"] : "idle";
+      if (state !== "running" && state !== "completed" && state !== "failed" && state !== "stopped") state = "idle";
+      if (!s || s["异步状态"] === undefined) {
+        if (s && Number(s["异步运行中"]) > 0) state = "running";
+      }
+      var bar = document.getElementById("async-task-bar");
+      if (!bar && typeof document.createElement === "function" && document.body) {
+        bar = document.createElement("div");
+        bar.id = "async-task-bar";
+        bar.className = "async-task-bar";
+        document.body.appendChild(bar);
+      }
+      if (bar) {
+        bar.setAttribute("data-state", state);
+        var text = "后台任务：" + (ASYNC_STATE_LABELS[state] || "空闲");
+        if (s && s["异步任务数"] !== undefined) {
+          text += "（完成 " + (s["异步已完成"] || 0) + " / 失败 " + (s["异步失败"] || 0) +
+            " / 已停止 " + (s["异步已停止"] || 0) + "）";
+        }
+        bar.textContent = text;
+      }
+      return state;
+    } catch (e) { return "idle"; }
+  }
+
   function renderStats(s) {
     if (!s || typeof s !== "object") return;
     lastStats = s;
     renderStatusbar(s);
+    renderAsyncTaskBar(s);
     // T-0454：结束原因可见（服务端 T-0453 起统计帧带 结束原因，四值闭集）
     handleEndReason(s);
   }
@@ -4740,6 +4771,8 @@ window.__lhTest = {
       setStreaming: setStreaming,
       // T-0571：状态栏渲染入口（行为/布局探针用：直接喂统计帧，不必真起服务端）
       renderStatusbar: renderStatusbar,
+      // T-1830：后台任务状态条探针
+      renderAsyncTaskBar: renderAsyncTaskBar,
       // T-1797：性能与用量展示分层（行为测试直接驱动模式切换/查询）
       applyPerformanceUsage: applyPerformanceUsage,
       currentPerformanceUsage: currentPerformanceUsage,
