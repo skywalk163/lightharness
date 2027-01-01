@@ -152,10 +152,13 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 - 实测证据：对不可达地址 `http://10.255.255.1:9/v1` 调 discover → `400 耗时=10.02s`；10 秒内事件循环被同步 `HTTP获取(地址, 10, 头)` 占住，同一进程的 SSE、`/api/sessions/:id`、`/api/task/stop` 都被推迟（用户视角是"点一下获取模型，整个页面死十秒"）。
 - **为什么现在不做**：已单独立案 T-0646 并于 2026-12-05 22:34 合入（改为非阻塞等待，保留 10s 预算与"不写配置、不留密钥"红线；用并发时刻证据 `t_health < t_discover_end` 钉住），判据 `tests/test_T0646_discover不阻塞.py`。
 
-### 4. `transcriptView` / `performanceUsage` 无消费点（仍未做，等后续卡）
+### 4. `transcriptView` / `performanceUsage`（已完成：T-1796 / T-1797 收口）
 
-- 现状证据：全仓只有 `src/设置页.light:334/:335` 造行，`src/设置生效.light:28-30` 注释命中；没有渲染/行为代码读它们。T-0639 只做了口径订正：把已有消费点的 `developerTools`（代码工作工具）移出降级项，保留这两条并改成"已保存、界面暂无效果"的可理解文案。
-- **为什么现在不做**：这两条的消费点属于**补功能**（决定工具卡片显示密度、状态栏详细程度），T-0639 卡片明确写"另立卡，本卡不预做"。当前设置页已如实提示"该项设置已保存、但界面暂无效果"，不影响功能正确性；等新卡排期后一并从 `未落地能力` 移除。
+- **当前口径（2027-01-01 起）**：两项设置均已真正生效。
+  - `transcriptView`（工作步骤展示）：默认 `standard`，四模式 `compact` / `standard` / `detailed` / `verbose` 由 `webui/settings.js` 写入 `<html data-transcript-view>`，`webui/messages.js` / `webui/tool-card.js` 按模式渲染分组、平铺、推理首行预览与程序调用展开；实时与历史回放共用判定。判据：`tests/test_T1796_transcript_view.py`。
+  - `performanceUsage`（性能与用量）：默认 `detailed`；`compact` 仅在输入框下方保留输出速度与缓存命中率，禁用统计交互弹层并隐藏每轮用量；`detailed` 展示会话统计与每轮 token 用量。判据：`tests/test_T1797_performance_usage.py`。
+  - `src/设置生效.light` 的降级项已清空为 `[]`，设置页不再给出该两项的降级提示；`tests/test_T0639_降级项口径.py` 同步到最终口径并保留变异反跑。
+- **历史留痕**：本条 2026-12-05 登记时两项尚无渲染/行为消费点（原登记证据：全仓只有 `src/设置页.light:334/:335` 造行、`src/设置生效.light:28-30` 注释命中；T-0639 只做了口径订正，把已有消费点的 `developerTools` 移出降级项，两项仍保留为降级项）。该历史缺口已由 **T-1796 / T-1797** 收口，以上为当前真值。
 
 > 关联留痕：`docs/问题档案.md` 7-2 已记录 `test_T0554` 的"打印粘连"根因与处置；
 > T-0647 把该处置真正落到 `_kv` 正则（去掉 `(?:^|\s)` 前缀锚点），并同时对齐 `test_T0472` / `test_T0453` 的过期断言。
@@ -289,3 +292,10 @@ lightharness 现状：`webui/app.js` 已有两阶段的壳——`Messages.addSte
 - 服务端新增唯一入口 `自动命名会话(服务, 会话标识, 首条文本)`：只在标题仍为「新会话」时用「首句 + 去口头前缀 + 30 字上限」生成标题更新；用户手动命名绝不覆盖；失败静默返回空串，不影响对话。非流式路径改为共用该入口。
 - 流式路径在首轮开始即调用，并推 `{"种类":"会话标题","session_id","标题"}` 帧；前端 `app.js` 收到后更新顶栏 `session-title`，并调 `Sidebar.updateTitleLocal` 即时改侧栏，无需刷新或切会话。
 - 判据：`tests/test_T0826_session_autoname.py`。两条真服务 E2E（首轮流式后 `/api/sessions` 标题非默认 + SSE 有标题帧；第二条不覆盖；手动命名不被覆盖）+ 双路径共用入口/前端帧处理静态锚点。
+
+## T-1796 ~ T-1799 · dsh-v0.4.1-alpha.1 增量吸收（交互输出设置 / 失败轮文案）
+
+- **增量甄别清单**：`docs/功能对标/0.4.1-alpha.1增量清单.md`（T-1798）。基线 `dsh-v0.4.1-alpha.1` 相对上轮 `dsh-v0.4.0-rc.1` 为 356 commits / 4081 files changed（+67,125 / −27,675），新增 `docs/upgrade-guide/v0.4.1-alpha.1/` 17 篇指南逐篇登记；本轮只吸收交互输出设置与失败轮文案，其余 Host / 插件 / 账号 / 工作区 / Cordis / CUA / 模型目录项登记、暂缓或拒绝。
+- **T-1796 工作步骤展示四模式**：`transcriptView` 默认 `standard`；`src/设置生效.light` 的生效参数新增「工作步骤展示」；`webui/settings.js` 落 `data-transcript-view` 并调用 `Messages.applyTranscriptView`；`webui/messages.js` 实现 compact（完成轮次折叠）/ standard（按组折叠、实时详情、已完成推理首行预览、出错自动展开）/ detailed（最新轮次平铺、卡体默认折叠、历史按组）/ verbose（不分组不折叠、卡体默认展开），实时与回放同口径。
+- **T-1797 性能与用量展示分层**：`performanceUsage` 默认 `detailed`；`src/设置生效.light` 清空降级项数组并新增「性能与用量」成九键；`webui/settings.js` 落 `data-performance-usage`；`webui/app.js` 在 compact 只保留 `#turn-tps` 与 `#sb-cache`、三段弹层入口禁用、隐藏会话统计累计与每轮用量，detailed 在 Token 用量弹层展示「本轮输入/本轮输出」；两种模式均不再给已完成轮次回填耗时；不改 token 记账、消耗计算、会话事件与 API 载荷。
+- **T-1799 失败轮 failure-copy 吸收**（对齐上游提交 `43d08a3062`、`f7301f5c6c` 与 `failure-copy.ts`）：`webui/failure-copy.js` 纯逻辑模块给出稳定失败码 →「原因 + 下一步」；`webui/messages.js` 的 `addFailure` 统一实时错误帧（`webui/app.js`）与历史失败轮回放（`renderHistory` / `appendRecord`）的失败行渲染；提供方诊断仅在规则允许且非空时放入默认折叠的「详情」（`aria-expanded` 同步）；`AUTH`、`AUTH_ERROR`、`ACCOUNT_TOKEN_INVALID`、`INVALID_CREDENTIAL`、`MISSING_CREDENTIAL`、`QUOTA`、`ACCOUNT_QUOTA`、`HTTP_401` 等凭据/额度类失败码绝不回显原始文本；未知码显示内部错误；`HTTP_<status>` 归并。判据：`tests/test_T1799_failure_copy.py`。

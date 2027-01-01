@@ -4,6 +4,15 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号以轮次发布 tag 为准（如 `r95-dev`）。
 
+## [未发布] — 2027-01-01
+
+### Changed
+
+- **工作步骤展示默认改为标准并真正生效（T-1796）**：设置页 `transcriptView` 默认 `detailed` → `standard`；`src/设置生效.light` 生效参数新增「工作步骤展示」；`webui/settings.js` 写入 `data-transcript-view` 并调用 `Messages.applyTranscriptView`；`webui/messages.js` / `webui/tool-card.js` 实现 `compact` / `standard` / `detailed` / `verbose` 四模式（工具调用分组/平铺、实时过程详情、已完成推理首行预览、出错自动展开），实时与历史回放同口径。判据：`tests/test_T1796_transcript_view.py`。
+- **性能与用量展示详细程度生效（T-1797）**：`performanceUsage` 默认保持 `detailed`，`compact` 只在输入框下方保留输出速度与缓存命中率、禁用统计交互弹层并隐藏每轮用量，`detailed` 展示会话统计与每轮 token 用量（Token 用量弹层新增「本轮输入/本轮输出」）；已完成轮次不再回填耗时；`src/设置生效.light` 的降级项清空为 `[]` 并新增「性能与用量」生效键；不改 token 记账、消耗计算、会话事件与 API 载荷。判据：`tests/test_T1797_performance_usage.py`、`tests/test_T0639_降级项口径.py`。
+- **失败轮原因 + 下一步文案与凭据脱敏（T-1799）**：新增 `webui/failure-copy.js`（对齐 dsh-v0.4.1-alpha.1 `failure-copy.ts`）与 `webui/messages.js` 的 `addFailure`；实时错误帧与历史失败轮回放统一显示本地化「原因 + 下一步」；提供方诊断仅在规则允许且非空时放入默认折叠的「详情」（`aria-expanded` 同步）；`AUTH` / `AUTH_ERROR` / `ACCOUNT_TOKEN_INVALID` / `INVALID_CREDENTIAL` / `MISSING_CREDENTIAL` / `QUOTA` / `ACCOUNT_QUOTA` / `HTTP_401` 等凭据与额度类失败码绝不回显原始文本；未知码显示内部错误；支持 `HTTP_<status>` 归并。判据：`tests/test_T1799_failure_copy.py`。
+- **新增 dsh-v0.4.1-alpha.1 增量甄别清单（T-1798）**：`docs/功能对标/0.4.1-alpha.1增量清单.md` 登记相对 `dsh-v0.4.0-rc.1` 的 356 commits / 4081 files changed（+67,125 / −27,675）与 17 篇 upgrade-guide 逐篇适用性，明确本轮只吸收交互输出设置与失败轮文案。判据：`tests/test_T1798_041_delta_list.py`；文档口径同步：`tests/test_T1800_docs_sync.py`。
+
 ## [v0.7.1-rc1] — 2026-12-30（FDE v0.8 收官发布）
 
 ### Changed
