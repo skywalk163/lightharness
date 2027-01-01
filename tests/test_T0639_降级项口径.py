@@ -6,12 +6,17 @@ web服务器.light:2378-2381 / :2527-2530 与 settings.js:587/:624 真实生效�
 Agent预设页开发者工具值、决定「设为新任务默认」按钮是否 disable）。本卡只让
 文案与现实一致：把它移出降级项，另外两条真缺口改成「设置已保存、界面暂无效果」。
 
+T-1796 更新：工作步骤展示（transcriptView）已真生效（生效参数输出「工作步骤展示」
+→ settings.js 写 data-transcript-view → messages.js 按四模式渲染），真缺口只剩
+「性能与用量」一条（留给 T-1797）。
+
 判据：
-  a. 未落地能力 不含 代码工作工具；
-  b. 仍含 工作步骤展示 / 性能与用量（不许顺手删光真缺口）；
-  c. node 实跑 SettingsApply.降级提示：不再出现「暂未落地」，含「暂无效果」与两条具体影响；
+  a. 未落地能力 不含 代码工作工具 / 工作步骤展示；
+  b. 清单为当前真值 ["性能与用量"]（不许顺手删光真缺口，也不许把已生效的留着）；
+  c. node 实跑 SettingsApply.降级提示：不再出现「暂未落地」，性能与用量含具体影响，
+     未知项仍有兜底；工作步骤展示已移出界面影响表（不再写「工具调用细节暂无效果」）；
   d. 反跑：把 代码工作工具 加回清单 → a 立红；
-  e. 真端点 GET /api/settings/effective 的 降级项 数组 == 两条真缺口。
+  e. 真端点 GET /api/settings/effective 的 降级项 数组 == ["性能与用量"]。
 """
 import ast
 import json
@@ -54,11 +59,10 @@ def test_a_未落地能力不含代码工作工具():
         "代码工作工具已有消费点（预设页开发者工具值 + 设为新任务默认放行），不该列为降级项"
 
 
-def test_b_两条真缺口仍在清单():
+def test_b_当前真缺口为性能与用量一条():
     vals = _未落地能力(_read(EFFECTIVE_LIGHT))
-    assert "工作步骤展示" in vals and "性能与用量" in vals, \
-        "真缺口不许被顺手删光: " + str(vals)
-    assert len(vals) == 2, "降级项清单应恰为两条真缺口: " + str(vals)
+    assert vals == ["性能与用量"], \
+        "未落地能力应恰为当前真值 ['性能与用量']: " + str(vals)
 
 
 def test_c_兜底文案说清界面影响():
@@ -69,10 +73,12 @@ const src = fs.readFileSync(process.argv[1], 'utf8');
 vm.runInThisContext(src, { filename: 'settings.js' });
 const fn = globalThis.SettingsApply && globalThis.SettingsApply.降级提示;
 if (typeof fn !== 'function') throw new Error('SettingsApply.降级提示 未导出');
-const tip = fn({ '降级项': ['工作步骤展示', '性能与用量'] });
+const tip = fn({ '降级项': ['性能与用量'] });
 const special = fn({ '降级项': ['语言', '权限'] });
+const unknown = fn({ '降级项': ['未知项'] });
 console.log('TIP=' + tip);
 console.log('SPECIAL=' + special);
+console.log('UNKNOWN=' + unknown);
 '''
     p = subprocess.run(["node", "-e", script, SETTINGS_JS], capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -80,10 +86,15 @@ console.log('SPECIAL=' + special);
     assert p.returncode == 0, "node 实跑降级提示失败\n" + out[-2000:]
     tip_line = next((ln for ln in out.splitlines() if ln.startswith("TIP=")), "")
     special_line = next((ln for ln in out.splitlines() if ln.startswith("SPECIAL=")), "")
+    unknown_line = next((ln for ln in out.splitlines() if ln.startswith("UNKNOWN=")), "")
     assert "暂未落地" not in tip_line, "兜底文案仍在说「暂未落地」: " + tip_line
     assert "暂无效果" in tip_line, "文案没说清界面影响: " + tip_line
-    assert "工具调用细节" in tip_line and "性能与用量" in tip_line, \
-        "两条真缺口的用户可见影响没有逐条写出: " + tip_line
+    assert "性能与用量的展示详细程度暂无效果" in tip_line, \
+        "性能与用量的用户可见影响没有写出: " + tip_line
+    assert "工具调用细节" not in tip_line, \
+        "工作步骤展示已真生效，不该再出现在降级提示里: " + tip_line
+    assert "暂无效果" in unknown_line and "未知项" in unknown_line, \
+        "未知降级项兜底分支丢了: " + unknown_line
     assert special_line == \
         "SPECIAL=英文文案未接入（降级项）；权限预设为自定义档，按默认档位回落（降级项）", \
         "语言 / 权限 两个既有特例分支被改了: " + special_line
@@ -91,9 +102,9 @@ console.log('SPECIAL=' + special);
 
 def test_d_反跑_把代码工作工具加回清单_a立红():
     src = _read(EFFECTIVE_LIGHT)
-    old = '设 未落地能力 为 ["工作步骤展示", "性能与用量"]'
-    assert old in src, "反跑未生效：找不到预期的两行清单"
-    mutated = src.replace(old, '设 未落地能力 为 ["工作步骤展示", "性能与用量", "代码工作工具"]', 1)
+    old = '设 未落地能力 为 ["性能与用量"]'
+    assert old in src, "反跑未生效：找不到预期的当前清单"
+    mutated = src.replace(old, '设 未落地能力 为 ["性能与用量", "代码工作工具"]', 1)
     vals = _未落地能力(mutated)
     assert "代码工作工具" in vals, "反跑失败：加回后 a 仍绿（判据假绿）"
 
@@ -138,7 +149,7 @@ def _run_effective_probe():
         shutil.rmtree(wd, ignore_errors=True)
 
 
-def test_e_真端点降级项为两条真缺口():
+def test_e_真端点降级项为当前真缺口():
     rc, out = _run_effective_probe()
     assert rc == 0, "端点探针失败 rc=%s\n%s" % (rc, out[-3000:])
     status = next((ln.split("=", 1)[1] for ln in out.splitlines()
@@ -147,6 +158,7 @@ def test_e_真端点降级项为两条真缺口():
                  if ln.startswith("EFF_BODY=")), "")
     assert status == "200", "GET /api/settings/effective 状态应为 200: " + status + "\n" + out[-2000:]
     eff = json.loads(body)
-    assert eff["降级项"] == ["工作步骤展示", "性能与用量"], \
+    assert eff["降级项"] == ["性能与用量"], \
         "真端点降级项不符: " + json.dumps(eff["降级项"], ensure_ascii=False)
     assert "代码工作工具" not in eff["降级项"]
+    assert "工作步骤展示" not in eff["降级项"]

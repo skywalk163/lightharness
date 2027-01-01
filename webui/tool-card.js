@@ -136,12 +136,31 @@
 
     var head = document.createElement("div");
     head.className = "tool-head";
-    head.innerHTML =
-      '<span class="tool-icon">' + info.icon + "</span>" +
-      '<span class="tool-name">' + escapeHtml(name) + "</span>" +
-      '<span class="tool-summary" title="' + escapeHtml(paramSummary(数据 && 数据.参数)) + '">' + escapeHtml(paramSummary(数据 && 数据.参数)) + "</span>" +
-      '<span class="tool-status"><span class="spinner"></span></span>' +
-      '<span class="tool-duration"></span>';
+    // T-1796：头部子节点改为真实 DOM 节点（原 innerHTML 字符串在无 DOM 解析的判据桩里
+    //   查不到 .tool-summary，compact 模式要按卡头摘要显隐，必须有可查询节点）。
+    var iconEl = document.createElement("span");
+    iconEl.className = "tool-icon";
+    iconEl.textContent = info.icon;
+    var nameEl = document.createElement("span");
+    nameEl.className = "tool-name";
+    nameEl.textContent = name;
+    var sumEl = document.createElement("span");
+    sumEl.className = "tool-summary";
+    var summaryText = paramSummary(数据 && 数据.参数);
+    sumEl.title = summaryText;
+    sumEl.textContent = summaryText;
+    var statusWrap = document.createElement("span");
+    statusWrap.className = "tool-status";
+    var spinnerEl = document.createElement("span");
+    spinnerEl.className = "spinner";
+    statusWrap.appendChild(spinnerEl);
+    var durEl = document.createElement("span");
+    durEl.className = "tool-duration";
+    head.appendChild(iconEl);
+    head.appendChild(nameEl);
+    head.appendChild(sumEl);
+    head.appendChild(statusWrap);
+    head.appendChild(durEl);
     card.appendChild(head);
 
     var body = document.createElement("div");

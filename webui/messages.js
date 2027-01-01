@@ -445,6 +445,8 @@
 
   // 1. 用户消息（右侧）
   function addUser(text) {
+    // T-1796：新用户轮开始 = detailed 模式下上一轮「平铺」工具卡转为历史按组展示
+    if (flatTurnRows.length) convertFlatToGroup();
     var row = mkRow("user", "你");
     var bubble = document.createElement("div");
     bubble.className = "mbubble";
@@ -622,6 +624,8 @@
 
   // 2. 助手消息（左侧，初始空 + 流式光标）
   function beginAssistant() {
+    // T-1796：助手正文插入 = 批次边界；detailed 平铺卡前进组，新批次后续平铺
+    if (flatTurnRows.length) convertFlatToGroup();
     var row = mkRow("assistant", "L");
     var bubble = document.createElement("div");
     bubble.className = "mbubble";
@@ -729,6 +733,9 @@
   var thinkAutoCollapsed = false;
   var THINK_FLUSH_MS = 50;
   var THINK_AUTO_COLLAPSE_CHARS = 20000;
+  // T-1796：推理首行预览（compact 隐藏；standard/detailed/verbose 显示在思考行上）
+  var thinkPreviewEl = null;
+  var thinkPreviewBuf = "";
 
   function thinkSummaryText() {
     var open = thinkDetails ? thinkDetails.open : true;
@@ -758,6 +765,11 @@
     thinkBody = body;
     thinkSummary = sum;
     thinkDetails = det;
+    thinkPreviewEl = mkNode("div", "think-preview", "");
+    thinkPreviewEl.hidden = true;
+    row.appendChild(thinkPreviewEl);
+    renderedThink.push({ row: row, preview: thinkPreviewEl });
+    thinkPreviewBuf = "";
     thinkChars = 0;
     thinkPending = "";
     thinkTextNode = null;
@@ -780,7 +792,24 @@
       thinkBody.appendChild(thinkTextNode);
     }
     if (thinkSummary) thinkSummary.textContent = thinkSummaryText();
+    updateThinkPreview();
     afterAppend();
+  }
+
+  function computeThinkPreview() {
+    var lines = String(thinkPreviewBuf || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var s = lines[i].replace(/\s+/g, " ").trim();
+      if (s) return s.length > 60 ? s.slice(0, 60) + "…" : s;
+    }
+    return "";
+  }
+
+  function updateThinkPreview() {
+    if (!thinkPreviewEl) return;
+    var text = computeThinkPreview();
+    thinkPreviewEl.textContent = text;
+    thinkPreviewEl.hidden = (currentTranscriptView() === "compact") || !text;
   }
 
   function scheduleThinkingFlush() {
@@ -795,6 +824,7 @@
     var chunk = String(text);
     thinkChars += chunk.length;
     thinkPending += chunk;
+    if (thinkPreviewBuf.length < 400) thinkPreviewBuf += chunk;
     // 长思考先收起正文（只收一次）：17 万字默认展开会把每次 flush 都变成全量排版。
     //   用户手动展开后 thinkDetails.open 由用户控制，不再自动关。
     if (!thinkAutoCollapsed && thinkChars >= THINK_AUTO_COLLAPSE_CHARS) {
@@ -810,11 +840,14 @@
     flushThinking();   // 尾巴必须先落 DOM，否则字数/全文对不上
     if (thinkSummary) thinkSummary.textContent = "已思考（" + thinkChars + " 字，点击展开）";
     if (thinkDetails) thinkDetails.open = false;
+    updateThinkPreview();
     thinkRow.classList.remove("streaming");
     thinkRow = null;
     thinkBody = null;
     thinkSummary = null;
     thinkDetails = null;
+    thinkPreviewEl = null;
+    thinkPreviewBuf = "";
     thinkChars = 0;
     thinkPending = "";
     thinkTextNode = null;
@@ -830,6 +863,119 @@
   //   自动开新批。不能用 Element.closest()（DOM 桩明确返回 null），所以归属
   //   直接挂在卡片元素上（__lhGroup / __lhGroupItem）。
   var toolGroup = null;
+
+  // =====================================================================
+  // T-1796：工作步骤展示（transcriptView）四模式消费
+  //   · 模式唯一来源：document.documentElement 的 data-transcript-view
+  //     （settings.js applyEffective 写入；缺省/非法回落 standard）。
+  //   · compact ：连续工具调用仍收进可展开组；不显示实时参数详情（卡头参数摘要）
+  //               与推理首行预览；出错自动展开保留。
+  //   · standard：分组折叠；卡头显示工具名+参数摘要；推理显示首行预览；出错自动展开保留。
+  //   · detailed：最新/运行中轮次卡片平铺（每张一行、卡体默认折叠），历史轮次按组展示；
+  //               实时详情与推理预览开启。
+  //   · verbose ：不分组不折叠（组头隐藏、全部展开）；卡体默认展开，可手动点收起。
+  //   · 实时与回放同一口径；applyTranscriptView 供模式切换后即时重应用到已渲染消息。
+  // =====================================================================
+  var TRANSCRIPT_VIEWS = ["compact", "standard", "detailed", "verbose"];
+  function normalizeTranscriptView(v) {
+    var s = String(v == null ? "" : v);
+    return TRANSCRIPT_VIEWS.indexOf(s) >= 0 ? s : "standard";
+  }
+  function currentTranscriptView() {
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.getAttribute === "function") {
+        return normalizeTranscriptView(document.documentElement.getAttribute("data-transcript-view"));
+      }
+    } catch (e) { /* 无 DOM → standard */ }
+    return "standard";
+  }
+  var renderedGroups = [];   // 已渲染 tool-group（模式切换重应用用）
+  var flatTurnRows = [];     // detailed 实时轮次平铺条目 {row, wrap, card, item}
+  var replayingHistory = false;
+  var renderedThink = [];    // 已渲染思考行 {row, preview}
+
+  function applyCardModeToEl(card, mode) {
+    if (!card) return;
+    var body = card.querySelector ? card.querySelector(".tool-body") : null;
+    var sum = card.querySelector ? card.querySelector(".tool-summary") : null;
+    var isErr = !!(card.classList && card.classList.contains("state-error"));
+    if (sum) sum.hidden = (mode === "compact");
+    if (body) {
+      var open = (mode === "verbose") || isErr;
+      body.hidden = !open;
+      if (card.classList) card.classList.toggle("open", open);
+    }
+  }
+
+  function applyGroupMode(group, mode) {
+    if (!group) return;
+    if (mode === "verbose") {
+      group.head.hidden = true;
+      group.box.classList.add("tv-ungrouped");
+      setToolGroupOpen(group, true);
+    } else {
+      group.head.hidden = false;
+      group.box.classList.remove("tv-ungrouped");
+      var errors = 0;
+      for (var i = 0; i < group.items.length; i++) {
+        if (group.items[i].state === "error") errors++;
+      }
+      setToolGroupOpen(group, errors > 0);
+    }
+    for (var j = 0; j < group.items.length; j++) applyCardModeToEl(group.items[j].card, mode);
+  }
+
+  // detailed 实时平铺 → 历史/离开 detailed 时合并回组（保留原卡片 DOM 与状态）
+  function convertFlatToGroup() {
+    if (!flatTurnRows.length) return null;
+    var entries = flatTurnRows.slice();
+    var anchor = entries[0].row;
+    var parent = anchor.parentNode;
+    var next = anchor.nextSibling;
+    flatTurnRows = [];
+    var group = makeToolGroup();
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      dropChild(e.wrap.parentNode, e.wrap);
+      group.list.appendChild(e.wrap);
+      group.items.push(e.item);
+      e.card.__lhGroup = group;
+      e.card.__lhOpenGroup = function () { setToolGroupOpen(group, true); };
+      var isErr = !!(e.card.classList && e.card.classList.contains("state-error"));
+      var isDone = !!(e.card.classList && e.card.classList.contains("state-done"));
+      if (isErr) e.item.state = "error";
+      else if (isDone) e.item.state = "done";
+      var dEl = e.card.querySelector ? e.card.querySelector(".tool-duration") : null;
+      if (dEl) e.item.duration = String(dEl.textContent || "");
+      dropChild(e.row.parentNode, e.row);
+    }
+    // 真实 DOM 语义下把组行放到原平铺位置（桩无 nextSibling/insertBefore 定位能力 → 追加即可）
+    if (parent && next !== undefined && typeof parent.insertBefore === "function") {
+      parent.insertBefore(group.row, next || null);
+    }
+    updateToolGroup(group);
+    return group;
+  }
+
+  // 模式切换：落到根元素属性 + 即时重应用到已渲染的组 / 平铺卡 / 推理预览
+  function applyTranscriptView(mode) {
+    var m = normalizeTranscriptView(mode);
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.setAttribute === "function") {
+        document.documentElement.setAttribute("data-transcript-view", m);
+      }
+    } catch (e) { /* 无 DOM 环境 */ }
+    if (m !== "detailed" && flatTurnRows.length) convertFlatToGroup();
+    for (var i = 0; i < renderedGroups.length; i++) applyGroupMode(renderedGroups[i], m);
+    for (var k = 0; k < flatTurnRows.length; k++) applyCardModeToEl(flatTurnRows[k].card, m);
+    for (var t = 0; t < renderedThink.length; t++) {
+      var r = renderedThink[t];
+      if (r && r.preview) r.preview.hidden = (m === "compact") || !String(r.preview.textContent || "");
+    }
+    return m;
+  }
 
   function lastMountedChild() {
     var el = mountEl();
@@ -897,6 +1043,14 @@
       setToolGroupOpen(group, group.body.hidden);
     });
     mountEl().appendChild(row);
+    renderedGroups.push(group);
+    var initMode = currentTranscriptView();
+    if (initMode === "verbose") {
+      // T-1796 verbose：不分组不折叠——组头隐藏、批次默认展开
+      head.hidden = true;
+      box.classList.add("tv-ungrouped");
+      setToolGroupOpen(group, true);
+    }
     afterAppend();
     return group;
   }
@@ -925,6 +1079,8 @@
       : "";
     // 失败必须看得见：即使批次是收起的，也自动摊开（单卡自己还会再展开一次）
     if (errors > 0 && group.body.hidden) setToolGroupOpen(group, true);
+    // T-1796 verbose：不折叠——任何更新后都保持展开
+    if (group.box.classList.contains("tv-ungrouped") && group.body.hidden) setToolGroupOpen(group, true);
   }
 
   function ensureToolGroup() {
@@ -933,7 +1089,29 @@
     return toolGroup;
   }
 
+  // T-1796 detailed：最新/运行中轮次工具卡片平铺（每张卡独立一行、卡体默认折叠）
+  function addFlatToolCard(数据) {
+    var row = mkNode("div", "mrow tool tool-flat-row");
+    row.appendChild(mkNode("div", "avatar tool", "❯_"));
+    var wrap = mkNode("div", "tool-wrap tool-flat");
+    var card = window.ToolCard ? window.ToolCard.create(数据 || {}) : document.createElement("div");
+    wrap.appendChild(card);
+    row.appendChild(wrap);
+    mountEl().appendChild(row);
+    var item = { card: card, state: "running", duration: "" };
+    card.__lhGroupItem = item;
+    card.__lhOpenGroup = function () {};
+    flatTurnRows.push({ row: row, wrap: wrap, card: card, item: item });
+    applyCardModeToEl(card, "detailed");
+    afterAppend();
+    return card;
+  }
+
   function addToolCard(数据) {
+    var mode = currentTranscriptView();
+    if (mode === "detailed" && !replayingHistory) {
+      return addFlatToolCard(数据 || {});
+    }
     var group = ensureToolGroup();
     var wrap = mkNode("div", "tool-wrap");
     var card = window.ToolCard ? window.ToolCard.create(数据 || {}) : document.createElement("div");
@@ -946,6 +1124,7 @@
     card.__lhGroupItem = item;
     card.__lhOpenGroup = function () { setToolGroupOpen(group, true); };
     updateToolGroup(group);
+    applyCardModeToEl(card, mode);
 
     afterAppend();
     return card;
@@ -993,6 +1172,8 @@
   function renderHistory(list) {
     clear();
     if (!Array.isArray(list)) return;
+    // T-1796：回放的都是历史轮次（detailed 模式下按组展示，不平铺）
+    replayingHistory = true;
     // T-0744：整段回放先装进离屏 DocumentFragment，最后一次性插入 + 一次贴底。
     //   逐条 appendChild + stickToBottom 的老路径（关闭本开关时原样保留）在长会话里
     //   是「每条消息一次全树同步布局」，正是切会话卡顿的主因。
@@ -1041,6 +1222,7 @@
         row.classList.add("static");
       }
     }
+    replayingHistory = false;
     endBatch();
   }
 
@@ -1051,6 +1233,8 @@
     thinkBody = null;
     thinkSummary = null;
     thinkDetails = null;
+    thinkPreviewEl = null;
+    thinkPreviewBuf = "";
     thinkChars = 0;
     thinkPending = "";
     thinkTextNode = null;
@@ -1061,6 +1245,11 @@
     var el = root();
     if (el) el.innerHTML = "";
     toolGroup = null;  // T-0816：清屏后不留上一会话的批次引用
+    // T-1796：清屏同时丢掉已渲染组/平铺/思考行的重应用登记
+    renderedGroups = [];
+    flatTurnRows = [];
+    renderedThink = [];
+    replayingHistory = false;
     resetThinkingState();
     resetScrollHint(); // T-0552：新对话/切会话清掉上一会话的回底提示
     if (window.ToolCard) window.ToolCard.reset();
@@ -1693,6 +1882,9 @@
     endThinking: endThinking,
     addToolCard: addToolCard,
     applyToolResult: applyToolResult,
+    // T-1796：工作步骤展示模式（读取/切换即时重应用；返回归一化后的模式）
+    applyTranscriptView: applyTranscriptView,
+    currentTranscriptView: currentTranscriptView,
     addSystem: addSystem,
     addCompaction: addCompaction,
     renderMarkdown: renderMarkdown,
