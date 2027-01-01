@@ -243,6 +243,22 @@ def run_judge_selfcheck():
     return ok
 
 
+def run_notes_check():
+    """运行 Agent Notes 门禁检查（T-1824）。违规即失败，不得软化。"""
+    _log("=== 运行 Agent Notes 门禁检查 ===")
+    script = os.path.join(ROOT, "scripts", "notes_check.py")
+    if not os.path.isfile(script):
+        _log(f"[错误] 未找到门禁脚本 {script}")
+        return False
+    r = subprocess.run(
+        [sys.executable, script],
+        cwd=ROOT,
+    )
+    ok = r.returncode == 0
+    _log(f"notes_check 退出码={r.returncode}（{'通过' if ok else '失败'}）")
+    return ok
+
+
 def run_smoke():
     """运行核心模块冒烟测试。"""
     _log("=== 运行核心模块冒烟测试 ===")
@@ -286,6 +302,7 @@ def main():
         sys.exit(1)
 
     results = {}
+    results["notes_check"] = run_notes_check()
     results["judge_selfcheck"] = run_judge_selfcheck()
     results["pytest"] = run_pytest()
     if not quick:
