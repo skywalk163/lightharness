@@ -3,9 +3,9 @@
 
 对齐卡面：
   a. 设置页默认：src/设置页.light transcriptView 默认 "standard"，四选项不变；
-  b. 生效参数：未落地能力 == ["性能与用量"]；生效参数输出八键（含「工作步骤展示」），
+  b. 生效参数：未落地能力 == []（T-1797 收口后终态）；生效参数输出含「工作步骤展示」，
      白名单归一化（合法四值原样，缺省/非法回落 standard）；GET /api/settings/effective 真端点
-     返回 工作步骤展示=standard 且 降级项 == ["性能与用量"]；
+     返回 工作步骤展示=standard 且 降级项 == []（T-1797 清空降级项后终态）；
   c. settings.js：applyEffective 消费 工作步骤展示 → documentElement data-transcript-view，
      SettingsApply 暴露查询函数；非法值回落 standard；写属性后通知 Messages.applyTranscriptView；
   d. 四模式实跑（webui_harness/node，实时与回放）：
@@ -60,7 +60,7 @@ def _check_effective_module(src):
     m = re.search(r"^设 未落地能力 为 (\[[^\n]*\])\s*$", src, re.M)
     if not m:
         return False
-    if m.group(1).replace(" ", "") != '["性能与用量"]':
+    if m.group(1).replace(" ", "") != '[]':
         return False
     return '"工作步骤展示": 工作步骤展示' in src and '段落 解析工作步骤展示(值)' in src
 
@@ -78,7 +78,7 @@ def test_a_设置页默认标准且四选项不变():
 
 def test_b_未落地能力与生效参数源码口径():
     src = _read(EFFECTIVE_LIGHT)
-    assert _check_effective_module(src), "未落地能力 应为 ['性能与用量'] 且输出「工作步骤展示」键"
+    assert _check_effective_module(src), "未落地能力 应为 []（T-1797 终态）且输出「工作步骤展示」键"
 
 
 # ---------------------------------------------------------------------
@@ -144,7 +144,7 @@ def test_c_真端点返回工作步骤展示默认标准():
     assert kv.get("EFF_STATUS") == "200", "端点状态不对: " + out[-1500:]
     eff = json.loads(kv["EFF_BODY"])
     assert eff.get("工作步骤展示") == "standard", "端点未返回 工作步骤展示=standard: " + str(eff)
-    assert eff.get("降级项") == ["性能与用量"], "降级项应为 ['性能与用量']: " + str(eff.get("降级项"))
+    assert eff.get("降级项") == [], "降级项应为 []（T-1797 终态）: " + str(eff.get("降级项"))
     # 既有七键原名原语义仍在
     for k in ("主题", "字号", "语言", "链接目标", "权限档位", "权限预设", "降级项"):
         assert k in eff, "既有键丢失: " + k
