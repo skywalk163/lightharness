@@ -4721,6 +4721,173 @@ loadModels("");
     });
   }
 
+  // ---------- T-1835（D2）：HMR 前端消费队列接线 ----------
+  //  消费 GET /plugins/events SSE：graph 建图；rebuilt 进 invalidate→prefetch→绑定
+  //  revision 队列；只替换变化插件模块槽（hmrModules[id]），**不整体刷新页面**，
+  //  不改动运行中 turn（streaming/turnActive）、localQueue 排队消息与输入框草稿。
+  //  hmr-client.js 通过动态 script 载入（index.html 不在本卡 paths，避免改页面）。
+  var hmrClient = null;
+  var hmrModules = {};          // id -> {id, rev, row, payload, previousRev}（插件模块槽）
+  var hmrScriptPromise = null;
+  var hmrStarted = false;
+  var hmrLastError = "";
+  var hmrLastParse = "";
+
+  function hmrAuthHeaders() {
+    var h = {};
+    if (token) h["X-Auth-Token"] = token;
+    return h;
+  }
+
+  function hmrLoadClientScript() {
+    if (hmrScriptPromise) return hmrScriptPromise;
+    hmrScriptPromise = new Promise(function (resolve, reject) {
+      if (typeof document === "undefined" || !document.createElement) {
+        reject(new Error("无 document，无法加载 hmr-client.js"));
+        return;
+      }
+      var sc = document.createElement("script");
+      sc.src = "hmr-client.js";
+      sc.async = true;
+      sc.onload = function () { resolve(true); };
+      sc.onerror = function () { reject(new Error("加载 hmr-client.js 失败")); };
+      var parent = document.head || document.body || document.documentElement;
+      if (parent && parent.appendChild) parent.appendChild(sc);
+      else reject(new Error("无脚本挂载点"));
+    });
+    return hmrScriptPromise;
+  }
+
+  // prefetch：默认返回带 revision 的模块描述占位（不整体刷新）；宿主可注入真实装载器
+  function hmrLoadModule(info) {
+    var hook = window.LHPluginModuleLoader || window.LHPluginModules;
+    if (hook && typeof hook.load === "function") {
+      try { return Promise.resolve(hook.load(info.id, info.rev, info.row)); }
+      catch (e) { return Promise.reject(e); }
+    }
+    return Promise.resolve({
+      id: info.id, rev: info.rev, row: info.row, loaded: false
+    });
+  }
+
+  // bind：只替换该 id 的插件模块槽（revision 绑定）；不触碰聊天/队列/草稿状态
+  function hmrReplaceModule(info) {
+    hmrModules[info.id] = {
+      id: info.id,
+      rev: info.rev,
+      row: info.row || null,
+      payload: info.payload,
+      previousRev: info.prev ? info.prev.rev : ""
+    };
+    var hook = window.LHPluginModuleLoader || window.LHPluginModules;
+    if (hook && typeof hook.replace === "function") {
+      try { hook.replace(info.id, info.rev, info.payload, info.row); } catch (e) { /* 模块钩子异常不影响主线 */ }
+    }
+    return true;
+  }
+
+  function makeHMRClient() {
+    if (window.LHMRClient && typeof window.LHMRClient.createClient === "function") {
+      return window.LHMRClient.createClient({
+        url: "/plugins/events",
+        fetchImpl: (typeof fetch === "function") ? fetch : null,
+        headers: hmrAuthHeaders(),
+        loadModule: hmrLoadModule,
+        replaceModule: hmrReplaceModule,
+        autoReconnect: true,
+        reconnectDelayMs: 1500
+      });
+    }
+    return null;
+  }
+
+  function ensureHMRClient() {
+    if (hmrClient) return Promise.resolve(hmrClient);
+    if (!window.LHMRClient) {
+      return hmrLoadClientScript().then(function () {
+        if (!window.LHMRClient) throw new Error("hmr-client.js 未挂载 LHMRClient");
+        hmrClient = makeHMRClient();
+        return hmrClient;
+      }).catch(function (e) {
+        hmrLastError = String(e && e.message ? e.message : e);
+        throw e;
+      });
+    }
+    hmrClient = makeHMRClient();
+    return Promise.resolve(hmrClient);
+  }
+
+  function hmrHandleFrame(value) {
+    return ensureHMRClient().then(function (c) {
+      var parsed = c.handleFrame(value);
+      hmrLastParse = (value && typeof value.type === "string") ? value.type : "invalid";
+      return parsed;
+    });
+  }
+
+  function hmrFeedText(text) {
+    return ensureHMRClient().then(function (c) { return c.feedSSE(text); });
+  }
+
+  function hmrConfigure(opts) {
+    opts = opts || {};
+    return ensureHMRClient().then(function (c) {
+      if (typeof opts.loadModule === "function") c.setLoadModule(opts.loadModule);
+      if (typeof opts.replaceModule === "function") c.setReplaceModule(opts.replaceModule);
+      if (typeof opts.fetchImpl === "function") c.fetchImpl = opts.fetchImpl;
+      if (typeof opts.reconnectDelayMs === "number") c.reconnectDelayMs = opts.reconnectDelayMs;
+      if (typeof opts.autoReconnect === "boolean") c.autoReconnect = opts.autoReconnect;
+      return c;
+    });
+  }
+
+  function hmrStart() {
+    return ensureHMRClient().then(function (c) {
+      hmrStarted = true;
+      try { c.connect().catch(function (e) { hmrLastError = String(e && e.message ? e.message : e); }); }
+      catch (e) { hmrLastError = String(e && e.message ? e.message : e); }
+      return c;
+    });
+  }
+
+  function hmrStop() {
+    hmrStarted = false;
+    if (hmrClient && typeof hmrClient.disconnect === "function") {
+      try { hmrClient.disconnect(); } catch (e) { /* ignore */ }
+    }
+    return true;
+  }
+
+  function hmrSnapshot() {
+    var mods = {};
+    for (var id in hmrModules) {
+      if (Object.prototype.hasOwnProperty.call(hmrModules, id)) {
+        mods[id] = { id: hmrModules[id].id, rev: hmrModules[id].rev,
+          previousRev: hmrModules[id].previousRev };
+      }
+    }
+    return {
+      started: hmrStarted,
+      error: hmrLastError,
+      lastParse: hmrLastParse,
+      modules: mods,
+      client: hmrClient ? hmrClient.snapshot() : null
+    };
+  }
+
+  // 真实浏览器自动消费 /plugins/events；测试环境（__LH_TEST__）不自动连，避免干扰既有桩。
+  if (!window.__LH_TEST__ && typeof window.fetch === "function" &&
+      typeof location !== "undefined" && location.protocol &&
+      location.protocol.indexOf("http") === 0 && !window.__LH_HMR_DISABLED__) {
+    try {
+      setTimeout(function () {
+        hmrStart().catch(function (e) {
+          hmrLastError = String(e && e.message ? e.message : e);
+        });
+      }, 0);
+    } catch (e0) { /* 自动接线失败静默降级，不影响主界面 */ }
+  }
+
   installSelectionActions();
 
   // T-0454：测试专用调试钩子——只在 window.__LH_TEST__ 为真时挂载（生产零开销零暴露）。
@@ -4827,6 +4994,14 @@ window.__lhTest = {
           // T-0624：合并式刷新基线（已渲染条数，流中只追加不重放）
           renderedCount: renderedCount };
       },
+      // T-1835：HMR 前端消费队列探针（测试直接驱动帧处理/SSE 文本与状态观测）
+      hmrHandleFrame: hmrHandleFrame,
+      hmrFeedText: hmrFeedText,
+      hmrConfigure: hmrConfigure,
+      hmrStart: hmrStart,
+      hmrStop: hmrStop,
+      hmrSnapshot: hmrSnapshot,
+      hmrModules: function () { return hmrModules; },
       setNowSource: function (fn) {
         // 测试注入假时钟：替换 nowMs 的实现（看门狗按注入时钟判定静默时长）
         nowMs = fn;
