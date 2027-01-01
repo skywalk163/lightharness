@@ -14,6 +14,182 @@
 (function () {
   "use strict";
 
+  // ==== T-1799：failure-copy 内嵌副本（与 webui/failure-copy.js 的 core 逐字一致，测试比对）。
+  // 静态资源白名单（src/web服务器.light）不在本卡允许路径内，故不新增 script 标签，
+  // 由本文件直接提供同一实现；浏览器无需额外请求即可获得失败轮文案能力。
+  var __lhFailureCopy = (function () {
+/* <failure-copy-core> */
+  var RULES = {
+    AUTH_ERROR: { cause: "认证失败", next: "请检查 API Key 或登录凭据是否有效，然后重试。", allowDiagnostic: false },
+    ACCOUNT_TOKEN_INVALID: { cause: "账号令牌已失效", next: "请重新登录或更新账号凭据后重试。", allowDiagnostic: false },
+    INVALID_CREDENTIAL: { cause: "凭据无效", next: "请检查密钥或登录信息后重试。", allowDiagnostic: false },
+    MISSING_CREDENTIAL: { cause: "缺少凭据", next: "请先配置模型 API Key 或登录账号后重试。", allowDiagnostic: false },
+    ACCOUNT_SIGN_IN_REQUIRED: { cause: "需要重新登录", next: "请登录账号后重试。", allowDiagnostic: false },
+    QUOTA: { cause: "额度不足", next: "请检查账户余额或配额后重试。", allowDiagnostic: false },
+    ACCOUNT_QUOTA: { cause: "账号额度不足", next: "请检查账号额度或套餐配额后重试。", allowDiagnostic: false },
+    RATE_LIMIT: { cause: "请求过于频繁", next: "请稍候片刻再重试，或降低请求频率。", allowDiagnostic: true },
+    TIMEOUT: { cause: "请求超时", next: "请检查网络或服务端状态后重试。", allowDiagnostic: true },
+    NETWORK_ERROR: { cause: "网络连接失败", next: "请检查网络与端点地址后重试。", allowDiagnostic: true },
+    EMPTY_RESPONSE: { cause: "模型返回了空回复", next: "请重试，或更换模型后再试。", allowDiagnostic: true },
+    PARAM_SCHEMA_INVALID: { cause: "请求参数不被模型接受", next: "请检查模型名与请求参数后重试。", allowDiagnostic: true },
+    DRIVER_ERROR: { cause: "驱动失败", next: "模型调用未能完成；对话未中断，请检查模型配置与网络后重发，或发送「继续」。", allowDiagnostic: true },
+    SAVE_ERROR: { cause: "会话保存失败", next: "请检查磁盘与会话存储后重试，本轮回复可能没有保存。", allowDiagnostic: true }
+  };
+
+  // 兼容别名（上游常见写法 → 本表规范码）；AUTH/额度类按敏感处理。
+  var ALIASES = {
+    "AUTH": "AUTH_ERROR",
+    "UNAUTHORIZED": "AUTH_ERROR",
+    "AUTH_FAILED": "AUTH_ERROR",
+    "INVALID_API_KEY": "AUTH_ERROR",
+    "ACCOUNT_SIGNIN_REQUIRED": "ACCOUNT_SIGN_IN_REQUIRED",
+    "INSUFFICIENT_QUOTA": "QUOTA",
+    "RATE_LIMITED": "RATE_LIMIT"
+  };
+
+  var SENSITIVE_CODES = {
+    AUTH_ERROR: true,
+    ACCOUNT_TOKEN_INVALID: true,
+    INVALID_CREDENTIAL: true,
+    MISSING_CREDENTIAL: true,
+    ACCOUNT_SIGN_IN_REQUIRED: true,
+    QUOTA: true,
+    ACCOUNT_QUOTA: true
+  };
+
+  function normalizeCode(raw) {
+    if (raw == null) return "";
+    var s = String(raw).replace(/^\s+|\s+$/g, "").toUpperCase();
+    s = s.replace(/[\s\-]+/g, "_");
+    s = s.replace(/_+/g, "_");
+    if (ALIASES[s]) s = ALIASES[s];
+    return s;
+  }
+
+  function httpStatusOf(code) {
+    var m = /^HTTP_(\d{3})$/.exec(code);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function isSensitiveCode(code) {
+    var c = normalizeCode(code);
+    if (SENSITIVE_CODES[c]) return true;
+    var st = httpStatusOf(c);
+    return st === 401 || st === 403 || st === 402;
+  }
+
+  function scrubSecrets(text) {
+    var s = String(text == null ? "" : text);
+    s = s.replace(/\bsk-[A-Za-z0-9_\-]+/g, "sk-***");
+    s = s.replace(/(Bearer\s+)[A-Za-z0-9._\-]+/gi, "$1***");
+    s = s.replace(/((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|authorization)\s*[:=]\s*["']?)[^\s"'&,}]+/gi, "$1***");
+    return s;
+  }
+
+  function ruleFor(code) {
+    var c = normalizeCode(code);
+    if (isSensitiveCode(c)) {
+      if (RULES[c]) return RULES[c];
+      return { cause: "认证失败（HTTP " + httpStatusOf(c) + "）", next: "请检查凭据、权限或额度后重试。", allowDiagnostic: false };
+    }
+    var st = httpStatusOf(c);
+    if (st) {
+      if (st === 429) return { cause: "请求过于频繁（HTTP 429）", next: "请稍候片刻再重试。", allowDiagnostic: true };
+      if (st >= 500) return { cause: "服务端错误（HTTP " + st + "）", next: "模型服务暂时不可用，请稍后重试。", allowDiagnostic: true };
+      return { cause: "请求被拒绝（HTTP " + st + "）", next: "请检查端点地址、模型名与请求参数后重试。", allowDiagnostic: true };
+    }
+    if (RULES[c]) return RULES[c];
+    return null;
+  }
+
+  function failureCopy(code, diagnostic) {
+    var c = normalizeCode(code);
+    var r = ruleFor(c);
+    var cause, next, allowDiag;
+    if (!r) {
+      c = "UNKNOWN";
+      cause = "内部错误";
+      next = "发生未预期的问题；请重试，若持续出现请反馈。";
+      allowDiag = false;
+    } else {
+      cause = r.cause;
+      next = r.next;
+      allowDiag = r.allowDiagnostic === true && !isSensitiveCode(c);
+    }
+    var out = { code: c, cause: cause, message: cause + "，" + next };
+    if (allowDiag) {
+      var d = scrubSecrets(diagnostic == null ? "" : diagnostic).replace(/^\s+|\s+$/g, "");
+      if (d) out.diagnostic = d;
+    }
+    return out;
+  }
+
+  function inferFailureCode(source) {
+    if (source == null) return "UNKNOWN";
+    if (typeof source === "string") {
+      var sc = normalizeCode(source);
+      if (ruleFor(sc) || httpStatusOf(sc)) return sc;
+      return inferFromText(source) || "UNKNOWN";
+    }
+    if (typeof source !== "object") return "UNKNOWN";
+    var rawCode = source.code != null ? source.code
+      : (source["代码"] != null ? source["代码"]
+      : (source["失败码"] != null ? source["失败码"]
+      : (source["失败代码"] != null ? source["失败代码"]
+      : (source.failureCode != null ? source.failureCode : ""))));
+    var rawType = source.type != null ? source.type : (source["类型"] != null ? source["类型"] : "");
+    var text = source.message != null ? source.message
+      : (source["消息"] != null ? source["消息"]
+      : (source["失败原因"] != null ? source["失败原因"]
+      : (source.failureReason != null ? source.failureReason : "")));
+    var codeRaw = normalizeCode(rawCode);
+    if (codeRaw) {
+      if (ruleFor(codeRaw)) return codeRaw;
+      if (httpStatusOf(codeRaw)) return codeRaw;
+      return codeRaw;
+    }
+    var fromText = inferFromText(String(text));
+    if (fromText) return fromText;
+    var t = normalizeCode(rawType);
+    if (t === "DRIVER_ERROR") return "DRIVER_ERROR";
+    if (t === "SAVE_ERROR") return "SAVE_ERROR";
+    if (t === "WEB_AUTH" || t === "AUTH" || t === "AUTH_ERROR") return "AUTH_ERROR";
+    if (t === "RATE_LIMIT") return "RATE_LIMIT";
+    return "UNKNOWN";
+  }
+
+  function inferFromText(raw) {
+    var s = String(raw == null ? "" : raw);
+    var u = s.toUpperCase();
+    if (/ACCOUNT_TOKEN_INVALID/.test(u)) return "ACCOUNT_TOKEN_INVALID";
+    if (/INVALID_CREDENTIAL/.test(u)) return "INVALID_CREDENTIAL";
+    if (/MISSING_CREDENTIAL/.test(u)) return "MISSING_CREDENTIAL";
+    if (/ACCOUNT_SIGN_IN_REQUIRED/.test(u)) return "ACCOUNT_SIGN_IN_REQUIRED";
+    if (/ACCOUNT_QUOTA/.test(u)) return "ACCOUNT_QUOTA";
+    if (/(^|[^A-Z_])(AUTH|AUTH_ERROR|401|403)([^0-9]|$)|认证失败|UNAUTHORIZED|INVALID_API_KEY|API KEY.*(无效|失效|错误)/i.test(s)) return "AUTH_ERROR";
+    if (/(^|[^A-Z_])(QUOTA|402)([^0-9]|$)|额度不足|余额不足|INSUFFICIENT_QUOTA|QUOTA_EXCEEDED/i.test(s)) return "QUOTA";
+    if (/(^|[^A-Z_])(RATE_LIMIT|429)([^0-9]|$)|速率限制|请求过于频繁|RATE LIMITED|TOO MANY REQUESTS/i.test(s)) return "RATE_LIMIT";
+    if (/TIMEOUT|请求超时|超时/i.test(s)) return "TIMEOUT";
+    if (/EMPTY_RESPONSE|空完成|空回复/i.test(s)) return "EMPTY_RESPONSE";
+    if (/NETWORK_ERROR|网络错误|NETWORK ERROR|ECONNREFUSED|ECONNRESET|FETCH FAILED/i.test(s)) return "NETWORK_ERROR";
+    if (/PARAM_SCHEMA_INVALID|参数格式|PARAM_SCHEMA/i.test(s)) return "PARAM_SCHEMA_INVALID";
+    return "";
+  }
+
+  return {
+    failureCopy: failureCopy,
+    inferFailureCode: inferFailureCode,
+    normalizeCode: normalizeCode,
+    isSensitiveCode: isSensitiveCode,
+    ruleFor: ruleFor,
+    scrubSecrets: scrubSecrets,
+    RULES: RULES,
+    SENSITIVE_CODES: SENSITIVE_CODES
+  };
+  /* </failure-copy-core> */
+  })();
+  if (typeof window !== "undefined" && !window.FailureCopy) window.FailureCopy = __lhFailureCopy;
+
   var messagesEl = null;
   var toBottomEl = null;
   var unreadWhileUp = false; // T-0552：用户上翻期间是否又来了新内容（红点）
@@ -1164,6 +1340,51 @@
     return div;
   }
 
+  // 5a. T-1799：失败行 = 本地化「原因 + 下一步」；可展示诊断收进默认折叠的「详情」；
+  //   敏感码（凭据/额度/HTTP 401/403/402）绝不渲染原始诊断。实时与历史回放共用。
+  var FAILURE_DETAIL_SEQ = 0;
+  function addFailure(code, diagnostic) {
+    var res = __lhFailureCopy.failureCopy(code, diagnostic);
+    var div = document.createElement("div");
+    div.className = "sys error failure-row";
+    if (div.dataset) div.dataset.failureCode = String(res.code);
+    div.setAttribute("data-failure-code", String(res.code));
+    var main = document.createElement("span");
+    main.className = "failure-copy";
+    main.textContent = res.message;
+    div.appendChild(main);
+    if (res.diagnostic) {
+      FAILURE_DETAIL_SEQ += 1;
+      var bodyId = "failure-detail-" + FAILURE_DETAIL_SEQ;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "failure-detail-toggle";
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("aria-controls", bodyId);
+      btn.textContent = "详情";
+      var body = document.createElement("div");
+      body.className = "failure-detail";
+      body.id = bodyId;
+      body.hidden = true;
+      var detailText = document.createElement("span");
+      detailText.className = "failure-detail-text";
+      detailText.textContent = res.diagnostic;
+      body.appendChild(detailText);
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("aria-expanded") === "true";
+        var nextOpen = !open;
+        btn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        body.hidden = !nextOpen;
+        btn.textContent = nextOpen ? "收起" : "详情";
+      });
+      div.appendChild(btn);
+      div.appendChild(body);
+    }
+    mountEl().appendChild(div);
+    afterAppend();
+    return div;
+  }
+
   // ---------- 会话历史回放（E2 记录：{角色, 内容, ...}） ----------
   function parseJsonSafe(v) {
     if (v && typeof v === "object") return v;
@@ -1219,6 +1440,13 @@
         // T-0635：被停/受限的轮在气泡尾部补一行弱化标注（不新增气泡）
         setAssistantTail(row, m);
         endAssistant(row);
+        // T-1799：历史回放的失败轮与实时失败行走同一 failureCopy 路径
+        var replayState = String(m["状态"] != null ? m["状态"] : (m.status != null ? m.status : ""));
+        if (replayState === "failed") {
+          var replayReason = m["失败原因"] != null ? m["失败原因"] : (m.failureReason != null ? m.failureReason : "");
+          var replayCode = m["失败码"] != null ? m["失败码"] : (m["失败代码"] != null ? m["失败代码"] : "");
+          addFailure(__lhFailureCopy.inferFailureCode({ code: replayCode, type: "driver_error", message: replayReason }), replayReason);
+        }
         row.classList.add("static");
       }
     }
@@ -1886,6 +2114,9 @@
     applyTranscriptView: applyTranscriptView,
     currentTranscriptView: currentTranscriptView,
     addSystem: addSystem,
+    addFailure: addFailure,
+    failureCopy: __lhFailureCopy.failureCopy,
+    inferFailureCode: __lhFailureCopy.inferFailureCode,
     addCompaction: addCompaction,
     renderMarkdown: renderMarkdown,
     renderHistory: renderHistory,
