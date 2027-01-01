@@ -616,6 +616,72 @@
   var statDialogKind = "";   // "" = 关闭；否则是当前打开的段名
   var sbStatsSnapshot = null; // 最近一帧统计（弹层与条上读数同源，不各取一次）
 
+  // ================= T-1797：性能与用量展示分层（performanceUsage） =================
+  //   · 模式唯一来源：document.documentElement 的 data-performance-usage
+  //     （settings.js applyEffective 写入；缺省/非法回落 detailed）。
+  //   · detailed（默认）：保持三段统计交互卡片/弹层（会话统计/Token 用量/上下文）
+  //     与会话统计、每轮 token 用量（Token 用量弹层里的「本轮输入/本轮输出」）展示。
+  //   · compact：只保留输入框/状态栏附近的输出速度（#turn-tps）与缓存命中率（#sb-cache）；
+  //     隐藏统计交互弹层入口（三段入口 aria-disabled 且点不开）、会话累计 token / 轮次步数 /
+  //     上下文段；每轮用量在弹层内 → 入口禁用即不展示；缺数据仍显既有占位 —，不伪造 0。
+  //   · 两种模式的「已完成轮次」都不回显耗时（原 !streaming 时回填 #turn-elapsed 已去掉）；
+  //     运行中 200ms 计时保留，本轮耗时仍留在「会话统计」弹层明细里对账。
+  //   · 仅影响展示；token 记账 / 消耗计算 / 会话事件 / API 载荷一律不动。
+  var PERFORMANCE_USAGE_MODES = ["compact", "detailed"];
+  function normalizePerformanceUsage(v) {
+    var s = String(v == null ? "" : v);
+    return s === "compact" ? "compact" : "detailed";
+  }
+  function currentPerformanceUsage() {
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.getAttribute === "function") {
+        return normalizePerformanceUsage(document.documentElement.getAttribute("data-performance-usage"));
+      }
+    } catch (e) { /* 无 DOM → detailed */ }
+    return "detailed";
+  }
+  function isCompactPerformanceUsage() { return currentPerformanceUsage() === "compact"; }
+  var appliedPerformanceUsage = "";
+
+  // 只同步 DOM 显隐/禁用态（不触发重渲染；renderStatusbar 每帧兜底同步用）
+  function syncPerformanceUsageDom(m) {
+    var compact = (m === "compact");
+    var pills = [sbPillActivityEl, sbPillUsageEl, ctxUsageEl];
+    for (var i = 0; i < pills.length; i++) {
+      var pill = pills[i];
+      if (!pill) continue;
+      if (pill.classList) pill.classList.toggle("pu-compact", compact);
+      if (typeof pill.setAttribute === "function") {
+        pill.setAttribute("aria-disabled", compact ? "true" : "false");
+      }
+    }
+    if (sbTotalEl) sbTotalEl.hidden = compact;
+    if (sbTurnsEl) sbTurnsEl.hidden = compact;
+    if (sbStepsEl) sbStepsEl.hidden = compact;
+    if (ctxUsageEl) ctxUsageEl.hidden = compact;
+    if (ctxPctEl) ctxPctEl.hidden = compact;
+  }
+
+  // 模式切换入口：落根属性 + 同步显隐 + 即时重渲染最近一帧统计（免刷新）
+  function applyPerformanceUsage(mode) {
+    var m = normalizePerformanceUsage(mode);
+    appliedPerformanceUsage = m;
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.setAttribute === "function") {
+        document.documentElement.setAttribute("data-performance-usage", m);
+      }
+    } catch (e) { /* 无 DOM 环境 */ }
+    if (m === "compact") closeStatDialog(false);
+    syncPerformanceUsageDom(m);
+    if (lastStats) renderStatusbar(lastStats);
+    return m;
+  }
+  if (typeof window !== "undefined") {
+    window.LHPerformanceUsage = { apply: applyPerformanceUsage, current: currentPerformanceUsage };
+  }
+
   // 只有真的被截断才挂 title：没截断还挂，等于给用户一条"点了没反应"的提示
   function setClippedTip(el, text) {
     if (!el) return;
@@ -694,6 +760,9 @@
       sbDialogRowNum(sbDialogDetailsEl, "缓存读取", "累计缓存读", FMT.fmtExact);
       sbDialogRowNum(sbDialogDetailsEl, "缓存写入", "累计缓存写", FMT.fmtExact);
       sbDialogRowNum(sbDialogDetailsEl, "输出", "累计输出", FMT.fmtExact);
+      // T-1797：每轮 token 用量（detailed 展示；缺键不造行；compact 弹层入口已禁用）
+      sbDialogRowNum(sbDialogDetailsEl, "本轮输入", "本轮输入", FMT.fmtExact);
+      sbDialogRowNum(sbDialogDetailsEl, "本轮输出", "本轮输出", FMT.fmtExact);
       sbDialogRowNum(sbDialogDetailsEl, "花费", "花费", FMT.fmtCost);
       return;
     }
@@ -772,6 +841,8 @@
 
   function openStatDialog(kind) {
     if (!sbDialogEl) return;
+    // T-1797：compact 隐藏统计交互弹层入口 —— 点不开（会话统计/Token 用量/上下文一致）
+    if (isCompactPerformanceUsage()) return;
     var pill = pillOfKind(kind);
     if (!pill) return;
     if (statDialogKind && statDialogKind !== kind) {
@@ -910,6 +981,13 @@
   function renderStatusbar(stats) {
     var s = (stats && typeof stats === "object") ? stats : null;
     sbStatsSnapshot = s;
+    // T-1797：根属性被外部改写而钩子未触发时兜底同步展示分层（实时与回放共用本入口）
+    var puNow = currentPerformanceUsage();
+    if (puNow !== appliedPerformanceUsage) {
+      appliedPerformanceUsage = puNow;
+      if (puNow === "compact") closeStatDialog(false);
+      syncPerformanceUsageDom(puNow);
+    }
 
     // 段①：阶段/耗时由 renderPhase / updateTurnTimer 独占写入，这里只补轮次、步数、速率
     var turns = s ? pickStatNum(s, ["会话轮次", "轮次数", "轮次", "累计轮次"]) : null;
@@ -933,11 +1011,9 @@
     // 段③：上下文用量（圆环 + 百分比）
     renderContextUsage(s ? pickStatNum(s, ["上下文使用率", "使用率"]) : null, s);
 
-    // 段①的第 5 个读数：服务端耗时（流式中以本地 200ms 计时为准，避免两个源打架）
-    var durOnly = s ? pickStatNum(s, ["耗时秒"]) : null;
-    if (!streaming && durOnly !== null && durOnly > 0 && turnElapsedEl) {
-      turnElapsedEl.textContent = FMT.fmtDuration(durOnly);
-    }
+    // T-1797：两种模式的「已完成轮次」都不回显耗时 —— 去掉原「!streaming 时把服务端 耗时秒
+    //   写进 #turn-elapsed」的回填；运行中计时仍由 200ms updateTurnTimer 写入；
+    //   本轮耗时（耗时秒）仍保留在「会话统计」弹层明细里对账（detailed 可见）。
 
     // 截断才给 title（全文），没截断就不挂
     setClippedTip(document.getElementById("sb-activity-label"),
@@ -4628,6 +4704,9 @@ window.__lhTest = {
       setStreaming: setStreaming,
       // T-0571：状态栏渲染入口（行为/布局探针用：直接喂统计帧，不必真起服务端）
       renderStatusbar: renderStatusbar,
+      // T-1797：性能与用量展示分层（行为测试直接驱动模式切换/查询）
+      applyPerformanceUsage: applyPerformanceUsage,
+      currentPerformanceUsage: currentPerformanceUsage,
       renderPhase: renderPhase,
       renderContextUsage: renderContextUsage,
       sendMessage: sendMessage,

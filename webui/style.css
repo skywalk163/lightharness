@@ -2709,3 +2709,17 @@ html[data-transcript-view="verbose"] .tool-group-body { padding: 0; }
   max-width: 640px;
 }
 .think-preview[hidden] { display: none; }
+
+/* =====================================================================
+ * T-1797：性能与用量展示分层（performanceUsage）
+ *   data-performance-usage 由 settings.js applyEffective 写到 <html>；
+ *   app.js 已按模式设置 hidden / aria-disabled / 类名，这里补齐视觉一致。
+ *   compact：只保留输出速度（#turn-tps）与缓存命中率（#sb-cache）。
+ * ===================================================================== */
+html[data-performance-usage="compact"] #sb-total,
+html[data-performance-usage="compact"] #sb-usage-label > .sb-unit,
+html[data-performance-usage="compact"] #sb-activity-label .sb-num,
+html[data-performance-usage="compact"] #sb-activity-label .sb-sep:not(.sb-sep-tps),
+html[data-performance-usage="compact"] #ctx-usage { display: none; }
+html[data-performance-usage="compact"] .sb-pill.pu-compact { cursor: default; }
+html[data-performance-usage="compact"] .sb-pill.pu-compact:hover { background: transparent; }
