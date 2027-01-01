@@ -2682,3 +2682,44 @@ body {
 }
 .selection-actions .selection-action:hover { background: var(--bg-hover); }
 .selection-actions .selection-copy { color: var(--blue, #58a6ff); }
+
+/* =====================================================================
+ * T-1796：工作步骤展示（transcriptView）四模式
+ *   data-transcript-view 由 settings.js applyEffective 写到 <html>；
+ *   messages.js 已按模式设置元素的 hidden / 类名，这里补齐视觉一致性。
+ * ===================================================================== */
+html[data-transcript-view="compact"] .tool-summary { display: none; }
+html[data-transcript-view="compact"] .think-preview { display: none; }
+html[data-transcript-view="verbose"] .tool-group-head { display: none; }
+html[data-transcript-view="verbose"] .tool-group { border: 0; background: transparent; padding: 0; }
+html[data-transcript-view="verbose"] .tool-group-body { padding: 0; }
+.tool-group.tv-ungrouped .tool-group-head { display: none; }
+.tool-group.tv-ungrouped { border: 0; background: transparent; box-shadow: none; }
+.tool-flat-row { max-width: 88%; }
+.tool-flat-row .tool-flat { width: 100%; }
+.think-preview {
+  margin: 2px 0 0 28px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim, #8b949e);
+  opacity: .8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 640px;
+}
+.think-preview[hidden] { display: none; }
+
+/* =====================================================================
+ * T-1797：性能与用量展示分层（performanceUsage）
+ *   data-performance-usage 由 settings.js applyEffective 写到 <html>；
+ *   app.js 已按模式设置 hidden / aria-disabled / 类名，这里补齐视觉一致。
+ *   compact：只保留输出速度（#turn-tps）与缓存命中率（#sb-cache）。
+ * ===================================================================== */
+html[data-performance-usage="compact"] #sb-total,
+html[data-performance-usage="compact"] #sb-usage-label > .sb-unit,
+html[data-performance-usage="compact"] #sb-activity-label .sb-num,
+html[data-performance-usage="compact"] #sb-activity-label .sb-sep:not(.sb-sep-tps),
+html[data-performance-usage="compact"] #ctx-usage { display: none; }
+html[data-performance-usage="compact"] .sb-pill.pu-compact { cursor: default; }
+html[data-performance-usage="compact"] .sb-pill.pu-compact:hover { background: transparent; }

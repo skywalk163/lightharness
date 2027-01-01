@@ -2553,15 +2553,59 @@
     return null;
   }
 
+  // T-1797：性能与用量（performanceUsage）两模式白名单归一化。
+  //   合法 compact/detailed 原样；缺省/非法回落 detailed（与后端 解析性能与用量 同口径）。
+  function 归一化性能与用量(值) {
+    var s = String(值 == null ? "" : 值);
+    return s === "compact" ? "compact" : "detailed";
+  }
+
+  function 性能与用量属性(生效参数) {
+    var v = 生效参数 ? 生效参数["性能与用量"] : undefined;
+    return { 属性: "data-performance-usage", 值: 归一化性能与用量(v) };
+  }
+
+  function 当前性能与用量() {
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.getAttribute === "function") {
+        return 归一化性能与用量(document.documentElement.getAttribute("data-performance-usage"));
+      }
+    } catch (e) { /* 无 DOM 环境 → 默认 detailed */ }
+    return "detailed";
+  }
+
+  // T-1796：工作步骤展示（transcriptView）四模式白名单归一化。
+  //   合法 compact/standard/detailed/verbose 原样；缺省/非法回落 standard（与后端 解析工作步骤展示 同口径）。
+  function 归一化工作步骤展示(值) {
+    var s = String(值 == null ? "" : 值);
+    if (s === "compact" || s === "standard" || s === "detailed" || s === "verbose") return s;
+    return "standard";
+  }
+
+  function 工作步骤展示属性(生效参数) {
+    var v = 生效参数 ? 生效参数["工作步骤展示"] : undefined;
+    return { 属性: "data-transcript-view", 值: 归一化工作步骤展示(v) };
+  }
+
+  function 当前工作步骤展示() {
+    try {
+      if (typeof document !== "undefined" && document.documentElement &&
+          typeof document.documentElement.getAttribute === "function") {
+        return 归一化工作步骤展示(document.documentElement.getAttribute("data-transcript-view"));
+      }
+    } catch (e) { /* 无 DOM 环境 → 默认 standard */ }
+    return "standard";
+  }
+
   function 降级提示(生效参数) {
     var items = (生效参数 && Array.isArray(生效参数["降级项"])) ? 生效参数["降级项"] : [];
     var parts = [];
     // T-0639：降级项不是「功能没做完」，而是「设置已保存、界面不按它显示」。
     //   每条都给出用户看得见的影响；不再用「暂未落地」造成整个模块未完工的误判。
-    var 界面影响 = {
-      "工作步骤展示": "工具调用细节的展示暂无效果",
-      "性能与用量": "性能与用量的展示详细程度暂无效果"
-    };
+    // T-1796：工作步骤展示已真生效，移出本表；T-1797：性能与用量也已真生效，移出本表。
+    //   表清空后未列出的项仍走下方兜底文案；默认降级项为空数组时本函数返回 ""。
+    var 界面影响 = {};
     for (var i = 0; i < items.length; i++) {
       var it = String(items[i]);
       if (it === "语言") parts.push("英文文案未接入（降级项）");
@@ -2584,6 +2628,20 @@
     if (lt) root.setAttribute(lt.属性, lt.值);
     var lang = eff["语言"];
     if (lang === "zh" || lang === "en") root.setAttribute("data-lang", lang);
+    // T-1796：工作步骤展示模式落到根元素属性（messages.js/tool-card.js 统一从这里读）
+    var tv = 工作步骤展示属性(eff);
+    root.setAttribute(tv.属性, tv.值);
+    // 已渲染消息即时按新模式重应用（免刷新）；无 DOM 渲染模块时只落属性
+    if (G.Messages && typeof G.Messages.applyTranscriptView === "function") {
+      try { G.Messages.applyTranscriptView(tv.值); } catch (e) { /* 重应用失败不阻断设置应用 */ }
+    }
+    // T-1797：性能与用量展示模式落到根元素属性（app.js 统一从这里读）
+    var pu = 性能与用量属性(eff);
+    root.setAttribute(pu.属性, pu.值);
+    // 已渲染的统计/用量展示即时重渲染（app.js 暴露的展示钩子；无钩子时由 renderStatusbar 兜底同步）
+    if (G.LHPerformanceUsage && typeof G.LHPerformanceUsage.apply === "function") {
+      try { G.LHPerformanceUsage.apply(pu.值); } catch (e) { /* 重应用失败不阻断设置应用 */ }
+    }
     if (el.degrade) {
       var tip = 降级提示(eff);
       if (tip) { el.degrade.textContent = tip; el.degrade.hidden = false; }
@@ -2894,7 +2952,15 @@
     主题属性: 主题属性,
     字号变量: 字号变量,
     链接目标属性: 链接目标属性,
+    归一化工作步骤展示: 归一化工作步骤展示,
+    工作步骤展示属性: 工作步骤展示属性,
+    当前工作步骤展示: 当前工作步骤展示,
+    归一化性能与用量: 归一化性能与用量,
+    性能与用量属性: 性能与用量属性,
+    当前性能与用量: 当前性能与用量,
     降级提示: 降级提示,
+    // T-1796：直接驱动 applyEffective（node 判据用：消费 工作步骤展示 → 根元素属性 → 通知 Messages）
+    应用生效: applyEffective,
     组装键串: 组装键串,
     渲染快捷键目录: 渲染快捷键目录,
     // 三页渲染（消费 A/B/C 线契约形状；status ∈ ok|loading|unavailable）
