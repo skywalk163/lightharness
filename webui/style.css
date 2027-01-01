@@ -319,6 +319,39 @@ body {
   border-radius: 8px;
 }
 
+/* T-1799：失败轮文案（原因 + 下一步 + 默认折叠的详情） */
+.sys.failure-row {
+  border-radius: 8px;
+  line-height: 1.5;
+  padding: 8px 12px;
+}
+.sys.failure-row .failure-copy { display: inline-block; }
+.sys.failure-row .failure-detail-toggle {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 10px;
+  font-size: 12px;
+  color: var(--text);
+  background: rgba(88,166,255,.12);
+  border: 1px solid rgba(88,166,255,.4);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sys.failure-row .failure-detail-toggle:hover { background: rgba(88,166,255,.24); }
+.sys.failure-row .failure-detail {
+  margin-top: 6px;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: rgba(13,17,23,.35);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.sys.failure-row .failure-detail[hidden] { display: none; }
+
 /* T-0398：压缩提示条（与 .sys 同一套排版，只换色带，强调"这里上下文被收口了"） */
 .sys.compaction {
   color: var(--yellow);

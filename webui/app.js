@@ -453,6 +453,21 @@
     return div;
   }
 
+  // T-1799：失败轮统一走 failure-copy（原因 + 下一步；敏感诊断绝不回显）
+  var turnFailureShown = false;
+  function addFailure(code, diagnostic) {
+    if (window.Messages && Messages.addFailure) return Messages.addFailure(code, diagnostic);
+    var msg = "内部错误，发生未预期的问题；请重试，若持续出现请反馈。";
+    var el = addSystem(msg, true);
+    if (el && el.classList) el.classList.add("failure-row");
+    return el;
+  }
+  function inferFailureCode(info) {
+    if (window.Messages && Messages.inferFailureCode) return Messages.inferFailureCode(info);
+    if (window.FailureCopy && FailureCopy.inferFailureCode) return FailureCopy.inferFailureCode(info);
+    return "DRIVER_ERROR";
+  }
+
   // T-0623：黄色系统提示（"任务可能仍在执行"）。style.css 不在本卡改动范围，
   //   所以这里用内联色带；类名 .sys.warn 留给行为/静态断言识别，且绝不带 .error。
   function addWarn(text) {
@@ -981,9 +996,11 @@
     } else if (reason === "aborted") {
       addSystem("本轮已中止。", false);
     } else if (reason === "error") {
-      // T-0642：「本轮异常结束」对用户是黑话，读起来像「整个对话废了」。
-      // 明确说清：只是这一次模型调用的一轮结束，对话没断，重发/继续即可。
-      addSystem("本轮因模型调用失败而结束；对话未中断，可直接重发或发送「继续」。", true);
+      // T-1799：与错误帧同一 failureCopy 文案；错误帧已展示过本轮失败行时不重复追加。
+      if (turnFailureShown) { turnFailureShown = false; return; }
+      var statsReason = s["失败原因"] || s["错误信息"] || s.message || "";
+      var statsCode = s["失败码"] || s["错误码"] || "";
+      addFailure(inferFailureCode({ code: statsCode, message: statsReason }), statsReason);
     }
     // completed：正常完成，无需提示
   }
@@ -2301,6 +2318,17 @@
       if (Messages.setAssistantTail) Messages.setAssistantTail(row, m);
       Messages.endAssistant(row);
       row.classList.add("static");
+      // T-1799：历史回放的失败轮与实时失败行走同一 failureCopy 路径
+      var recState = String(m["状态"] != null ? m["状态"] : (m.status != null ? m.status : ""));
+      if (recState === "failed") {
+        var recReason = m["失败原因"] != null ? m["失败原因"] : (m.failureReason != null ? m.failureReason : "");
+        var recCode = m["失败码"] != null ? m["失败码"] : (m["失败代码"] != null ? m["失败代码"] : "");
+        var recIn = { code: recCode, type: "driver_error", message: recReason };
+        row = Messages.addFailure
+          ? Messages.addFailure(inferFailureCode(recIn), recReason)
+          : addFailure(inferFailureCode(recIn), recReason);
+        if (row && row.classList) row.classList.add("static");
+      }
     } else if (role === "tool-call") {
       var payload = parseJsonLoose(content);
       Messages.addToolCard({
@@ -3386,8 +3414,15 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
           if (errObj) {
             endThinking();
             if (currentBubble) { Messages.endAssistant(currentBubble); currentBubble = null; }
-            addSystem("驱动失败：" + ((errObj && (errObj.message || errObj["消息"])) ||
-              JSON.stringify(errObj)), true);
+            // T-1799：按失败码走本地化「原因 + 下一步」；原始诊断仅在规则允许时进折叠详情
+            var errMsg = (errObj && (errObj.message || errObj["消息"])) || JSON.stringify(errObj);
+            var errCodeIn = inferFailureCode({
+              code: errObj && (errObj.code || errObj["代码"]),
+              type: errObj && (errObj.type || errObj["类型"]),
+              message: errMsg
+            });
+            addFailure(errCodeIn, errMsg);
+            turnFailureShown = true;
             setStatus("down");
             return;
           }
@@ -3562,6 +3597,7 @@ if (turnElapsedEl) turnElapsedEl.textContent = "0.0s";
     var replay = !!(opts && opts.msgId);
     var text = isCommand ? overrideText : inputEl.value.trim();
     if (!text) return;
+    if (!replay) turnFailureShown = false;   // T-1799：新一轮重新记录失败行是否已展示
     // T-0841：用户真实发送（含运行中排队）进 ↑/↓ 历史；程序化回放（isCommand）不记
     if (!isCommand) recordSentHistory(text);
     // T-0490：统计帧已到（流在收尾）时点「继续」，服务端其实已经空闲；直接发新请求。
