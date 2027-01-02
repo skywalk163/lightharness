@@ -1,0 +1,170 @@
+# 纯光明实现 —— socket.light：光明内建 socket 模块（原生腿）
+#
+# 背景（R128 F 线）：stdlib/HTTP服务端.light、stdlib/流式.light 的 `导入 socket`
+# 在原生腿 NativeImportError —— 且**不是**解析不到，而是解析到了
+# `stdlib/lightpub/Socket.py`（Windows 大小写不敏感命中）并被「原生腿不加载 .py」
+# 拒载。本模块为原生腿提供同名的纯光明解析目标。
+#
+# 腿差异（诚实声明）：
+#   - Python 腿导入的是**真 Python socket**。实测（R128 F 线 §1）：`stdlib/` 下
+#     没有 `socket.py`（`_exists_exact` 精确匹配，lightpub/Socket.py 不算），
+#     钩子 `_STDLIB_MODULES` 分支直接 return None ⇒ CPython 拿到真模块，
+#     本 .light 对 Python 腿不可见，不会顶掉真 socket。
+#   - 原生腿的「模块」只能导出**段落（可调用）**，不能导出属性；本模块把
+#     AF_INET/SOCK_STREAM/… 做成**零参取值段**（同 sys.light 的 版本()/平台()），
+#     与 Python 的 `socket.AF_INET` 属性写法不同。
+#
+# 能力边界（不掩饰，只封 codegen 已暴露的内建）：
+#   - 可用：socket_create / socket_connect / socket_send / socket_recv /
+#     socket_close / socket_last_error / socket_last_error_code
+#     （codegen_typed.py:3342-3429，中文别名 创建socket/连接socket/… 同一分支）。
+#   - **⚠️ 内置调用一律用 ASCII 名**：实测中文别名里的 `接收socket`/`关闭socket`
+#     会被词法器切成「关键字 接收 / 关闭」+ `socket(...)`（`接收`/`关闭` 是光明
+#     关键字），编译期报 LambdaExpression / 未定义的段落。故段内一律写
+#     `socket_recv` / `socket_close` 等 ASCII 入口 —— 与 time.light 注 2
+#     「段内委托内建时直接调用运行时内建名」同一纪律。
+#   - ⚠️ 段名**不取** `接收`：光明里 `接收` 是通道收消息的关键字，实测
+#     `从 socket 导入 接收` 后写 `接收(fd, 64)` 编译期即报 LambdaExpression
+#     （R128 F 线实测 u3 探针）。故对外只给 `recv` / `读取`。同理
+#     selectors.light 不取 `等待`（await 关键字）。
+#   - **R147-A 更新（R131 漏登补登）**：bind / listen / accept / shutdown /
+#     set_nonblocking / get_peer_addr 已补齐——运行时 C 层早有
+#     `dv_socket_bind`/`dv_socket_listen`/`dv_socket_accept`/`dv_socket_shutdown`/
+#     `dv_socket_set_nonblocking`/`dv_socket_get_peer_addr`，本轮在 codegen
+#     `_gen_typed_builtin` 暴露为内建（ASCII 名 + 少量中文别名），本文件以 ASCII
+#     段名 bind/listen/accept/set_nonblocking/shutdown/get_peer_addr 转发。
+#     注意：仅补齐「门面可达」，**不等于** HTTP服务端 整体转可编——那还依赖
+#     accept 后的连接处理 / 非阻塞事件循环等上层（R128 F 线结论仍成立）。
+#   - **T-1126 更新**：socket 对象式 API（setsockopt/getsockopt/getpeername/
+#     getsockname/gettimeout/recvfrom/sendto/socketpair 等）已在 codegen/runtime
+#     全量补齐；本文件门面提供常量零参段与 socketpair 工厂。
+#
+# 命名纪律（同 time.light 注 1）：多模块合并进同一 codegen 时同名段落 →
+# LLVM 符号重定义。本模块对外只暴露 **ASCII 段名**（socket/AF_INET/…）与
+# 少量通用中文名（创建/连接/发送/接收/关闭/…）。中文通用名与 stdlib 其它
+# 模块的同名段落撞名的风险由「零 src/ 改动」约束下的最小面原则承担：
+# 这里只用 6 个中文名且均为网络语义，撞名面最小。
+
+# LH-15 / T-1126：socket 选项/协议常量整组透出（运行期按编译平台 C 头文件宏取值）。
+#   - 常量零参段一律委托原生内建 socket_常量("名") → runtime_typed.c::dv_socket_const
+#     使用 AF_INET/SOL_SOCKET/SO_RCVBUF/TCP_NODELAY 等宏，Windows/POSIX 真值不再写死；
+#     某平台不存在（如 Windows 的 AF_UNIX/SO_REUSEPORT）返回 -1，门面转 空(None)，
+#     与 Python 腿 getattr(socket, 名, None) 同口径。Python 腿仍导入真 Python socket。
+#   - T-1126 补齐 AF_UNIX / SO_RCVBUF / SO_SNDBUF / socketpair，配合 socket 对象式
+#     运行时 API 让 lightharness stdlib/套接字.light 的跨腿门面可用。
+导出 socket socketpair AF_INET AF_INET6 AF_UNIX SOCK_STREAM SOCK_DGRAM SOL_SOCKET SO_REUSEADDR
+导出 SO_REUSEPORT SO_KEEPALIVE SO_BROADCAST SO_RCVBUF SO_SNDBUF TCP_NODELAY IPPROTO_IP IPPROTO_TCP IPPROTO_UDP
+导出 创建 连接 发送 recv 读取 关闭 取错误 取错误码 设置接收超时
+# R147-A（R131 漏登补登）：服务端原语落地。C 层 dv_socket_bind/listen/accept/
+# shutdown/set_nonblocking/get_peer_addr + IR declare 早已就位，缺的只是 codegen
+# builtin 暴露——本轮补齐。段名用 ASCII（bind/listen/accept/…），与 Python socket
+# 方法同名且零中文关键字碰撞风险（沿用本文件 ASCII 纪律）。
+导出 bind listen accept set_nonblocking shutdown get_peer_addr
+
+段落 AF_INET():
+  返回 socket_常量("AF_INET")
+
+段落 AF_INET6():
+  返回 socket_常量("AF_INET6")
+
+段落 AF_UNIX():
+  设 值 为 socket_常量("AF_UNIX")
+  如果 值 < 0:
+    返回 空
+  返回 值
+
+段落 SOCK_STREAM():
+  返回 socket_常量("SOCK_STREAM")
+
+段落 SOCK_DGRAM():
+  返回 socket_常量("SOCK_DGRAM")
+
+段落 SOL_SOCKET():
+  返回 socket_常量("SOL_SOCKET")
+
+段落 SO_REUSEADDR():
+  返回 socket_常量("SO_REUSEADDR")
+
+段落 SO_REUSEPORT():
+  设 值 为 socket_常量("SO_REUSEPORT")
+  如果 值 < 0:
+    返回 空
+  返回 值
+
+段落 SO_KEEPALIVE():
+  返回 socket_常量("SO_KEEPALIVE")
+
+段落 SO_BROADCAST():
+  返回 socket_常量("SO_BROADCAST")
+
+段落 SO_RCVBUF():
+  返回 socket_常量("SO_RCVBUF")
+
+段落 SO_SNDBUF():
+  返回 socket_常量("SO_SNDBUF")
+
+段落 TCP_NODELAY():
+  返回 socket_常量("TCP_NODELAY")
+
+段落 IPPROTO_IP():
+  返回 socket_常量("IPPROTO_IP")
+
+段落 IPPROTO_TCP():
+  返回 socket_常量("IPPROTO_TCP")
+
+段落 IPPROTO_UDP():
+  返回 socket_常量("IPPROTO_UDP")
+
+段落 socket(域, 类型):
+  返回 socket_create(域, 类型)
+
+段落 socketpair(域, 类型):
+  返回 socket_create_pair(域, 类型)
+
+段落 创建(域, 类型):
+  返回 socket_create(域, 类型)
+
+段落 连接(描述符, 主机, 端口):
+  返回 socket_connect(描述符, 主机, 端口)
+
+段落 发送(描述符, 数据):
+  返回 socket_send(描述符, 数据)
+
+段落 recv(描述符, 最大字节):
+  返回 socket_recv(描述符, 最大字节)
+
+段落 读取(描述符, 最大字节):
+  返回 socket_recv(描述符, 最大字节)
+
+段落 关闭(描述符):
+  返回 socket_close(描述符)
+
+段落 设置接收超时(描述符, 秒):
+# L-194③：给套接字设接收超时（秒，整型）；原生腿 recv 默认阻塞无超时，
+# keep-alive 沉默对端会永久挂起，设超时后 recv 超时返回、调用方得以退出。
+  返回 socket_set_recv_timeout(描述符, 秒)
+
+# ---- R147-A：服务端原语（R131 漏登补登）----
+段落 bind(描述符, 主机, 端口):
+  返回 socket_bind(描述符, 主机, 端口)
+
+段落 listen(描述符, 容量):
+  返回 socket_listen(描述符, 容量)
+
+段落 accept(描述符):
+  返回 socket_accept(描述符)
+
+段落 set_nonblocking(描述符, 开关):
+  返回 socket_set_nonblocking(描述符, 开关)
+
+段落 shutdown(描述符, 方式):
+  返回 socket_shutdown(描述符, 方式)
+
+段落 get_peer_addr(描述符):
+  返回 socket_get_peer_addr(描述符)
+
+段落 取错误():
+  返回 socket_last_error()
+
+段落 取错误码():
+  返回 socket_last_error_code()

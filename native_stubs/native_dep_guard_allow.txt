@@ -1,0 +1,7 @@
+# T-1871 / D8-D13 原生依赖门禁永久白名单（只允许不在原生执行路径上的模块）
+# 口径：native 解析顺序 native_stubs → src → lightharness/stdlib → light-merge/stdlib；
+# 下列模块只出现在 light-merge/stdlib/进程树.light 这一 canonical 被遮蔽副本中；
+# 原生执行路径上 native_stubs/进程树.light 是 fail-closed 降级桩（degraded，不计清零，
+# 已从 M4“照常运行”剔除）。若未来启用真实原生进程树实现替代该桩，必须移除本白名单。
+codecs   # canonical stdlib/进程树.light（被 native_stubs/进程树.light 遮蔽；fail-closed degrade）
+ctypes   # canonical stdlib/进程树.light（被 native_stubs/进程树.light 遮蔽；fail-closed degrade）
