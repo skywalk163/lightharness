@@ -94,3 +94,17 @@
 - 结论：**未发布**。四平台 `release=blocked` 保持；Linux 原生 try 栈泄漏崩溃（T-1274 定位，
   light T-1279 已修复）已解除，待各平台签名/公证和真实 LLM API 验收后重新签核，不伪造已签名、
   已公证、已发布状态。
+
+
+## 8. ADR-4E / T-1879 无 Python 验收门禁状态（2027-01-02）
+
+- [ ] **M4a（blocked，未通过）**：D12 过渡发布链构建机重建原生产物失败（`examples/运行Web服务器.light` 闭包 175 模块，`asyncio`/`unicodedata` Python 生态依赖 + `事件循环` unresolved；`NativeImportError`，rc=2，无新产物/未复用旧哈希）；原生产物 agent-loop/工具注册/文件读写搜索编辑/HTTP/TLS/会话持久化/静态核心插件/外部动态插件冒烟未执行；
+- [ ] **静态核心插件原生接线**：ADR-3H §4 遗留 `build_native_release.py native_leg_paths` 未含 lightplugin 插件源码，待集成负责人接线；
+- [ ] **原生外部动态插件**：ADR-3H §2/§4 原生动态加载未实现（仅能力声明/可读错误），待原生装载桥；
+- [x] **命令执行类沙箱**：显式登记为 native_stubs fail-closed **degraded** 桩，`counted_as_normal_run=false`，不混入照常运行；
+- [x] **D10 预算核对**：产品源文件 10 文件/290 行 ≤ 10/500（基线 `6bb67e6e`，不含生成标准库同步；旁路计数见报告）；
+- [x] **无 Python 镜像 shim 反跑自检**：sanitized PATH shim 命中 exit 97；源码腿 `运行.py` 被拦截（rc=97）；原生产物零命中因无产物记 `unverified`（不虚报 0）；真实干净容器/独立机未验证；
+- [x] **2F 范围收窄记录**：覆盖率 354/394=89.85%，full_coverage=false，M4 范围按 ADR-2F 显式收窄；
+- [ ] **M4b 真实 LLM API：pending**（缺全部 API key/.env；不得用 mock 冒充；具备 key 后补脱敏真实请求记录）；
+- [ ] 签名/公证：blocked（凭据缺失，发布治理项）；发布状态保持未发布/blocked；
+- 证据：`reports/light_indep/4e_m4_report.json`、`docs/独立化/ADR-4E-lightharness无Python验收.md`、`scripts/indep_verify_m4.py --check-report`。

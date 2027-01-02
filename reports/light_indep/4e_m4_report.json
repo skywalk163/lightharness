@@ -1,0 +1,704 @@
+{
+  "schema": "light.indep.4e_m4_report/v1",
+  "task": "T-1879",
+  "adr": "ADR-4E",
+  "generated_at": "2027-01-02T11:54:20+00:00",
+  "repo": "lightharness",
+  "commit": "0d11908703a44fc46da9487c474bc88aa0599f36",
+  "branch": "task/T-1879",
+  "platform": {
+    "system": "Darwin",
+    "machine": "x86_64",
+    "release": "21.6.0"
+  },
+  "python_version": "3.14.7",
+  "light_root": "/private/tmp/light_origin_main",
+  "light_compiler_compat_flag": true,
+  "d10_budget": {
+    "rule": {
+      "files_max": 10,
+      "lines_max": 500,
+      "source": "ADR-0G（D10 定稿），不含生成的标准库同步"
+    },
+    "baseline": "6bb67e6e12e7de65de013a14369559ab28db6c34",
+    "baseline_available": true,
+    "scope": "产品源文件：src/**.light + native_stubs/*.light + native_stubs/*.txt + 运行.py",
+    "files_changed": 10,
+    "lines_changed": 290,
+    "added": 260,
+    "deleted": 30,
+    "within_budget": true,
+    "product_files": [
+      {
+        "path": "native_stubs/native_dep_guard_allow.txt",
+        "added": 7,
+        "deleted": 0,
+        "lines": 7
+      },
+      {
+        "path": "native_stubs/降级能力.light",
+        "added": 32,
+        "deleted": 0,
+        "lines": 32
+      },
+      {
+        "path": "src/_动态加载.light",
+        "added": 14,
+        "deleted": 2,
+        "lines": 16
+      },
+      {
+        "path": "src/web服务器.light",
+        "added": 22,
+        "deleted": 4,
+        "lines": 26
+      },
+      {
+        "path": "src/原生入口.light",
+        "added": 4,
+        "deleted": 2,
+        "lines": 6
+      },
+      {
+        "path": "src/插件启停.light",
+        "added": 11,
+        "deleted": 0,
+        "lines": 11
+      },
+      {
+        "path": "src/插件安装.light",
+        "added": 22,
+        "deleted": 1,
+        "lines": 23
+      },
+      {
+        "path": "src/沙箱_bwrap.light",
+        "added": 38,
+        "deleted": 12,
+        "lines": 50
+      },
+      {
+        "path": "src/沙箱探测.light",
+        "added": 0,
+        "deleted": 1,
+        "lines": 1
+      },
+      {
+        "path": "src/生产挂载.light",
+        "added": 110,
+        "deleted": 8,
+        "lines": 118
+      }
+    ],
+    "excluded_generated_manifests": {
+      "files": 3,
+      "lines": 1165,
+      "items": [
+        {
+          "path": "native_stubs/3g2_manifests.json",
+          "added": 432,
+          "deleted": 0,
+          "lines": 432
+        },
+        {
+          "path": "native_stubs/d8_stdlib_manifest.json",
+          "added": 637,
+          "deleted": 0,
+          "lines": 637
+        },
+        {
+          "path": "native_stubs/dual_track_snapshot.json",
+          "added": 58,
+          "deleted": 38,
+          "lines": 96
+        }
+      ]
+    },
+    "excluded_stdlib_sync": {
+      "files": 24,
+      "lines": 7345,
+      "note": "T-1871 D8 生成标准库同步，按 D10 明确排除"
+    },
+    "outside_budget_tooling_docs_tests": {
+      "files": 11,
+      "lines": 1910,
+      "items": [
+        {
+          "path": "docs/DSH插件直用.md",
+          "added": 13,
+          "deleted": 1,
+          "lines": 14
+        },
+        {
+          "path": "docs/native_runtime_boundaries.md",
+          "added": 31,
+          "deleted": 7,
+          "lines": 38
+        },
+        {
+          "path": "docs/插件开发指南.md",
+          "added": 25,
+          "deleted": 0,
+          "lines": 25
+        },
+        {
+          "path": "docs/独立化/ADR-3C2b-lightharness-TLS门面.md",
+          "added": 136,
+          "deleted": 0,
+          "lines": 136
+        },
+        {
+          "path": "docs/独立化/ADR-3G2-依赖清零与D8D13同步.md",
+          "added": 170,
+          "deleted": 0,
+          "lines": 170
+        },
+        {
+          "path": "docs/独立化/ADR-3H-动态加载分层.md",
+          "added": 70,
+          "deleted": 0,
+          "lines": 70
+        },
+        {
+          "path": "scripts/check_stdlib_drift.py",
+          "added": 176,
+          "deleted": 0,
+          "lines": 176
+        },
+        {
+          "path": "scripts/gen_static_plugin_mount.py",
+          "added": 175,
+          "deleted": 0,
+          "lines": 175
+        },
+        {
+          "path": "tests/test_light_indep_3c2b.py",
+          "added": 470,
+          "deleted": 0,
+          "lines": 470
+        },
+        {
+          "path": "tests/test_light_indep_3g2.py",
+          "added": 384,
+          "deleted": 0,
+          "lines": 384
+        },
+        {
+          "path": "tests/test_light_indep_3h.py",
+          "added": 252,
+          "deleted": 0,
+          "lines": 252
+        }
+      ]
+    },
+    "methodology_note": "若把文档/测试/工具脚本（tooling 项）也计入，文件数与行数会超 D10 上限；0G 预算表面向产品运行文件（含其计划的 runner/源文件），本报告按产品源文件口径判定并在风险中披露。"
+  },
+  "guard_closure": {
+    "light_root": "/private/tmp/light_origin_main",
+    "guard_entry": {
+      "status": "passed",
+      "command": "/Users/skywalk/Library/Application Support/Doubao/sandbox_runtime/bases/48ab095c4d2616534fe16970f2c4b971/bin/python3 /private/tmp/light_origin_main/tools/ci/native_dep_guard.py --entry src/总入口.light --root /private/tmp/light_origin_main --extra-search native_stubs --allow native_stubs/native_dep_guard_allow.txt --json",
+      "exit_code": 0,
+      "ok": true,
+      "closure_light_count": 133,
+      "python_dependencies": [],
+      "unresolved": []
+    },
+    "build_entry": {
+      "status": "failed",
+      "command": "/Users/skywalk/Library/Application Support/Doubao/sandbox_runtime/bases/48ab095c4d2616534fe16970f2c4b971/bin/python3 /private/tmp/light_origin_main/tools/ci/native_dep_guard.py --entry examples/运行Web服务器.light --root /private/tmp/light_origin_main --extra-search native_stubs --allow native_stubs/native_dep_guard_allow.txt --json",
+      "exit_code": 1,
+      "ok": false,
+      "closure_light_count": 175,
+      "python_dependencies": [
+        {
+          "module": "asyncio",
+          "allowed": false,
+          "points": 1,
+          "references": [
+            {
+              "file": "src/异步代理.light",
+              "line": 29,
+              "text": "导入 asyncio"
+            }
+          ]
+        },
+        {
+          "module": "unicodedata",
+          "allowed": false,
+          "points": 1,
+          "references": [
+            {
+              "file": "src/会话搜索.light",
+              "line": 21,
+              "text": "从 unicodedata 导入 normalize, category"
+            }
+          ]
+        }
+      ],
+      "unresolved": [
+        {
+          "module": "事件循环",
+          "allowed": false,
+          "points": 1,
+          "references": [
+            {
+              "file": "src/重试.light",
+              "line": 26,
+              "text": "从 事件循环 导入 事件循环"
+            }
+          ]
+        }
+      ]
+    },
+    "closure_delta": 42,
+    "finding": "T-1871 守卫只测 src/总入口.light；D12 构建入口 examples/运行Web服务器.light 闭包更大，新增 Python 生态依赖 asyncio / unicodedata（web服务器→异步代理/会话搜索），另有未解析模块事件循环。"
+  },
+  "d12_native_build": {
+    "status": "blocked",
+    "command": "/Users/skywalk/Library/Application Support/Doubao/sandbox_runtime/bases/48ab095c4d2616534fe16970f2c4b971/bin/python3 scripts/build_native_release.py --build --out-dir /var/folders/tw/f916n7l569dbx1xqr67fx8x80000gp/T/lh_m4_build_jpecgc7j --json",
+    "exit_code": 2,
+    "light_root": "/private/tmp/light_origin_main",
+    "artifact": null,
+    "artifact_sha256": null,
+    "artifact_bytes": null,
+    "reused_old_artifact_hash": false,
+    "error_kind": "python_ecosystem_import",
+    "error_line": "错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。",
+    "blocking_file": "会话搜索",
+    "blocking_module": "unicodedata",
+    "stderr_tail": "错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。\n  可选路径：\n    1) 改用 --backend src（解释后端，支持导入 Python 模块）；\n    2) 为 'unicodedata' 提供同名纯光明门面（.light）（放到项目 stdlib/ 或 LIGHT_PATH，或复用 light-merge/stdlib 同名门面）；\n    3) 或用降级桩（接口同形、能力降级，零 Python 导入）替代后放项目 stdlib/ 或 LIGHT_PATH 前置。\n请检查 LIGHT_MERGE=/private/tmp/light_origin_main、LIGHT_CLANG=/usr/bin/clang、clang=/usr/bin/clang（Apple clang version 14.0.0 (clang-1400.0.29.202)）以及 light 编译器输出",
+    "reason": "D12 过渡发布链在构建机重建原生产物失败；未产出新产物，不复用旧产物哈希。"
+  },
+  "clean_env_shim": {
+    "image_kind": "sanitized_path_python_shim",
+    "real_clean_container_or_os_verified": false,
+    "shim_dir": "/var/folders/tw/f916n7l569dbx1xqr67fx8x80000gp/T/lh_m4_clean_gwz0p3m2/shims",
+    "clean_bin": "/var/folders/tw/f916n7l569dbx1xqr67fx8x80000gp/T/lh_m4_clean_gwz0p3m2/clean-bin",
+    "shim_names": [
+      "python",
+      "python3",
+      "py"
+    ],
+    "clean_tools_linked": [
+      "sh",
+      "env",
+      "cat",
+      "printf",
+      "echo",
+      "ls",
+      "pwd",
+      "mkdir",
+      "rm",
+      "cp",
+      "mv",
+      "true",
+      "false",
+      "uname",
+      "date",
+      "dirname",
+      "basename"
+    ],
+    "clean_tools_missing": [],
+    "host_system_dirs_in_path": false,
+    "shim_selftest": {
+      "command": "python3 -c print(1)",
+      "expected_exit_code": 97,
+      "exit_code": 97,
+      "hits": 1,
+      "status": "passed"
+    },
+    "source_runner_control": {
+      "command": "python3 运行.py examples/运行Web服务器.light -- --cli --help",
+      "exit_code": 97,
+      "shim_hits": 1,
+      "status": "blocked_by_shim",
+      "note": "运行.py 是 Python 过渡适配层，按 ADR-0G 不得作为无 Python 通过证据"
+    },
+    "native_artifact_run": {
+      "status": "unverified",
+      "exit_code": null,
+      "shim_hits": null,
+      "reason": "D12 原生构建阻断，无新原生产物可运行；shim 零命中数不适用，不虚报 0。"
+    },
+    "tmp_dir": "/var/folders/tw/f916n7l569dbx1xqr67fx8x80000gp/T/lh_m4_clean_gwz0p3m2"
+  },
+  "capability_matrix": {
+    "agent_loop": {
+      "command": "./lightharness-darwin-x64 --cli --help（agent-loop 本地 mock 路径）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build",
+      "note": "源码腿 agent-loop 不作为无 Python 证据；原生构建未产出"
+    },
+    "tool_registry": {
+      "command": "./lightharness-darwin-x64 --cli --help（工具注册表挂载+冲突检查）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "file_read": {
+      "command": "./lightharness-darwin-x64 --cli（读取临时工作区文件）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "file_write": {
+      "command": "./lightharness-darwin-x64 --cli（写入临时工作区文件）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "file_search": {
+      "command": "./lightharness-darwin-x64 --cli（搜索临时工作区文件）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "file_edit": {
+      "command": "./lightharness-darwin-x64 --cli（编辑临时工作区文件）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "http_tls_local": {
+      "command": "./lightharness-darwin-x64（本地 mock + 本地 TLS 端点）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build",
+      "native_landing": {
+        "T-1867": "POSIX mbedTLS 接线已合入 light origin/main",
+        "T-1868": "TLS健康字段/门面已合入 lightharness",
+        "runtime_verified": false
+      }
+    },
+    "static_core_plugins": {
+      "command": "./lightharness-darwin-x64 --cli（静态核心插件挂载）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build",
+      "implementation_gap": "ADR-3H §4：scripts/build_native_release.py 的 native_leg_paths 未包含 lightplugin 插件源码目录，原生产物静态核心插件尚未接线"
+    },
+    "external_dynamic_plugins": {
+      "command": "./lightharness-darwin-x64 --cli（外部 .light 动态插件 fixture）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build",
+      "implementation_gap": "ADR-3H §2/§4：原生腿未实现动态模块装载/符号解析桥，仅有能力声明与可读错误；源码腿正例不计入无 Python"
+    },
+    "session_persistence": {
+      "command": "./lightharness-darwin-x64 --cli（会话落盘 sessions/_index.json + jsonl）",
+      "attempted": false,
+      "status": "blocked",
+      "output": "未执行：D12 原生构建阻断（错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。），无新原生产物",
+      "blocked_by": "d12_native_build"
+    },
+    "command_sandbox": {
+      "command": "命令执行类沙箱回归（native_stubs fail-closed 桩）",
+      "attempted": false,
+      "status": "degraded",
+      "output": "显式登记为 degraded 桩：沙箱统一/探测/进程树等 native_stubs 不提供真实原生沙箱执行，不计入照常运行",
+      "counted_as_normal_run": false,
+      "excluded_from_m4_normal": true,
+      "stub_modules": [
+        "沙箱统一",
+        "沙箱探测",
+        "沙箱_bwrap",
+        "沙箱_freebsd",
+        "沙箱_seatbelt",
+        "沙箱_windows",
+        "进程树"
+      ],
+      "blocked_by": "2f_scope_narrowing_D13"
+    }
+  },
+  "m4a": {
+    "status": "blocked",
+    "gate_passed": false,
+    "claim": "未通过：D12 原生构建阻断且静态核心插件/原生动态加载/沙箱存在明确缺口，按 2F 收窄如实记录，不伪造通过",
+    "blockers": [
+      "D12 原生构建未产出新产物：错误: 原生编译失败（platform=darwin-x64，entry=examples/运行Web服务器.light）：NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'，原生腿不加载 Python 生态模块：原生运行时是纯 C（src/llvm/runtime_typed.c，不嵌 CPython），没有 Python 互操作，也没有可链接的 Python 符号。",
+      "构建入口依赖守卫失败：examples/运行Web服务器.light 闭包 175 个，Python 依赖 asyncio/unicodedata，未解析 事件循环",
+      "静态核心插件未接入原生构建（ADR-3H）",
+      "原生外部动态加载未实现（ADR-3H）",
+      "命令执行沙箱为 degraded 桩，显式不算照常运行"
+    ],
+    "required_capabilities": [
+      "agent_loop",
+      "tool_registry",
+      "file_read",
+      "file_write",
+      "file_search",
+      "file_edit",
+      "http_tls_local",
+      "static_core_plugins",
+      "external_dynamic_plugins",
+      "session_persistence",
+      "command_sandbox"
+    ],
+    "degraded_not_counted": [
+      "command_sandbox"
+    ]
+  },
+  "m4b": {
+    "status": "pending",
+    "api_keys_present": {
+      "OPENAI_API_KEY": false,
+      "ANTHROPIC_API_KEY": false,
+      "LIGHTHARNESS_API_KEY": false,
+      "HARNESS_API_KEY": false,
+      "DEEPSEEK_API_KEY": false
+    },
+    "dotenv_present": false,
+    "missing_environment": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "LIGHTHARNESS_API_KEY",
+      "HARNESS_API_KEY",
+      "DEEPSEEK_API_KEY"
+    ],
+    "reason": "当前环境未设置任何真实 LLM API key（且无有效 .env）：缺 OPENAI_API_KEY, ANTHROPIC_API_KEY, LIGHTHARNESS_API_KEY, HARNESS_API_KEY, DEEPSEEK_API_KEY；按 M4b 环境门禁显式 pending，不用 mock 冒充真实 API 验收。",
+    "mock_used_as_real_api": false,
+    "mock_not_counted_as_real_api": true,
+    "signing_notarization": {
+      "signing": "blocked",
+      "notarization": "blocked",
+      "note": "签名/公证凭据缺失属发布治理项单列，不阻断 M4b pending 判定"
+    }
+  },
+  "scope_2f": {
+    "status": "loaded",
+    "source": "light:/private/tmp/light_origin_main/reports/light_indep/2f_closure_report.json",
+    "schema": "light.indep.2f_closure_report/v1",
+    "task": "T-1859",
+    "coverage_totals": {
+      "total_items": 394,
+      "supported": 354,
+      "partial": 26,
+      "missing": 14,
+      "supported_pct": 89.85,
+      "full_coverage": false
+    },
+    "supported_pct": 89.85,
+    "full_coverage": false,
+    "claim": "覆盖率不足 100%（静态覆盖或闭包编译未达 100%），M4 范围已显式收窄；不得宣称“完整通过”",
+    "m4_scope_narrowed": true,
+    "reason": "静态覆盖 354/394 （89.85%），闭包独立 IR 探测 53/133 可编、80 个有缺口且 100% 全部可 parse；覆盖率不足 100%，按 ADR-2F 显式收窄 M4 范围，不写“完整通过”。",
+    "m4_in_scope": [
+      "guard 闭包当前实测 133 个 .light 全部可 parse（计划卡口径 131，差值 2 如实记录）",
+      "独立 IR 探测可编模块清单（53 个，见 compiled_modules）",
+      "ADR-2F 已补齐的高频内建别名白名单（src/indep/lang_support.py:BUILTIN_ALIASES）",
+      "known_issues R135-A 语义分析器不纳入独立编译器（仅 src 语义告警路径）",
+      "--backend src 对拍基线用例不回归（conformance_cases 5 项含负例）"
+    ],
+    "m4_out_of_scope_or_followup": [
+      "80 个模块的独立 IR 探测缺口（以 unresolved_imported_symbol 为主，需闭包工程依赖解析/编译；另有暂不支持语法/内建与 RecursionError 守护缺口）",
+      "Python 生态依赖：['codecs', 'ctypes', 'shutil', 'tempfile']（原生腿不加载 Python 生态，D1/D7 设计边界）",
+      "高频未支持内建（见 2f_lang_coverage.json high_frequency_gaps / src/indep/lang_support.py KNOWN_UNREGISTERED_BUILTINS）",
+      "全闭包工程可执行产物/运行语义对拍与上游 lightharness 全量业务测试，超出本卡 131 模块解析/编译探测范围"
+    ],
+    "parse_probe": {
+      "all_guard_parse_ok": true,
+      "guard_files_total": 133,
+      "guard_parsed_ok": 133,
+      "guard_parse_failed": 0
+    },
+    "compile_probe": {
+      "guard_files_total": 133,
+      "compiled_count": 53,
+      "gap_count": 80,
+      "compiled_pct": 39.85
+    }
+  },
+  "d8_d13": {
+    "manifests_3g2": {
+      "guard_manifest": {
+        "ok": true,
+        "closure_light_count": 132,
+        "python_dependencies": [],
+        "unresolved": []
+      },
+      "native_leg_closure_manifest": {
+        "closure_light_count": 129,
+        "python_dependencies": [],
+        "unresolved": []
+      },
+      "stub_dispositions": [
+        {
+          "module": "沙箱统一",
+          "file": "native_stubs/沙箱统一.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 降级桩，无真实原生沙箱执行能力；从 M4 照常运行剔除"
+        },
+        {
+          "module": "沙箱探测",
+          "file": "native_stubs/沙箱探测.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "探测固定返回不可用；从 M4 照常运行剔除"
+        },
+        {
+          "module": "沙箱_bwrap",
+          "file": "native_stubs/沙箱_bwrap.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 桩，不执行真实 bwrap；从 M4 照常运行剔除"
+        },
+        {
+          "module": "沙箱_freebsd",
+          "file": "native_stubs/沙箱_freebsd.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 桩，不执行真实 jail；从 M4 照常运行剔除"
+        },
+        {
+          "module": "沙箱_seatbelt",
+          "file": "native_stubs/沙箱_seatbelt.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 桩，不执行真实 seatbelt；从 M4 照常运行剔除"
+        },
+        {
+          "module": "沙箱_windows",
+          "file": "native_stubs/沙箱_windows.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 桩，不执行真实 Windows ACL token；从 M4 照常运行剔除"
+        },
+        {
+          "module": "进程树",
+          "file": "native_stubs/进程树.light",
+          "status": "degraded",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "fail-closed 桩（killpg 抛错）；canonical stdlib/进程树.light 的 codecs/ctypes 属被遮蔽非执行路径白名单；从 M4 照常运行剔除"
+        },
+        {
+          "module": "gate0/ssl",
+          "file": "native_stubs/gate0/ssl.light",
+          "status": "deprecated_degraded_stub",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "仅 Gate0 回环明文的旧 ssl 桩；T-1868/3C2b 后 TLS 生产路径走 3C2a mbedTLS/Schannel 门面，本桩不再计入生产清零与 M4"
+        },
+        {
+          "module": "gate0/codecs",
+          "file": "native_stubs/gate0/codecs.light",
+          "status": "deprecated_degraded_stub",
+          "m4_normal_run": false,
+          "counted_as_cleared": false,
+          "reason": "仅 Gate0 UTF-8 增量解码最小桩；生产路径由纯光明 UTF8增量解码器/canonical 模块承接，本桩不计清零并从 M4 剔除"
+        }
+      ],
+      "m4_normal_run_excluded": [
+        "沙箱统一",
+        "沙箱探测",
+        "沙箱_bwrap",
+        "沙箱_freebsd",
+        "沙箱_seatbelt",
+        "沙箱_windows",
+        "进程树",
+        "gate0/ssl",
+        "gate0/codecs"
+      ]
+    },
+    "d8_stdlib": {
+      "canonical_ref": "origin/main@8e225266a0d3cda21a373385d400609a65cd21a7",
+      "summary": {
+        "lh_light_files": 119,
+        "synced": 29,
+        "fork": 90,
+        "deferred": 12
+      },
+      "synced": 29,
+      "fork": 90,
+      "deferred": 12
+    }
+  },
+  "stage3_dependencies": {
+    "T-1867": {
+      "item": "ADR-3C2a POSIX mbedTLS 生产 TLS 接线",
+      "status": "landed_in_light_origin_main",
+      "evidence": {
+        "schema": "light.indep.3c2_tls_report/v1",
+        "backend": {
+          "posix": "mbedTLS",
+          "windows": "Schannel"
+        },
+        "platform": {
+          "os": "macos",
+          "arch": "x86_64",
+          "python": "3.14.7",
+          "clang": "Apple clang (CommandLineTools)"
+        }
+      }
+    },
+    "T-1868": {
+      "item": "ADR-3C2b lightharness TLS 门面原生适配与健康字段",
+      "status": "landed_in_lightharness_main",
+      "evidence": "docs/独立化/ADR-3C2b-lightharness-TLS门面.md + tests/test_light_indep_3c2b.py"
+    },
+    "T-1869": {
+      "item": "ADR-3F L4 显式开关",
+      "status": "landed_in_light_origin_main",
+      "evidence": "lightharness/lightplugin 源码 0 处 L4 块（0C 口径）；原生腿不静默回退 Python"
+    },
+    "T-1871": {
+      "item": "ADR-3G2 依赖清零 + D8/D13 标准库与 native_stubs 同步",
+      "status": "landed_but_guard_entry_only",
+      "evidence": "src/总入口.light guard 133/133 ok；D12 构建入口 examples/运行Web服务器.light 闭包 175 暴露 asyncio/unicodedata，见 guard_closure"
+    },
+    "T-1873": {
+      "item": "ADR-3H 动态加载分层",
+      "status": "partial_source_leg_only_native_gaps",
+      "evidence": "源码腿静态核心插件/外部动态插件通过；原生静态插件接线缺失、原生动态加载未实现（ADR-3H §4）"
+    },
+    "T-1878": {
+      "item": "ADR-4D lightplugin 回归 76/77/163 + Python 运行桥分类",
+      "status": "done_pending_lightplugin_merge",
+      "evidence": "lightplugin task/T-1878 已完成 76/77/163 口径冻结（已 hive submit，待 lightplugin 主线合入）；运行桥兼容 3 插件/8 工具不计入无 Python 通过，纯光明候选 74 条/155 工具"
+    }
+  },
+  "unverified": [
+    "客户干净机（真实无 Python/无 clang 容器或独立机）运行 lightharness 原生产物：未验证（无新产物）",
+    "原生产物 agent-loop/工具注册/文件读写搜索编辑/HTTP/TLS/会话持久化/静态核心插件/外部动态插件冒烟：blocked 未执行",
+    "真实 LLM API 验收：pending（缺 API key 环境）",
+    "签名/公证：blocked（凭据缺失，发布治理项）",
+    "linux-x64 / windows-x64 / darwin-arm64 原生产物：未验证（仅构建机 darwin-x64 尝试且失败）"
+  ],
+  "remaining_gaps": [
+    "build_native_release.py 入口 examples/运行Web服务器.light 闭包含 Python 生态依赖 unicodedata（src/会话搜索.light:21）与 asyncio（src/异步代理.light:29），且 unresolved 事件循环（src/重试.light:26）；D12 原生编译被 NativeImportError 阻断。",
+    "2F 覆盖率 354/394=89.85%，full_coverage=false；guard 闭包 133 可 parse 但单独 IR 可编仅 53/133；M4 范围按 ADR-2F 显式收窄。",
+    "ADR-3H 遗留：build_native_release.py native_leg_paths 未包含 lightplugin 插件源码，原生产物静态核心插件未接线；原生腿外部动态 .light 加载未实现。",
+    "命令执行沙箱仍为 native_stubs fail-closed degraded 桩（沙箱统一/探测/进程树），不计入照常运行。",
+    "D10 预算按产品源文件口径 10 文件/290 行在限内；若将工具脚本/测试/文档也计入会超 10 文件/500 行（见 d10_budget）。",
+    "T-1878 lightplugin 回归在 task/T-1878 已完成但验证时尚未合入 lightplugin main（lightplugin 主线尚未合并）。"
+  ],
+  "patch_recommendations": [
+    "为 unicodedata 提供纯光明原生门面（normalize/category 最小实现或改用原生字符串归一化），并让 异步代理 不再直接导入 asyncio（改用 lightharness 纯光明事件循环/协程适配），再重跑 D12 构建。",
+    "修复编译器闭包缺口（事件循环/时区偏移等 2F 缺口），确保构建入口 examples/运行Web服务器.light 全闭包可编译。",
+    "按 ADR-3H §5，把 lightplugin 插件源码或静态注册模块加入 build_native_release.py 的 native_leg_paths，并用 scripts/gen_static_plugin_mount.py --check 防漂移。",
+    "提供原生动态插件装载桥（dlopen/符号解析或随包私有编译服务）后再验外部动态插件；沙箱需真实原生实现后才能从 degraded 移出。",
+    "具备 API key 环境时补做 M4b 真实 LLM API 冒烟（脱敏记录），不可用 mock 结果替代。"
+  ],
+  "self_validation": {
+    "ok": true,
+    "errors": []
+  }
+}

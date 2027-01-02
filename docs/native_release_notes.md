@@ -191,3 +191,16 @@
 `docs/native_phase3_distribution.md`、`docs/native_phase4_gates.md`、
 `docs/native_phase4_diagnostics.md`、`docs/native_benchmark_report.md`、
 `scripts/build_native_release.py`。
+
+
+## 6. ADR-4E / T-1879 M4a-M4b 无 Python 验收状态（2027-01-02）
+
+- **M4a：blocked（gate_passed=false，未通过门禁，不伪造通过）**。在构建机 darwin-x64（Apple clang 14 / light origin/main 含 T-1243 兼容开关）按 D12 复用 `scripts/build_native_release.py --build` 重建原生产物失败（rc=2，无新产物、不复用旧哈希）：
+  `NativeImportError: '会话搜索' 导入了 Python 生态/标准库模块 'unicodedata'`。
+  T-1871 守卫只覆盖 `src/总入口.light`（133 模块/0 Python 依赖），D12 构建入口 `examples/运行Web服务器.light` 闭包 175 模块，经 `web服务器` 额外引入 `asyncio`（`src/异步代理.light:29`）与 `unicodedata`（`src/会话搜索.light:21`），并有未解析模块 `事件循环`（`src/重试.light:26`）。
+- 2F 覆盖收窄：静态覆盖 354/394=89.85%，`full_coverage=false`；133 模块全部可 parse，单模块独立 IR 可编 53/133（缺口 80）；按 ADR-2F 收窄 M4 范围，不宣称完整通过。
+- 无 Python 镜像：本机为 sanitized PATH + Python shim 模拟（未验证真实干净容器/独立机）；`python3 -c print(1)` 命中 shim exit 97（反跑自检通过）；`python3 运行.py ...` 被 shim 拦截（rc=97，命中 1）；因无新产物，原生产物 shim 零命中 `unverified`（不虚报 0）。
+- 关键能力矩阵：agent-loop、工具注册、文件读写/搜索/编辑、HTTP/本地 TLS、静态核心插件、外部动态插件、会话持久化均 blocked（无新产物）；其中 HTTP/TLS 代码接线已由 T-1867/T-1868 合入但原生产物未验证；静态核心插件未接入原生构建（ADR-3H §4）、原生外部动态加载未实现（ADR-3H §2）；命令执行类沙箱为 native_stubs fail-closed **degraded** 桩，显式登记且不计入照常运行。
+- D10 预算：产品源文件口径 10 文件/290 行 ≤ 10/500（基线 `6bb67e6e`，不含生成标准库同步；stdlib 24 文件/7345 行、生成 manifest 3 文件/1185 行另列；工具/文档/测试 11 文件/1910 行不计入 D10 但已在报告披露）。
+- **M4b：pending**。环境未设置任何真实 LLM API key（`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`LIGHTHARNESS_API_KEY`/`HARNESS_API_KEY`/`DEEPSEEK_API_KEY` 均缺，无 `.env`）；不用 mock 冒充真实 API；签名/公证凭据缺失单列为发布治理 blocked。
+- 报告：`reports/light_indep/4e_m4_report.json`（schema `light.indep.4e_m4_report/v1`）；ADR：`docs/独立化/ADR-4E-lightharness无Python验收.md`；发布状态仍为 **未发布/blocked**，待补原生门面、静态插件接线、原生动态加载与真实 API 验收后重跑。
