@@ -173,3 +173,15 @@ probe 也做了硬化：报告顶层带 `hostModules` / `durationMs`，插件 en
 - **第三方 apply 副作用**：probe 与 serve 都会执行 `apply`；`applyTimeoutMs` 与 `quietPluginStderr` 只做超时与 stderr 收敛，不是沙箱。
 - 本桥不替换、不改动已经用光明原生复刻的插件；原生光明插件仍走原方式。
 - 后续：bundle YAML 展开、真实 UI/LLM 服务语义适配等不在当前 MVP 范围。
+
+---
+
+## 独立化边界（ADR-3H / T-1873 补充）
+
+- 上游 deepseek-harness 的 **JS/TS 插件（npm 包 / Cordis 扩展）不支持直接安装**：
+  lightharness 不翻译 JS/TS 插件，也不提供 Node/Cordis 加载器；`插件安装` 会明确拒绝，
+  提示改用光明插件或 DSH 插件桥。
+- `mcp__dsh__*` 系列的 DSH 插件桥 / Node 侧车属于 **显式外部依赖 / compat-only**，
+  依赖外部 Node 运行时，**不计入无 Python / 干净镜像验收**；无 Python 核心路径只验收
+  核心内置插件静态挂载清单（`scripts/gen_static_plugin_mount.py` 生成）与原生可执行的
+  光明插件闭包。
