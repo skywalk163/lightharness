@@ -25,6 +25,7 @@
 从 os 导入 getenv
 从 HTTP服务端 导入 HTTP服务端, 错误响应, 流发送
 从 JSON 导入 解析JSON, 序列化JSON
+从 原生入口 导入 TLS后端枚举
 从 编码解码 导入 URL解码
 从 编码解码 导入 URL解码
 从 总入口 导入 跑一轮, 取最终文本, 增量保存, 组装注册表, 读取环境文件值, 版本号
@@ -545,6 +546,25 @@
 # ---- T-1247：GET /api/health 独立产物能力契约 ----
 #   只由白名单字段拼装 JSON；绝不遍历环境变量、客户端配置或令牌，杜绝 key/token 泄漏。
 #   源码腿如实标 python-source / degraded / none；原生产物启动时由启动器注入真实后端值。
+# T-1868 / ADR-3C2b：tls_backend 枚举 mbedtls|schannel|gateway|none 归一。
+# 显式 HARNESS_TLS_BACKEND 优先且必须落在枚举内（非法值回落 none，不回显任意串）；
+# 未显式指定时按实际平台/后端推断：light-native + Windows -> schannel，
+# light-native + POSIX -> mbedtls；python-source 仍为 none（源码腿默认口径）。
+段落 TLS后端合法(值):
+  返回 列表包含(TLS后端枚举, 值)
+
+段落 解析TLS后端(候选, 原生后端):
+  设 值 为 去除空白(候选)
+  如果 值 != "":
+    如果 TLS后端合法(值):
+      返回 值
+    返回 "none"
+  如果 原生后端 == "light-native":
+    如果 环境变量("OS", "") == "Windows_NT":
+      返回 "schannel"
+    返回 "mbedtls"
+  返回 "none"
+
 段落 产物能力清单():
   设 后端 为 去除空白(环境变量("HARNESS_NATIVE_BACKEND", ""))
   如果 后端 == "":
@@ -552,9 +572,7 @@
   设 循环 为 去除空白(环境变量("HARNESS_LOOP_BACKEND", ""))
   如果 循环 == "":
     设 循环 为 "degraded"
-  设 TLS 为 去除空白(环境变量("HARNESS_TLS_BACKEND", ""))
-  如果 TLS == "":
-    设 TLS 为 "none"
+  设 TLS 为 解析TLS后端(环境变量("HARNESS_TLS_BACKEND", ""), 后端)
   设 伪终端 为 去除空白(环境变量("HARNESS_PTY_MODE", ""))
   如果 伪终端 == "":
     设 伪终端 为 "degraded"
@@ -7741,7 +7759,7 @@
 导出 全局服务
 导出 路由处理器
 导出 处理健康检查
-导出 处理Api健康检查, 产物能力清单
+导出 处理Api健康检查, 产物能力清单, 解析TLS后端
 导出 处理静态
 导出 处理获取配置
 导出 处理停止任务, T1831开轮, T1831停止令牌, T1831是否已停, T1831自动续跑停止, T1831收口

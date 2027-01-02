@@ -1,19 +1,25 @@
 # 流式TLS.light —— 流式 HTTP 传输层的 TLS 边界（纯光明门面）
 #
-# 目标（T-1104）：让 stdlib/流式.light 不再出现 Python ssl 的静态导入，
-# 同时保持 Python 腿真实 TLS 语义（校验证书 / 自定义 CA / SNI / 关闭校验）。
-#
-# 两条腿的分工（如实声明，不伪装成功）：
-# - Python 腿：经「运行时注入点」取 CPython 的 ssl 模块——不写任何静态
-#   导入语句，而是从已导入的 socket 模块命名空间取 __builtins__ 里的
-#   __import__ 再取 ssl；随后按原逻辑 create_default_context /
-#   check_hostname / verify_mode=CERT_NONE / load_verify_locations /
-#   wrap_socket(server_hostname=...)。行为与 T-1104 之前的 流式.light 完全一致。
-# - 原生腿：纯光明 socket.light 没有 __builtins__（getattr 缺省返回 空），
-#   因此 取SSL模块 返回 空；真正请求 TLS 时由 升级TLS连接 抛出明确的
-#   TLS不可用错误，绝不静默降级为明文、也不返回原 socket 装成握手成功。
-#   原生运行时虽然已有 tls_* 原语，但流式.light 的 Python socket 对象方法
-#   语义与原生 fd 级 socket.light 尚不一致，接入原生 TLS 留给后续卡。
+# 目标（T-1104 → T-1868 / ADR-3C2b）：
+# - Python 腿：保持 T-1104 的运行时注入 ssl 语义（不静态加载 ssl 模块），
+#   create_default_context / check_hostname / CERT_NONE / load_verify_locations /
+#   wrap_socket(server_hostname=...)，行为与旧版完全一致。
+# - 原生腿：接入 light-merge 3C2a（T-1867）的生产 TLS 原语（POSIX mbedTLS /
+#   Windows Schannel：tls_wrap / tls_set_verify / tls_add_trusted_cert /
+#   tls_handshake / tls_send_n / tls_recv / tls_recv_status / tls_free /
+#   tls_want_event / tls_last_error）。
+#     * 运行时确实编入 mbedTLS/Schannel 时，升级TLS连接 对已连接 fd 做真实
+#       非阻塞握手（poller + tls_want_event）；原生调用方用下方导出的
+#       原生TLS发送 / 原生TLS接收 / 原生TLS设阻塞 / 原生TLS关闭 / 原生TLS描述符
+#       操作返回的 TLS 连接记录（轻量列表 [句柄, 描述符, 目标]；实测原生列表
+#       能保持 REF 句柄类型，而 dict/类字段会丢失 REF 语义，故用列表）。
+#       说明：native codegen 会把 `x.sendall/y.recv/...` 这类方法名直接映射成
+#       socket 原语，因此原生调用不能用 socket 风格方法名，必须走这些导出函数；
+#       Python 腿 流式.light 的 socket 对象语义不受影响。
+#     * 若运行时未启用原生 TLS（stub），原生TLS可用() 返回 假：此时仍显式抛
+#       TLS不可用错误（带原因），绝不静默退回明文，也不返回原 fd 伪装握手成功。
+# - 证书校验：默认开启；校验证书=假 显式关闭并由运行时打安全告警；证书列表可传
+#   单个路径或路径列表，逐个调用 tls_add_trusted_cert（显式信任锚）。
 #
 # 依赖：仅 导入 socket（Python 腿解析为 CPython socket；原生腿解析为
 # light-merge/stdlib/socket.light 纯光明模块）。零 Python 生态静态导入。
@@ -21,6 +27,20 @@
 导入 socket
 
 类 TLS不可用错误 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+类 TLS握手错误 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+# 与 Python ssl.SSLWantReadError / SSLWantWriteError 同名的等待信号，供
+# stdlib/选择器.light 的 是否愿等读 / 是否愿等写 按类型名识别。
+类 SSLWantReadError 继承 Exception:
+  段落 构造(消息):
+    父.构造(消息)
+
+类 SSLWantWriteError 继承 Exception:
   段落 构造(消息):
     父.构造(消息)
 
@@ -35,26 +55,184 @@
     返回 空
   返回 导入器("ssl")
 
-# 是否具备真实 TLS 能力（Python 腿 真；原生腿 假）。
+# 原生运行时是否编入 TLS 后端：用 fd=0 + 占位主机名做零网络探针（只分配/释放
+# 句柄，不做握手、不触碰 fd）。注意：原生 REF 句柄不能与 空 做相等比较（实测
+# ptr 与 nil 比较恒真），这里用 tls_set_verify 的返回值判别：stub 的 NULL 句柄
+# 返回 -1，真句柄返回 0。
+段落 原生TLS可用():
+  如果 取SSL模块() != 空:
+    返回 假
+  设 探针 为 tls_wrap(0, "light-tls-probe.invalid")
+  设 检查 为 tls_set_verify(探针, 1)
+  tls_free(探针)
+  如果 检查 < 0:
+    返回 假
+  返回 真
+
+# 是否具备真实 TLS 能力：Python 腿（运行时注入 ssl）为 真；原生腿按运行时是否
+# 编入 mbedTLS/Schannel 返回。
 段落 是否支持TLS():
-  返回 取SSL模块() != 空
+  如果 取SSL模块() != 空:
+    返回 真
+  返回 原生TLS可用()
+
+# 等待一次 TLS 事件（事件掩码来自 tls_want_event，1=读 / 2=写）。
+段落 等待TLS事件(句柄, 描述符, 超时毫秒):
+  设 事件 为 tls_want_event(句柄)
+  设 轮询器 为 poller_create()
+  如果 轮询器 == 空:
+    返回 0
+  设 注册结果 为 poller_register(轮询器, 描述符, 事件)
+  如果 注册结果 < 0:
+    poller_destroy(轮询器)
+    返回 -1
+  设 就绪 为 poller_wait(轮询器, 超时毫秒)
+  poller_destroy(轮询器)
+  返回 就绪
+
+# 把证书列表（字符串或列表）逐个登记为显式信任锚；失败抛 TLS握手错误。
+段落 登记信任锚(句柄, 证书列表):
+  如果 证书列表 == 空:
+    返回 空
+  设 路径们 为 []
+  如果 是字符串(证书列表):
+    路径们.追加(证书列表)
+  否则 如果 是列表(证书列表):
+    遍历 项 之 证书列表:
+      如果 是字符串(项):
+        路径们.追加(项)
+  遍历 路径 之 路径们:
+    设 路径串 为 路径 加上 ""
+    设 加载结果 为 tls_add_trusted_cert(路径串)
+    如果 加载结果 < 0:
+      设 信息 为 tls_last_error()
+      抛出 新建 TLS握手错误("TLS 信任锚加载失败: " 加上 信息)
+  返回 空
+
+# 取 TLS 连接记录中的字段（原生腿记录是列表 [句柄, 描述符, 目标]）。
+段落 原生TLS描述符(连接):
+  设 描述符 为 连接[1]
+  返回 描述符 加 0
+
+段落 取原生句柄(连接):
+  返回 连接[0]
+
+# 原生非阻塞握手状态机（WANT_READ=1 / WANT_WRITE=2 用 poller 等对应事件）。
+段落 原生握手(句柄, 描述符, 目标, 校验证书, 证书列表):
+  如果 校验证书 == 假:
+    tls_set_verify(句柄, 0)
+  否则:
+    tls_set_verify(句柄, 1)
+    登记信任锚(句柄, 证书列表)
+  socket_set_nonblocking(描述符, 1)
+  当 真:
+    设 结果 为 tls_handshake(句柄)
+    如果 结果 == 0:
+      跳出
+    如果 结果 < 0:
+      设 信息 为 tls_last_error()
+      tls_free(句柄)
+      socket_set_nonblocking(描述符, 0)
+      抛出 新建 TLS握手错误(信息)
+    设 就绪 为 等待TLS事件(句柄, 描述符, 30000)
+    如果 就绪 <= 0:
+      tls_free(句柄)
+      socket_set_nonblocking(描述符, 0)
+      抛出 新建 TLS握手错误("TLS 握手超时（目标=" 加上 目标 加上 "）")
+  socket_set_nonblocking(描述符, 0)
+  返回 [句柄, 描述符, 目标]
 
 # 升级一个已连接的 TCP 套接字为 TLS 套接字。
-# s: 已连接的 socket；目标: SNI/hostname；校验证书: 布尔；证书列表: CA 路径或列表或 空。
-# 失败由调用方（流式.light）统一包装成 连接错误("TLS 握手失败: ...")。
+# s: Python 腿为已连接 socket 对象；原生腿为已连接 socket fd（整数）。
+# 目标: SNI/hostname；校验证书: 布尔；证书列表: CA 路径或列表或 空。
+# Python 腿返回 ssl.SSLSocket；原生腿返回 [句柄, 描述符, 目标] 列表记录（用原生TLS* 操作）。
+# 失败由调用方统一包装成 连接错误("TLS 握手失败: ...")。
 段落 升级TLS连接(s, 目标, 校验证书, 证书列表):
   设 模块 为 取SSL模块()
-  如果 模块 == 空:
-    抛出 新建 TLS不可用错误("流式TLS：原生腿当前不提供 TLS 握手（Python 腿走运行时注入的 ssl；原生腿待接入 runtime TLS 原语）")
-  设 ctx 为 模块.create_default_context()
-  如果 非 校验证书:
-    ctx.check_hostname 为 假
-    ctx.verify_mode 为 模块.CERT_NONE
-  否则 如果 证书列表 != 空:
-    ctx.load_verify_locations(证书列表)
-  返回 ctx.wrap_socket(s, server_hostname=目标)
+  如果 模块 != 空:
+    设 ctx 为 模块.create_default_context()
+    如果 非 校验证书:
+      ctx.check_hostname 为 假
+      ctx.verify_mode 为 模块.CERT_NONE
+    否则 如果 证书列表 != 空:
+      ctx.load_verify_locations(证书列表)
+    返回 ctx.wrap_socket(s, server_hostname=目标)
+  # ---- 原生腿 ----
+  如果 原生TLS可用() == 假:
+    抛出 新建 TLS不可用错误("流式TLS：原生腿当前不提供 TLS 握手（原生运行时未启用 mbedTLS/Schannel；Python 腿走运行时注入的 ssl）")
+  如果 s == 空:
+    抛出 新建 TLS握手错误("流式TLS：原生腿升级TLS连接需要已连接的原生 fd，收到空")
+  设 描述符 为 s 加 0
+  设 主机 为 目标 加上 ""
+  设 句柄 为 tls_wrap(描述符, 主机)
+  设 初始化校验 为 tls_set_verify(句柄, 1)
+  如果 初始化校验 < 0:
+    设 信息 为 tls_last_error()
+    tls_free(句柄)
+    抛出 新建 TLS握手错误("TLS 握手初始化失败: " 加上 信息)
+  返回 原生握手(句柄, 描述符, 主机, 校验证书, 证书列表)
+
+# ---- 原生 TLS 连接薄适配操作（供原生调用方使用；Python 腿仍用 SSLSocket 方法） ----
+段落 原生TLS发送(连接, 数据):
+  设 句柄 为 取原生句柄(连接)
+  设 已发 为 0
+  设 总长 为 长(数据)
+  当 已发 < 总长:
+    设 剩余 为 数据[已发:总长]
+    设 n 为 tls_send_n(句柄, 剩余, 长(剩余))
+    如果 n < 0:
+      设 信息 为 tls_last_error()
+      抛出 新建 TLS握手错误("TLS 发送失败: " 加上 信息)
+    如果 n == 0:
+      设 就绪 为 等待TLS事件(句柄, 原生TLS描述符(连接), 30000)
+      如果 就绪 <= 0:
+        抛出 新建 TLS握手错误("TLS 发送超时")
+      跳过
+    设 已发 为 已发 加上 n
+  返回 空
+
+段落 原生TLS接收(连接, 大小):
+  设 句柄 为 取原生句柄(连接)
+  设 块 为 tls_recv(句柄, 大小)
+  设 状态 为 tls_recv_status(句柄)
+  如果 状态 == -2:
+    返回 ""
+  如果 状态 == -1:
+    设 信息 为 tls_last_error()
+    抛出 新建 TLS握手错误("TLS 读取失败: " 加上 信息)
+  如果 状态 == 1:
+    设 就绪 为 等待TLS事件(句柄, 原生TLS描述符(连接), 30000)
+    如果 就绪 <= 0:
+      抛出 新建 TLS握手错误("TLS 读取超时")
+    返回 原生TLS接收(连接, 大小)
+  返回 块
+
+段落 原生TLS设阻塞(连接, 开关):
+  设 描述符 为 原生TLS描述符(连接)
+  如果 开关:
+    socket_set_nonblocking(描述符, 0)
+  否则:
+    socket_set_nonblocking(描述符, 1)
+  返回 空
+
+段落 原生TLS关闭(连接):
+  设 句柄 为 取原生句柄(连接)
+  tls_free(句柄)
+  设 描述符 为 原生TLS描述符(连接)
+  如果 描述符 >= 0:
+    socket_close(描述符)
+  返回 空
 
 导出 TLS不可用错误
+导出 TLS握手错误
+导出 SSLWantReadError
+导出 SSLWantWriteError
 导出 取SSL模块
+导出 原生TLS可用
 导出 是否支持TLS
 导出 升级TLS连接
+导出 原生TLS发送
+导出 原生TLS接收
+导出 原生TLS设阻塞
+导出 原生TLS关闭
+导出 原生TLS描述符

@@ -17,11 +17,13 @@
 设 产物静态资源表 为 ["webui", "profiles", "agents", ".env.example"]
 设 产物运行目录表 为 ["sessions", "data"]
 设 健康检查字段表 为 ["status", "version", "native_backend", "loop_backend", "tls_backend", "pty_mode", "capabilities"]
+# T-1868 / ADR-3C2b：tls_backend 健康字段合法枚举（与 3C2a 后端名对齐）
+设 TLS后端枚举 为 ["mbedtls", "schannel", "gateway", "none"]
 
 段落 产物入口摘要():
   返回 ["entry": 产物入口模块, "health_endpoint": 健康检查路径,
         "cli_args": 产物CLI参数表, "static_assets": 产物静态资源表,
         "runtime_dirs": 产物运行目录表, "health_fields": 健康检查字段表,
-        "secrets_bundled": 假]
+        "tls_backends": TLS后端枚举, "secrets_bundled": 假]
 
-导出 产物入口模块, 健康检查路径, 产物CLI参数表, 产物静态资源表, 产物运行目录表, 健康检查字段表, 产物入口摘要
+导出 产物入口模块, 健康检查路径, 产物CLI参数表, 产物静态资源表, 产物运行目录表, 健康检查字段表, TLS后端枚举, 产物入口摘要
