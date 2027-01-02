@@ -1,0 +1,74 @@
+# 纯光明实现 —— selectors.light：光明内建 selectors 模块（原生腿）
+#
+# 背景（R128 F 线）：stdlib/选择器.light 的 `导入 selectors` 在原生腿抛
+# NativeImportError（解析不到）。本模块为原生腿提供同名解析目标，
+# 与 sys.light（T6B）/ socket.light（本轮同批）同款做法。
+#
+# 腿差异（诚实声明）：
+#   - Python 腿导入的是**真 Python selectors**。实测（R128 F 线 §1）：`stdlib/`
+#     下没有 `selectors.py`，钩子 `_STDLIB_MODULES` 分支直接 return None ⇒
+#     CPython 拿到真模块，本 .light 对 Python 腿不可见。
+#   - 原生腿的「模块」只能导出**段落（可调用）**，不能导出属性；本模块把
+#     EVENT_READ/EVENT_WRITE 做成**零参取值段**。T-0955 起 codegen 的
+#     `_gen_typed_property_access` 对「已导入模块 + 零参段同名属性」直接调用该段，
+#     因此属性写法 `selectors.EVENT_READ` 也能真实求值（不再是空值）。
+#   - T-0955 更新：Python selectors 的 SelectorKey/事件对象模型**已复刻**——
+#     `DefaultSelector()`/`新建选择器()` 返回选择器句柄（poller），对象方法
+#     `register(fileobj, events, data=?)` / `unregister(fileobj)` /
+#     `select(超时秒)` / `get_map()` / `close()` 由 codegen `_gen_typed_builtin`
+#     分派到 `dv_selectors_*` 真实现：register 会在 poller 内深拷贝保存
+#     fileobj/data；select 返回 `[(SelectorKey(fileobj,data,events,fd), 就绪掩码), …]`
+#     （超时返回 []）；get_map 返回 {fd: SelectorKey}；close 销毁 poller。
+#     下方段落式 `select(选择器, 超时毫秒)` 旧门面仍保留（返回就绪个数）。
+#
+# 能力边界（只封 codegen 已暴露的内建）：
+#   - 可用：创建poller / 注册poller / poller_wait / 销毁poller / poller错误 /
+#     poller后端 / poller计数（codegen_typed.py:3432-3489、3671-3681）。
+#   - **R147-A 更新（R131 漏登补登）**：注销（unregister）已补齐——运行时有
+#     `dv_poller_unregister`，本轮在 codegen 暴露为内建 `注销poller`/`poller_unregister`，
+#     与 `注册`/`poller_register` 对称。段名取 `注销`（非 await 关键字 `等待`，安全）。
+#   - T-0955 起 Python selectors 的对象式 API（DefaultSelector().register/
+#     unregister/select/get_map/close + SelectorKey）已由原生运行时真实现，
+#     见本文件头「腿差异」第 2 条；本门面的段落式旧接口保留给既有调用方。
+#   - ⚠️ 段名**不取** `等待`：光明里 `等待 X` 是 await 关键字，实测
+#     `从 selectors 导入 等待` 后写 `等待(选择器, 50)` 会被解析成 await 语句，
+#     运行期静默取到空值。故轮询段只给 `select` / `轮询` 两个名（R128 F 线实测）。
+
+导出 DefaultSelector EVENT_READ EVENT_WRITE
+导出 新建选择器 注册 注销 select 轮询 关闭选择器 取就绪条目数 取错误 取后端
+
+段落 EVENT_READ():
+  返回 1
+
+段落 EVENT_WRITE():
+  返回 2
+
+段落 DefaultSelector():
+  返回 创建poller()
+
+段落 新建选择器():
+  返回 创建poller()
+
+段落 注册(选择器, 描述符, 事件):
+  返回 注册poller(选择器, 描述符, 事件)
+
+段落 注销(选择器, 描述符):
+  返回 注销poller(选择器, 描述符)
+
+段落 select(选择器, 超时毫秒):
+  返回 poller_wait(选择器, 超时毫秒)
+
+段落 轮询(选择器, 超时毫秒):
+  返回 poller_wait(选择器, 超时毫秒)
+
+段落 关闭选择器(选择器):
+  返回 销毁poller(选择器)
+
+段落 取就绪条目数(选择器):
+  返回 poller计数(选择器)
+
+段落 取错误():
+  返回 poller错误()
+
+段落 取后端():
+  返回 poller后端()

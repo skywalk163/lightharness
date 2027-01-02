@@ -11,6 +11,33 @@
 设 降级桩清单 为 ["沙箱统一", "沙箱探测", "沙箱_bwrap", "沙箱_freebsd",
                   "沙箱_seatbelt", "沙箱_windows", "进程树"]
 
+# T-1871（3G2）：fail-closed 桩显式标 degraded，并从 M4“照常运行”清单剔除；
+# 桩不计入依赖清零（真实原生执行能力为 0）。gate0/ssl 与 gate0/codecs 为旧 Gate0
+# 最小桩，生产路径改走 3C2a mbedTLS/Schannel 与纯光明模块后仅保留历史兼容，不计清零。
+设 门槛门零旧桩清单 为 ["gate0/ssl", "gate0/codecs"]
+设 M4照常运行剔除清单 为 ["沙箱统一", "沙箱探测", "沙箱_bwrap", "沙箱_freebsd",
+                         "沙箱_seatbelt", "沙箱_windows", "进程树",
+                         "gate0/ssl", "gate0/codecs"]
+设 桩处置表 为 [
+  "沙箱统一": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "沙箱探测": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "沙箱_bwrap": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "沙箱_freebsd": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "沙箱_seatbelt": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "沙箱_windows": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "进程树": ["status": "degraded", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "gate0/ssl": ["status": "deprecated_degraded_stub", "m4_normal_run": 假, "counted_as_cleared": 假],
+  "gate0/codecs": ["status": "deprecated_degraded_stub", "m4_normal_run": 假, "counted_as_cleared": 假]]
+
+段落 桩处置(模块名):
+  如果 字典包含键(桩处置表, 模块名):
+    返回 字典获取(桩处置表, 模块名, 空)
+  返回 空
+
+段落 M4照常运行项():
+  # 仅列非桩的真实可用能力项；沙箱/进程树/gate0 桩全部显式剔除，不冒充“照常运行”.
+  返回 ["health", "audit", "tools.read_only"]
+
 段落 是降级模式():
   如果 环境变量("HARNESS_NATIVE_DEGRADED", "") == "1":
     返回 真
@@ -65,6 +92,11 @@
           "mode": "native-degraded-stub",
           "capabilities": 能力清单(),
           "stubs": 降级桩清单,
+          "stub_dispositions": 桩处置表,
+          "m4_normal_run": M4照常运行项(),
+          "m4_normal_run_excluded": M4照常运行剔除清单,
+          "gate0_legacy_stubs": 门槛门零旧桩清单,
+          "stubs_counted_as_cleared": 假,
           "sandbox": ["available": 假, "backend": "native-stub", "strength": "none"],
           "unsafe_allow_tools": 允许,
           "policies": ["read_only": "allow",

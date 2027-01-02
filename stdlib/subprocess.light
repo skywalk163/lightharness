@@ -1,0 +1,280 @@
+# 纯光明实现 —— stdlib/subprocess.light（原生腿真流式 Popen 门面）
+#
+# 背景：
+#   T-1033 版本只有 `system()` 批量采集门面：构造即跑完、stdin 恒空、pid=-1、
+#   wait 超时不支持、不能做 MCP stdio / LSP 活管道会话。
+#   T-1054 已在原生 runtime/codegen 内建真实进程/管道/流句柄（fork/execvp +
+#   CreatePipe/CreateProcess，真实 pid、read/write/close 分派、wait 超时、kill）；
+#   T-1055 修复类构造关键字实参按形参名绑定。本门面据此升级为真流式 Popen。
+#
+# 重要实现约束（实测）：
+#   原生类字段经 dv_class_set_member 序列化为文本，DV_LV_PROCESS/STREAM
+#   不透明句柄不能存进 己.X（读回会变成字符串 "进程"/"流"，pid=-1、wait 超时）。
+#   故本模块用模块级字典 `_句柄表` 保存句柄，类里只存整数键；取用时用
+#   `副本(...)` 解 REF，把原生句柄作为普通 LightValue 交回内建。
+#
+# 实现边界（如实声明，不静默降级）：
+#   - 原生腿：Popen 构造只启动进程（异步），stdout/stderr/stdin 是活管道；
+#     Python 腿仍导入真 Python subprocess（本 .light 对 Python 腿不可见），
+#     两腿用同一份 Light 源码对拍行为和关键字传参。
+#   - 常量 PIPE=-1 / STDOUT=-2（原生模块只导出段落，故做成零参取值段）。
+#   - 流对象 `_流` 包装原生句柄键：readline/readlines/取文本(n)/全部文本/
+#     剩余文本 只读；write/flush/close 可写。类方法优先于同名文件句柄内建。
+#   - 工作目录/逐子进程 env：原生内建直接支持；Python 腿沿用 subprocess。
+#   - wait(超时)：秒 → 毫秒传给原生内建；超时抛 运行时错误，不伪造退出码。
+#   - communicate(输入)：写完整段 stdin、关闭写端、收集 stdout/stderr、等待回收。
+#   - pid：真实子进程号（不再恒 -1）。
+#   - 编码：管道按 UTF-8 字节读写，换行 CRLF/CR 归一为 LF；非 UTF-8 输出
+#     会按替换字符解码，与 Python text=True 的 locale 口径不同（当前不支持
+#     任意 encoding 参数）。
+#   - 命令不存在：原生内建返回 127 退出码（不抛 FileNotFoundError）；Python
+#     腿会抛异常。stdout/stderr 传文件路径的重定向在原生门面不支持（按继承
+#     处理）；MCP stdio / LSP 使用的 PIPE/STDOUT 路径完整可用。
+#   - Windows 路径在 runtime 中使用 CreatePipe/CreateProcessW：T-1064 已在
+#     Windows 原生真机（llvm-mingw/UCRT）验证 stdin 写入、交互管道、communicate、
+#     env/cwd、wait 超时与命令不存在 127 退出码；POSIX 由 FreeBSD 15.1 验证。
+#
+# 导出面与调用方兼容：PIPE / STDOUT / Popen 及其 wait/poll/communicate/
+# terminate/kill + 流 readline/readlines/取文本/全部文本/write/flush/close。
+
+导出 PIPE STDOUT Popen。
+
+# 模块级原生句柄登记表（只存键，类字段只存整数）
+设 _句柄表 为 {}
+设 _句柄序号 为 0
+
+段落 _存句柄(值):
+  全局 _句柄表, _句柄序号。
+  # 类字段会经 dv_serialize_typed/deserialize：整数键读回是文本。
+  # 全局表统一用字符串键，避免 1 与 "1" 查不到。
+  设 键 为 转字符串(_句柄序号 + 1)
+  设 _句柄序号 为 _句柄序号 + 1
+  _句柄表[键] 为 值
+  返回 键
+
+段落 _取句柄(键):
+  全局 _句柄表。
+  # 类字段读回可能是 REF/整数，统一归一为 _存句柄 用的文本键。
+  设 真键 为 转字符串(副本(键))
+  返回 副本(_句柄表[真键])
+
+# Python subprocess.PIPE == -1（原生模块只导出段落，故以零参段表达）
+段落 PIPE():
+  返回 -1
+
+# Python subprocess.STDOUT == -2
+段落 STDOUT():
+  返回 -2
+
+# 把 Python 口径的 stdin/stdout/stderr 值转成原生内建模式：
+# 1=PIPE，2=STDOUT（stderr 合流到 stdout），0=继承/未指定。
+段落 _管道模式(值):
+  如果 是空(值):
+    返回 0
+  如果 值 == PIPE():
+    返回 1
+  如果 值 == STDOUT():
+    返回 2
+  返回 0
+
+# 原生启动内建吃字符串列表；字符串命令按单元素列表处理（不引入 shell）。
+段落 _规范命令(args):
+  如果 是列表(args):
+    返回 args
+  返回 [转字符串(args)]
+
+
+# 活管道流包装。字段名 `句柄键` 是整数；句柄本体在模块级 _句柄表。
+类 _流:
+  设 句柄键 等于 0
+  设 名 等于 ""
+
+  段落 构造(键, 名):
+    设 己.句柄键 为 键
+    设 己.名 为 名
+
+  段落 原生流():
+    返回 _取句柄(己.句柄键)
+
+  段落 取文本(字节数 等于 -1):
+    设 流 为 己.原生流()
+    如果 是空(字节数):
+      返回 stream_read(流, 空)
+    返回 stream_read(流, 字节数)
+
+  段落 read_line():
+    设 流 为 己.原生流()
+    返回 stream_readline(流)
+
+  段落 read_all():
+    设 流 为 己.原生流()
+    返回 stream_read(流, 空)
+
+  段落 write_text(文本):
+    设 流 为 己.原生流()
+    返回 stream_write(流, 转字符串(文本))
+
+  段落 flush_stream():
+    设 流 为 己.原生流()
+    返回 stream_flush(流)
+
+  段落 close_stream():
+    设 流 为 己.原生流()
+    返回 stream_close(流)
+
+  段落 read_lines():
+    设 结果 为 []
+    当 真:
+      设 行 为 己.read_line()
+      如果 行 == "":
+        返回 结果
+      结果.追加(行)
+
+  # 以下别名在 Python 腿/源码层保留；原生腿若接收者不是被静态跟踪的类实例，
+  # `readline/write/flush/close` 会被 codegen 当文件句柄内建截走，故原生调用
+  # 请改用上面的 read_line/write_text/flush_stream/close_stream。
+  段落 readline():
+    返回 己.read_line()
+
+  段落 readlines():
+    返回 己.read_lines()
+
+  段落 全部文本():
+    返回 己.read_all()
+
+  段落 剩余文本():
+    返回 己.read_all()
+
+  段落 write(文本):
+    返回 己.write_text(文本)
+
+  段落 flush():
+    返回 己.flush_stream()
+
+  段落 close():
+    返回 己.close_stream()
+
+  段落 已结束():
+    设 流 为 己.原生流()
+    返回 stream_eof(流)
+
+
+# 真流式 Popen：构造只启动，不阻塞；流在进程存活期间可交互读写。
+类 Popen:
+  设 args 等于 空
+  设 stdin 等于 空
+  设 stdout 等于 空
+  设 stderr 等于 空
+  设 text 等于 假
+  设 bufsize 等于 -1
+  设 cwd 等于 空
+  设 env 等于 空
+  设 输入文本 等于 ""
+  设 进程键 等于 0
+  设 pid 等于 -1
+  设 returncode 等于 空
+  设 合流 等于 假
+
+  段落 原生进程():
+    返回 _取句柄(己.进程键)
+
+  # 形参名对齐 Python subprocess 的关键字：stdin/stdout/stderr/text/bufsize/
+  # cwd/env。位置顺序保留 T-1033 的第 9 参 输入文本 兼容旧调用方。
+  # 原生腿现在按形参名绑定关键字（T-1055），调用方可自由换序。
+  段落 构造(args 等于 空, stdin 等于 空, stdout 等于 空, stderr 等于 空, text 等于 假, bufsize 等于 -1, cwd 等于 空, env 等于 空, 输入文本 等于 ""):
+    设 己.args 为 args
+    设 己.stdin 为 空
+    设 己.stdout 为 空
+    设 己.stderr 为 空
+    设 己.text 为 text
+    设 己.bufsize 为 bufsize
+    设 己.cwd 为 cwd
+    设 己.env 为 env
+    # 原生腿类构造未透传形参默认值：缺省 输入文本 读到的是 null，
+    # 直接 转字符串(null) 会得到非空文本并误关 stdin。先显式归一为空串。
+    设 初始输入 为 ""
+    如果 是空(输入文本) == 假:
+      设 初始输入 为 转字符串(输入文本)
+    设 己.输入文本 为 初始输入
+    设 己.returncode 为 空
+
+    设 入模式 为 _管道模式(stdin)
+    设 出模式 为 _管道模式(stdout)
+    设 错模式 为 _管道模式(stderr)
+    # 原生 runtime 的 stderr=STDOUT 分支在 dup2 后复用了已关闭的 fd；改由本门面
+    # 申请独立 stderr 管道，并在 communicate() 里按 Python 口径合流。
+    设 合流 为 假
+    如果 stderr == STDOUT():
+      设 错模式 为 1
+      设 合流 为 真
+    设 己.合流 为 合流
+    设 命令 为 _规范命令(args)
+    设 进程 为 启动进程(命令, 入模式, 出模式, 错模式, cwd, env, text)
+    设 己.进程键 为 _存句柄(进程)
+    设 己.pid 为 进程标识(进程)
+
+    如果 入模式 == 1:
+      设 己.stdin 为 _流(_存句柄(进程流(进程, 0)), "in")
+    如果 出模式 == 1:
+      设 己.stdout 为 _流(_存句柄(进程流(进程, 1)), "out")
+    如果 错模式 == 1:
+      设 己.stderr 为 _流(_存句柄(进程流(进程, 2)), "err")
+    否则:
+      如果 错模式 == 2:
+        设 己.stderr 为 己.stdout
+
+    # 兼容 T-1033 的整段 stdin 扩展参数；真流式门面构造时即写入管道。
+    如果 己.输入文本 != "":
+      如果 己.stdin != 空:
+        己.stdin.write_text(己.输入文本)
+        己.stdin.close_stream()
+
+  段落 wait(超时 等于 空):
+    设 毫秒 为 空
+    如果 是空(超时) == 假:
+      设 毫秒 为 转整数(超时 * 1000)
+    设 结果 为 进程等候(己.原生进程(), 毫秒)
+    如果 是空(结果):
+      掷 运行时错误("等待子进程超时")
+    设 己.returncode 为 结果
+    返回 结果
+
+  段落 poll():
+    设 结果 为 进程轮询(己.原生进程())
+    如果 是空(结果) == 假:
+      设 己.returncode 为 结果
+    返回 结果
+
+  段落 communicate(输入 等于 空):
+    如果 是空(输入) == 假:
+      如果 己.stdin != 空:
+        己.stdin.write_text(转字符串(输入))
+        己.stdin.close_stream()
+    设 出 为 ""
+    设 错 为 ""
+    如果 己.stdout != 空:
+      设 出 为 己.stdout.read_all()
+    如果 己.stderr != 空:
+      设 错 为 己.stderr.read_all()
+    如果 己.合流 == 真:
+      设 出 为 出 加上 错
+      设 错 为 ""
+    己.wait()
+    返回 [出, 错]
+
+  段落 terminate():
+    进程终止(己.原生进程())
+    设 结果 为 进程等候(己.原生进程(), 3000)
+    如果 是空(结果) == 假:
+      设 己.returncode 为 结果
+    返回 空
+
+  段落 kill():
+    返回 己.terminate()
+
+  # 中文别名（兼容 T-1033 门面）
+  段落 等待(超时 等于 空):
+    返回 己.wait(超时)
+
+  段落 终止():
+    返回 己.terminate()
