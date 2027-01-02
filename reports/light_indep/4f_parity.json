@@ -1,0 +1,131 @@
+{
+  "schema": "light.indep_4f_parity/v1",
+  "generated_at": "2027-01-02T11:35:00Z",
+  "task": "T-1880",
+  "adr": "ADR-4F",
+  "transition_baseline": "scripts/build_native_release.py",
+  "light_builder": "scripts/build_native_release.light",
+  "roles": {
+    "build_native_release.py": "过渡期正式发布构建脚本（构建机 Python + clang + mbedTLS 开发包 + light-merge）；保留现有可用路径，不在本卡宣称其为最终独立开发环境",
+    "build_native_release.light": "纯光明发布链构建器：布局校验/矩阵/准备目录与清单已实现并与过渡脚本对拍；本地构建骨架通过 --light-bin 调用 1D 独立 light；远端发布与签名/公证不在本卡范围"
+  },
+  "migration_status": {
+    "contract_doc": "docs/独立化/ADR-4F-发布链光明化.md",
+    "layout_check": "passed_parity",
+    "matrix": "passed_parity",
+    "prepare_layout_manifest": "passed_parity_normalized_paths",
+    "native_build": "未验证",
+    "clean_no_python_build_machine": "未验证",
+    "remote_publish": "未实现（后续卡）",
+    "signing_notarization": "发布治理项，不在本卡"
+  },
+  "parity": {
+    "check": {
+      "status": "passed",
+      "equal": true,
+      "fields_compared": [
+        "artifact_layout",
+        "cli_args",
+        "entry",
+        "env_file_present",
+        "env_policy",
+        "health_endpoint",
+        "missing",
+        "native_entry",
+        "ok",
+        "platforms",
+        "root",
+        "runtime_dirs",
+        "static_assets"
+      ],
+      "old_normalized_sha256": "4ca6d12addecc157f08c47b3688320f8df59cb6c2490143014fc789bf29928cb",
+      "light_normalized_sha256": "4ca6d12addecc157f08c47b3688320f8df59cb6c2490143014fc789bf29928cb",
+      "differences": []
+    },
+    "matrix": {
+      "status": "passed",
+      "equal": true,
+      "old_sha256": "f37ee57724b4d0225ebfa10d2b34bcc7dc6385b8835dbabf1423b8436c10f53d",
+      "light_sha256": "f37ee57724b4d0225ebfa10d2b34bcc7dc6385b8835dbabf1423b8436c10f53d",
+      "differences": []
+    },
+    "prepare_layout_manifest": {
+      "status": "passed",
+      "equal_after_path_normalization": true,
+      "fields_compared": [
+        "artifact_layout",
+        "cli_args",
+        "entry",
+        "env_file_present",
+        "env_policy",
+        "health_endpoint",
+        "missing",
+        "native_entry",
+        "ok",
+        "out_dir",
+        "platforms",
+        "prepared_dirs",
+        "root",
+        "runtime_dirs",
+        "static_assets"
+      ],
+      "old_normalized_sha256": "4e9cde1bcb68d661508cd99b7429ff99ce42b9365cd1974f5f05b5403cfbd020",
+      "light_normalized_sha256": "4e9cde1bcb68d661508cd99b7429ff99ce42b9365cd1974f5f05b5403cfbd020",
+      "differences": [],
+      "note": "root/out_dir/prepared_dirs 绝对路径按 <ROOT>/<OUTDIR> 归一后逐字段一致；原始文件 SHA-256 因输出目录不同而不同"
+    },
+    "native_build_manifest": {
+      "status": "未验证",
+      "reason": "当前环境缺少可用的 1D 独立 light 可执行（LIGHT_BIN/LIGHT_INDEP_BIN 未设置，PATH 无 light）；且旧脚本所需的 LIGHT_MERGE（含 clang_ir_compat_flags）未配置，未在本机执行真实编译对拍",
+      "artifact_sha256_old": null,
+      "artifact_sha256_light": null,
+      "manifest_parity": "未验证",
+      "required_to_verify": [
+        "在具备 1D 独立 light 包的无 Python 干净机设置 LIGHT_BIN=<独立 light>",
+        "运行 light 构建器 --build --out-dir <dir> --light-bin <light> 与旧脚本 --build --out-dir <dir>",
+        "对比布局/manifest 字段与产物 SHA-256（构建产物路径/时间戳归一后）"
+      ]
+    }
+  },
+  "no_python_build_machine": {
+    "status": "未验证",
+    "reason": "本卡测试均在宿主 Python 运行器（运行.py）下执行纯光明构建器；未在无 Python/无系统 clang 客户干净机运行独立 light 构建",
+    "implemented_light_only": [
+      "scripts/build_native_release.light 无 Python import，纯光明实现 check/matrix/prepare-layout/selftest/build 骨架",
+      "build 模式仅调用外部独立 light 可执行与系统工具（sha256sum/openssl/date），未调用 Python"
+    ],
+    "verification_needed": "M4 阶段在客户干净机用 1D 独立 light + 私有工具链运行 --build 与 --selftest"
+  },
+  "contract_fields": {
+    "manifest_schema": "lightharness-native-release/1",
+    "platforms": [
+      "windows-x64",
+      "linux-x64",
+      "darwin-arm64",
+      "darwin-x64"
+    ],
+    "static_assets": [
+      "webui",
+      "profiles",
+      "agents",
+      ".env.example",
+      "docs/原生编译_门面适配规范.md"
+    ],
+    "runtime_dirs": [
+      "sessions",
+      "data"
+    ],
+    "secrets_bundled": false,
+    "health_endpoint": "/api/health"
+  },
+  "unverified": [
+    "无 Python 干净机构建与自检（M4 验收）",
+    "独立 light 与旧脚本真实原生构建产物 SHA-256 对拍",
+    "远端发布、签名/公证"
+  ],
+  "residual_risks": [
+    "build_native_release.light 的 --build 骨架尚未在本机实际编译验证，仅提供 --light-bin 入口与清晰错误；不能宣称已闭环",
+    "旧脚本在缺少 light-merge/clang 的机器仍不可直接构建，过渡期环境依赖需维护者提供",
+    "纯光明资源复制按文本读写，若静态资产含二进制文件需补二进制复制能力（当前资产为文本/JSON/MD）"
+  ]
+}
